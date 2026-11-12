@@ -24,6 +24,8 @@ import type {
   PullRequestMergeMethod,
   PullRequestMergeability,
   PullRequestOmittedFileStat,
+  PullRequestParent,
+  PullRequestPipeline,
   PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
@@ -196,7 +198,11 @@ export interface ProviderChangeRequestStat {
   readonly deletions: number;
 }
 
+export type ProviderChangeRequestParent = PullRequestParent;
+
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  readonly parent?: ProviderChangeRequestParent;
+  readonly pipeline?: PullRequestPipeline;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;

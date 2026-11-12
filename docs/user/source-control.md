@@ -1,7 +1,7 @@
 # Source control
 
-T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, and Cursor
-Origin to clone and publish repositories, create pull requests, and review changes.
+T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor
+Origin, and Entire to clone and publish repositories, create pull requests, and review changes.
 
 ## Review turn changes
 
@@ -143,6 +143,29 @@ If cloning or pushing asks for a username, run `origin auth setup-git` to point 
 credentials again. Origin repositories use HTTPS and are published privately. Repositories mirrored
 from GitHub keep their pull requests on GitHub; open those from the GitHub remote.
 
+### Entire
+
+Install the [Entire CLI](https://docs.entire.io) on your T3 Code server and sign in:
+
+```bash
+entire login
+```
+
+T3 Code recognizes a repository by its `entire://` remote and calls its change requests trails.
+An Entire trail can span repositories, and each repository's branch on it is a change with its own
+number, review, and merge. T3 Code lists and opens one change at a time: the Summary tab shows the
+project trail it belongs to and the trail's other changes, which you can open from there. The
+title and description come from the project trail.
+
+You can comment, reply to and resolve discussions, approve or request changes, close, reopen, and
+merge. Entire merges with a merge commit. Marking a trail ready or draft is offered only where the
+repository has an approval gate, because Entire does not track readiness elsewhere. Line comments,
+reviewer requests, reactions, and editing the title or description are not available yet; use
+entire.com for those. Checking out a trail uses `entire trail checkout`, which needs the
+repository's remote to be named `origin`.
+
+When publishing, name the repository as `project/name`. The project must already exist.
+
 ## Start, clone, or publish a project
 
 To start from nothing, choose **New project** in the command palette (`Cmd/Ctrl+K`), or
@@ -155,7 +178,9 @@ publish it. If Git has no name or email on that machine, the project is created 
 first commit.
 
 Use **Add Project** in the command palette (`Cmd/Ctrl+K`) to clone a repository. Choose a hosting
-provider or paste a Git URL, then choose where to save it. A branch or file page copied from GitHub,
+provider or paste a Git URL, then choose where to save it. Only GitHub is listed at first. To list
+another provider here and in **Publish Repository**, turn on its switch under
+**Settings → Source control**. A branch or file page copied from GitHub,
 GitLab, GitCafe, Codeberg or Bitbucket also works: T3 Code clones that repository's default branch.
 On other hosts, paste the repository's clone URL. The project opens right away while the
 clone runs in the background: you can write your first prompt, and sending waits until the files
@@ -320,7 +345,7 @@ Linking and unlinking are available in the web and desktop clients.
 The **Linked pull requests** panel lists every review and groups stacks. Unlink a review from its
 row menu. An unlinked stack layer stays out of later syncs. Open linked reviews refresh on the server;
 closed reviews refresh periodically so reopening one on the host is detected. Merged reviews refresh
-when requested. A settled thread's reviews stop refreshing until you unsettle it. With **Auto-settle merged threads** enabled, a thread can settle after every linked
+when requested. Settling a thread refreshes its open and closed reviews once; after that they stop refreshing until you unsettle it. With **Auto-settle merged threads** enabled, a thread can settle after every linked
 review is terminal. An open or unsynced link keeps it active.
 
 Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_pull_request`. While

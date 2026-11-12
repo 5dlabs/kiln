@@ -1,3 +1,4 @@
+import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,6 +21,8 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   HammerIcon,
+  MilestoneIcon,
+  SplitIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
   TagIcon,
@@ -314,14 +317,7 @@ function CollapsedComment({
               className="mt-2 block w-full truncate text-left text-xs text-muted-foreground hover:text-foreground"
               onClick={() => statusTriggerRef.current?.focus({ preventScroll: true })}
             >
-              {body
-                .replace(/<!--[\s\S]*?-->/gu, "")
-                .replace(/^\s*>?\s*\[!\w+\]\s*$/gmu, "")
-                .replace(/!?(\[([^\]]+)\])\([^)]*\)/gu, "$2")
-                .replace(/^[\s>#*-]+/gmu, "")
-                .replace(/[*`]/gu, "")
-                .replace(/\s+/g, " ")
-                .trim()}
+              {pullRequestCommentPreview(body)}
             </CollapsibleTrigger>
           ) : null}
         </div>
@@ -441,6 +437,91 @@ const COMMENT_FILTER_STORAGE_KEY = "t3code:pull-request-comment-filter:v1";
 const CommentFilterSchema = Schema.Struct({ bots: Schema.Boolean, resolved: Schema.Boolean });
 const DEFAULT_COMMENT_FILTER: typeof CommentFilterSchema.Type = { bots: false, resolved: false };
 
+/**
+ * For a host whose change requests hang off a larger unit, such as an Entire trail spanning
+ * repositories: that unit, then each repository's change on it. The two are numbered separately,
+ * so each is shown with what it numbers.
+ */
+function ParentRows({
+  parent,
+  reference,
+  threadRef,
+  onSelect,
+}: {
+  threadRef: ScopedThreadRef | null;
+  parent: NonNullable<PullRequestDetailView["parent"]>;
+  reference: PullRequestRef;
+  onSelect?: ((reference: PullRequestRef) => void) | undefined;
+}) {
+  const openLink = useOpenLink(threadRef);
+  const repositoryName = (repository: string | null) => repository?.split("/").at(-1) ?? "unknown";
+  return (
+    <>
+      <MetaRow icon={<MilestoneIcon className="size-3.5" />} label="Project trail">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="font-mono text-muted-foreground tabular-nums">#{parent.number}</span>
+          {parent.url ? (
+            <a
+              href={parent.url}
+              className="min-w-0 truncate underline-offset-2 hover:underline"
+              onClick={(event) => {
+                event.preventDefault();
+                if (parent.url) void openLink(parent.url, { event });
+              }}
+            >
+              {parent.title}
+            </a>
+          ) : (
+            <span className="min-w-0 truncate">{parent.title}</span>
+          )}
+        </span>
+      </MetaRow>
+      <MetaRow icon={<SplitIcon className="size-3.5" />} label="Changes">
+        <span
+          className="flex min-w-0 flex-wrap items-center gap-1"
+          data-pull-request-parent-changes
+        >
+          {parent.changes.map((change) => {
+            const label = `${repositoryName(change.repository)} #${change.number}`;
+            const className = cn(
+              "inline-flex max-w-56 items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-2xs",
+              change.current ? "border-primary/40 bg-primary/10" : "text-muted-foreground",
+            );
+            const state =
+              change.state === "open" ? null : (
+                <span className="font-sans text-3xs uppercase">{change.state}</span>
+              );
+            const repository = change.repository;
+            const key = `${change.repository}#${change.number}`;
+            const chip =
+              change.current || repository === null || onSelect === undefined ? (
+                <span className={className} aria-current={change.current ? "true" : undefined}>
+                  <span className="truncate">{label}</span>
+                  {state}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className={cn(className, "hover:text-foreground")}
+                  onClick={() => onSelect({ ...reference, repository, number: change.number })}
+                >
+                  <span className="truncate">{label}</span>
+                  {state}
+                </button>
+              );
+            return (
+              <Tooltip key={key}>
+                <TooltipTrigger render={chip} />
+                <TooltipPopup>{change.title}</TooltipPopup>
+              </Tooltip>
+            );
+          })}
+        </span>
+      </MetaRow>
+    </>
+  );
+}
+
 export function PullRequestSummaryTab({
   revealUrl,
   onRevealSettled,
@@ -459,7 +540,10 @@ export function PullRequestSummaryTab({
   onAddToChat,
   onRefresh,
   onRefreshChecks = onRefresh,
+  onSelectPullRequest,
 }: {
+  /** Opens another change request, as one of the parent's other changes. */
+  onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
   /** A clicked link to scroll to, until onRevealSettled reports it shown. */
   revealUrl?: string | undefined;
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
@@ -838,6 +922,14 @@ export function PullRequestSummaryTab({
     >
       <section className="px-4 pt-2.5 pb-1">
         <div className="space-y-2">
+          {detail.parent ? (
+            <ParentRows
+              parent={detail.parent}
+              reference={reference}
+              threadRef={threadRef}
+              onSelect={onSelectPullRequest}
+            />
+          ) : null}
           <MetaRow icon={<UsersIcon className="size-3.5" />} label="Reviewers">
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               {reviewerEntries.length === 0 ? (

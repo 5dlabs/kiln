@@ -2,6 +2,7 @@ import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/defini
 import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
 import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
 import * as CursorOrigin from "@t3tools/source-control-cursor-origin/shared/definition";
+import * as Entire from "@t3tools/source-control-entire/shared/definition";
 import * as Forgejo from "@t3tools/source-control-forgejo/shared/definition";
 import * as GitCafe from "@t3tools/source-control-gitcafe/shared/definition";
 import * as GitHub from "@t3tools/source-control-github/shared/definition";
@@ -24,16 +25,19 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     Forgejo.definition,
     Bitbucket.definition,
     AzureDevOps.definition,
+    Entire.definition,
   ],
   {
     claimChangeRequestUrlsFirst: [
       GitCafe.definition.kind,
       CursorOrigin.definition.kind,
       AzureDevOps.definition.kind,
+      Entire.definition.kind,
     ],
     recognizeRemotesIn: [
       GitCafe.definition.kind,
       CursorOrigin.definition.kind,
+      Entire.definition.kind,
       Forgejo.definition.kind,
       GitHub.definition.kind,
       GitLab.definition.kind,

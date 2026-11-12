@@ -619,6 +619,80 @@ export const PullRequestReportStateInput = Schema.Struct({
 });
 export type PullRequestReportStateInput = typeof PullRequestReportStateInput.Type;
 
+/**
+ * For a host whose change requests belong to a larger unit of work, such as an Entire trail that
+ * spans repositories: that unit, and every change request on it. Each is numbered within its own
+ * repository, separately from the parent.
+ */
+export const PullRequestParent = Schema.Struct({
+  number: PositiveInt,
+  title: TrimmedNonEmptyString,
+  url: Schema.NullOr(Schema.String),
+  changes: Schema.Array(
+    Schema.Struct({
+      /** Null when the host did not name the repository, so the change cannot be opened here. */
+      repository: Schema.NullOr(TrimmedNonEmptyString),
+      number: PositiveInt,
+      title: TrimmedNonEmptyString,
+      state: PullRequestState,
+      url: Schema.NullOr(Schema.String),
+      current: Schema.Boolean,
+    }),
+  ),
+});
+export type PullRequestParent = typeof PullRequestParent.Type;
+
+/** A rule the host checks before it will merge, such as an Entire review gate. */
+export const PullRequestGate = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  /** `off` is a gate the repository has turned off: it is listed but decides nothing. */
+  state: Schema.Literals(["passed", "failed", "pending", "off"]),
+  blocking: Schema.Boolean,
+  detail: Schema.NullOr(Schema.String),
+  /** The verdict was reached on an older head than the change request's. */
+  stale: Schema.Boolean,
+});
+export type PullRequestGate = typeof PullRequestGate.Type;
+
+export const PullRequestBuildJob = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  status: PullRequestCheckStatus,
+  durationMs: Schema.NullOr(NonNegativeInt),
+  url: Schema.NullOr(Schema.String),
+});
+export type PullRequestBuildJob = typeof PullRequestBuildJob.Type;
+
+/**
+ * A CI build the host reported for the head commit. `commit` says whether the CI system itself
+ * confirmed the build ran that commit: `unverified` when it was not asked, `mismatched` when it
+ * names another. `jobs` says where the jobs came from, or why there are none.
+ */
+export const PullRequestBuild = Schema.Struct({
+  system: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  status: PullRequestCheckStatus,
+  url: Schema.NullOr(Schema.String),
+  number: Schema.optional(PositiveInt),
+  durationMs: Schema.NullOr(NonNegativeInt),
+  commit: Schema.Literals(["verified", "unverified", "mismatched"]),
+  jobs: Schema.Array(PullRequestBuildJob),
+  jobsSource: Schema.Literals(["ci", "host", "not-connected", "unreachable", "none"]),
+  /** What to do about `not-connected` or `unreachable`, or which commit a mismatch names. */
+  jobsDetail: Schema.NullOr(Schema.String),
+});
+export type PullRequestBuild = typeof PullRequestBuild.Type;
+
+/** The head commit's way to merge: the host's gates, then the CI builds behind its checks. */
+export const PullRequestPipeline = Schema.Struct({
+  headSha: Schema.NullOr(TrimmedNonEmptyString),
+  gates: Schema.Array(PullRequestGate),
+  /** Why `builds` is empty when it is, in the host's terms. Null when builds are listed. */
+  buildsDetail: Schema.NullOr(Schema.String),
+  builds: Schema.Array(PullRequestBuild),
+});
+export type PullRequestPipeline = typeof PullRequestPipeline.Type;
+
 export const PullRequestDetail = Schema.Struct({
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
@@ -658,6 +732,9 @@ export const PullRequestDetail = Schema.Struct({
   autoMergeEnabled: Schema.optional(Schema.Boolean),
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  parent: Schema.optional(PullRequestParent),
+  /** Absent for a host that reports only `checks`. */
+  pipeline: Schema.optional(PullRequestPipeline),
   maintainerCanModify: Schema.optional(Schema.Boolean),
 });
 export type PullRequestDetail = typeof PullRequestDetail.Type;
@@ -790,6 +867,8 @@ export const PullRequestSetFilesViewedInput = Schema.Struct({
     Schema.Struct({
       path: FilePath,
       viewed: Schema.Boolean,
+      /** The file's version in the diff the reader was shown; without it the head's is recorded. */
+      revision: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
     }),
   ).check(Schema.isMaxLength(MAX_FILES_VIEWED_PRESSES)),
 });
