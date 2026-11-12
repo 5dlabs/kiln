@@ -6,12 +6,14 @@
 import {
   type ChangeRequest,
   type PullRequestActor,
+  type PullRequestBuild,
   type PullRequestCheck,
   type PullRequestCheckStatus,
   type PullRequestChecksState,
   type PullRequestComment,
   type PullRequestCommit,
   type PullRequestOverviewThread,
+  type PullRequestPipeline,
   type PullRequestState,
   type PullRequestViewerPermissions,
   SourceControlProviderKind,
@@ -126,6 +128,18 @@ const CheckRunSchema = Schema.Struct({
   conclusion: optional(Schema.String),
   details_url: optional(Schema.String),
   app_name: optional(Schema.String),
+  started_at: optional(Schema.String),
+  completed_at: optional(Schema.String),
+  steps: optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        status: Schema.String,
+        conclusion: optional(Schema.String),
+      }),
+    ),
+  ),
 });
 
 const MergeabilitySchema = Schema.Struct({
@@ -140,6 +154,26 @@ const MergeabilitySchema = Schema.Struct({
     }),
   ),
 });
+
+/** `TrailMergeabilityResponse`: the change's merge gates, which its detail leaves out. */
+export const EntireGatesSchema = Schema.Struct({
+  ...MergeabilitySchema.fields,
+  gates: optional(
+    Schema.Array(
+      Schema.Struct({
+        gate_key: Schema.String,
+        blocking: optional(Schema.Boolean),
+        status: Schema.String,
+        state: optional(Schema.String),
+        rationale: optional(Schema.String),
+        stale_reason: optional(Schema.String),
+        head_sha: optional(Schema.String),
+        evaluated_at_sha: optional(Schema.String),
+      }),
+    ),
+  ),
+});
+export type EntireGates = typeof EntireGatesSchema.Type;
 
 /** `TrailDetailResponse`: one repository's change. */
 export const EntireChangeSchema = Schema.Struct({
@@ -460,7 +494,10 @@ export function toChangeRequest(input: {
   };
 }
 
-function checkStatus(run: typeof CheckRunSchema.Type): PullRequestCheckStatus {
+function checkStatus(run: {
+  readonly status: string;
+  readonly conclusion?: string | null | undefined;
+}): PullRequestCheckStatus {
   if (run.status !== "completed") return "pending";
   switch (run.conclusion) {
     case "success":
@@ -476,6 +513,94 @@ function checkStatus(run: typeof CheckRunSchema.Type): PullRequestCheckStatus {
     default:
       return "failure";
   }
+}
+
+function elapsedMs(start: string | null | undefined, end: string | null | undefined) {
+  const elapsed = start && end ? Date.parse(end) - Date.parse(start) : Number.NaN;
+  return Number.isFinite(elapsed) && elapsed >= 0 ? Math.round(elapsed) : null;
+}
+
+const BUILDKITE_BUILD = /^https:\/\/buildkite\.com\/([^/]+)\/([^/]+)\/builds\/(\d+)(?:[/?#]|$)/u;
+
+/** The Buildkite build a check's details link names. */
+export function buildkiteBuildRef(url: string | null | undefined) {
+  const [, organization, pipeline, number] = BUILDKITE_BUILD.exec(url?.trim() ?? "") ?? [];
+  return organization && pipeline && number
+    ? { organization, pipeline, number: Number(number) }
+    : null;
+}
+
+/**
+ * Gates and builds for the head commit, as Entire reports them. A build's commit is unverified
+ * here: Entire says the check is on this head, and only the CI system can confirm what it built.
+ */
+export function entirePipeline(gates: EntireGates): PullRequestPipeline {
+  const headSha = gates.head_sha?.trim() || null;
+  const runs = gates.checks?.runs ?? [];
+  const availability = gates.checks?.availability;
+  return {
+    headSha,
+    gates: (gates.gates ?? []).map((gate) => {
+      const off = gate.state === "disabled";
+      const evaluated = gate.evaluated_at_sha?.trim();
+      return {
+        key: gate.gate_key,
+        state: off
+          ? "off"
+          : gate.status === "passed" || gate.status === "skipped"
+            ? "passed"
+            : gate.status === "failed"
+              ? "failed"
+              : "pending",
+        blocking: !off && gate.blocking !== false,
+        detail: gate.rationale?.trim() || gate.stale_reason?.trim() || null,
+        stale:
+          Boolean(gate.stale_reason?.trim()) ||
+          (Boolean(evaluated) && headSha !== null && evaluated !== headSha),
+      };
+    }),
+    buildsDetail:
+      runs.length > 0
+        ? null
+        : availability === "unavailable"
+          ? "Entire could not read this commit's CI results."
+          : availability === "not_applicable"
+            ? "No CI is connected to this repository on Entire."
+            : "No CI build has reported for this commit yet.",
+    builds: runs.flatMap((run): ReadonlyArray<PullRequestBuild> => {
+      const name = run.name.trim();
+      if (name.length === 0) return [];
+      const url = run.details_url?.trim() || null;
+      const buildkite = buildkiteBuildRef(url);
+      const steps = run.steps ?? [];
+      return [
+        {
+          system: buildkite ? "Buildkite" : run.app_name?.trim() || "CI",
+          name,
+          status: checkStatus(run),
+          url,
+          ...(buildkite ? { number: buildkite.number } : {}),
+          durationMs: elapsedMs(run.started_at, run.completed_at),
+          commit: "unverified",
+          jobs: steps.flatMap((step) =>
+            step.name.trim().length === 0
+              ? []
+              : [
+                  {
+                    id: step.id || step.name,
+                    name: step.name.trim(),
+                    status: checkStatus(step),
+                    durationMs: null,
+                    url,
+                  },
+                ],
+          ),
+          jobsSource: steps.length > 0 ? "host" : "none",
+          jobsDetail: null,
+        },
+      ];
+    }),
+  };
 }
 
 export function entireChecks(

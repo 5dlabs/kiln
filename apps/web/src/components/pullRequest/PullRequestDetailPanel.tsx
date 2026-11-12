@@ -114,6 +114,7 @@ import { openOnHostLabel } from "./pullRequestLinkContextMenu";
 import { PullRequestMarkdownContext } from "./PullRequestMarkdown";
 import { pullRequestMarkdownPlugins } from "./pullRequestMarkdown.logic";
 import { PullRequestComposer } from "./PullRequestComposer";
+import { PullRequestChecksTab } from "./PullRequestChecksTab";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 import {
@@ -210,6 +211,7 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string }> = [
   { value: "guide", label: "Guide" },
   { value: "timeline", label: "Timeline" },
   { value: "code", label: "Code" },
+  { value: "checks", label: "Checks" },
 ];
 
 // Defer the diff viewer's worker pool until Code is approached.
@@ -400,7 +402,9 @@ export function PullRequestDetailPanel({
   const requestedTab = tabOnPage ? (pageTab ?? initialTab) : selectedTab;
   const isTabAvailable = (value: PullRequestDetailTab) =>
     (value !== "code" || detail === null || detail.capabilities.diff) &&
-    (value !== "guide" || reviewGuidesEnabled);
+    (value !== "guide" || reviewGuidesEnabled) &&
+    // Only a host that reports its merge gates and builds has more to show than Summary's checks.
+    (value !== "checks" || detail?.pipeline !== undefined);
   // An unavailable tab falls back without overwriting the saved selection.
   const tab = isTabAvailable(requestedTab) ? requestedTab : "summary";
   const selectTab = (next: PullRequestDetailTab) => {
@@ -488,6 +492,9 @@ export function PullRequestDetailPanel({
     },
     code: (node: HTMLElement | null) => {
       scrollerByTab.current.code = node;
+    },
+    checks: (node: HTMLElement | null) => {
+      scrollerByTab.current.checks = node;
     },
   }));
   const foldRef = useRef<HTMLDivElement | null>(null);
@@ -1954,6 +1961,15 @@ export function PullRequestDetailPanel({
                     onRefresh={refreshDetail}
                   />
                 )}
+              </div>
+            ) : null}
+            {mountedTabs.has("checks") ? (
+              <div className={cn("absolute inset-0", tab !== "checks" && "invisible")}>
+                <PullRequestChecksTab
+                  detail={detail}
+                  threadRef={threadRef}
+                  scrollerRef={scrollerRefs.checks}
+                />
               </div>
             ) : null}
             {mountedTabs.has("code") ? (

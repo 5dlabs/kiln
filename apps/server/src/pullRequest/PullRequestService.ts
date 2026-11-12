@@ -1906,6 +1906,7 @@ export const make = Effect.gen(function* () {
               ? {}
               : { workflowApprovalsRequired: changeRequest.workflowApprovalsRequired }),
             ...(changeRequest.parent === undefined ? {} : { parent: changeRequest.parent }),
+            ...(changeRequest.pipeline === undefined ? {} : { pipeline: changeRequest.pipeline }),
           })),
         ),
       ),

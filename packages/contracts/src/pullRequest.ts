@@ -642,6 +642,57 @@ export const PullRequestParent = Schema.Struct({
 });
 export type PullRequestParent = typeof PullRequestParent.Type;
 
+/** A rule the host checks before it will merge, such as an Entire review gate. */
+export const PullRequestGate = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  /** `off` is a gate the repository has turned off: it is listed but decides nothing. */
+  state: Schema.Literals(["passed", "failed", "pending", "off"]),
+  blocking: Schema.Boolean,
+  detail: Schema.NullOr(Schema.String),
+  /** The verdict was reached on an older head than the change request's. */
+  stale: Schema.Boolean,
+});
+export type PullRequestGate = typeof PullRequestGate.Type;
+
+export const PullRequestBuildJob = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  status: PullRequestCheckStatus,
+  durationMs: Schema.NullOr(NonNegativeInt),
+  url: Schema.NullOr(Schema.String),
+});
+export type PullRequestBuildJob = typeof PullRequestBuildJob.Type;
+
+/**
+ * A CI build the host reported for the head commit. `commit` says whether the CI system itself
+ * confirmed the build ran that commit: `unverified` when it was not asked, `mismatched` when it
+ * names another. `jobs` says where the jobs came from, or why there are none.
+ */
+export const PullRequestBuild = Schema.Struct({
+  system: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  status: PullRequestCheckStatus,
+  url: Schema.NullOr(Schema.String),
+  number: Schema.optional(PositiveInt),
+  durationMs: Schema.NullOr(NonNegativeInt),
+  commit: Schema.Literals(["verified", "unverified", "mismatched"]),
+  jobs: Schema.Array(PullRequestBuildJob),
+  jobsSource: Schema.Literals(["ci", "host", "not-connected", "unreachable", "none"]),
+  /** What to do about `not-connected` or `unreachable`, or which commit a mismatch names. */
+  jobsDetail: Schema.NullOr(Schema.String),
+});
+export type PullRequestBuild = typeof PullRequestBuild.Type;
+
+/** The head commit's way to merge: the host's gates, then the CI builds behind its checks. */
+export const PullRequestPipeline = Schema.Struct({
+  headSha: Schema.NullOr(TrimmedNonEmptyString),
+  gates: Schema.Array(PullRequestGate),
+  /** Why `builds` is empty when it is, in the host's terms. Null when builds are listed. */
+  buildsDetail: Schema.NullOr(Schema.String),
+  builds: Schema.Array(PullRequestBuild),
+});
+export type PullRequestPipeline = typeof PullRequestPipeline.Type;
+
 export const PullRequestDetail = Schema.Struct({
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
@@ -682,6 +733,8 @@ export const PullRequestDetail = Schema.Struct({
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
   parent: Schema.optional(PullRequestParent),
+  /** Absent for a host that reports only `checks`. */
+  pipeline: Schema.optional(PullRequestPipeline),
   maintainerCanModify: Schema.optional(Schema.Boolean),
 });
 export type PullRequestDetail = typeof PullRequestDetail.Type;

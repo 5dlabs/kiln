@@ -16,6 +16,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as Buildkite from "./Buildkite.ts";
 import * as EntireApi from "./EntireApi.ts";
 import {
   diffStats,
@@ -28,7 +29,10 @@ import {
   entireChecks,
   entireCommits,
   EntireDiscussionListSchema,
+  type EntireGates,
+  EntireGatesSchema,
   entireOverviewThreads,
+  entirePipeline,
   entireReviewers,
   entireState,
   EntireTimelineSchema,
@@ -82,6 +86,7 @@ function statusFilter(state: PullRequestListState): string | null {
 
 export const make = Effect.gen(function* () {
   const api = yield* EntireApi.EntireApi;
+  const buildkite = yield* Buildkite.make;
 
   const locate = (input: ProviderRepositoryRef, operation: string) =>
     api.target({ cwd: input.cwd, operation, repository: input.repository });
@@ -133,6 +138,29 @@ export const make = Effect.gen(function* () {
               () => Effect.succeed(null),
             ),
           );
+
+  /** Null for a change with no gates left to read, as a merged or closed one may have. */
+  const readGates = (
+    input: ProviderRepositoryRef & { readonly number: number },
+    target: EntireApi.EntireTarget,
+  ): Effect.Effect<EntireGates | null, EntireApi.EntireApiError> =>
+    api
+      .json(
+        {
+          cwd: input.cwd,
+          operation: "getChangeRequest",
+          baseUrl: target.baseUrl,
+          path: `${changePath(target.repoId, input.number)}/mergeability`,
+        },
+        "TrailMergeabilityResponse",
+        EntireGatesSchema,
+      )
+      .pipe(
+        Effect.catchIf(
+          (error) => error.reason === "not-found",
+          () => Effect.succeed(null),
+        ),
+      );
 
   /**
    * The change's own diff: against where it left its base, not the base's tip, so commits the
@@ -299,7 +327,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const { target, change } = yield* readChange(input, "getChangeRequest");
         const head = change.head_sha?.trim() || change.mergeability?.head_sha?.trim() || null;
-        const [trail, stats] = yield* Effect.all(
+        const [trail, stats, gates] = yield* Effect.all(
           [
             readTrail(input, target, change.parent, "getChangeRequest"),
             head === null
@@ -315,9 +343,11 @@ export const make = Effect.gen(function* () {
                   // Counts are decoration; the Code tab reports a diff that cannot be read.
                   Effect.orElseSucceed(() => null),
                 ),
+            readGates(input, target),
           ],
-          { concurrency: 2 },
+          { concurrency: 3 },
         );
+        const pipeline = gates === null ? null : entirePipeline(gates);
         const state = entireState(change.status);
         const behindBy = change.mergeability?.behind_by;
         return {
@@ -342,6 +372,18 @@ export const make = Effect.gen(function* () {
             : {
                 behindBy: Math.max(0, behindBy),
                 baseComparison: behindBy > 0 ? ("behind" as const) : ("up-to-date" as const),
+              }),
+          ...(pipeline === null
+            ? {}
+            : {
+                pipeline: {
+                  ...pipeline,
+                  builds: yield* buildkite.describe({
+                    cwd: input.cwd,
+                    builds: pipeline.builds,
+                    headSha: pipeline.headSha,
+                  }),
+                },
               }),
           ...(trail === null
             ? {}
