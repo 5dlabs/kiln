@@ -279,7 +279,7 @@ describe("sourceControlClients.recognizeRemote", () => {
     expect(kindOfRemote("entire://aws-us-east-2.entire.io/et/acme/web")).toBe("entire");
     expect(
       sourceControlClients.repositoryKeyFromRemote("entire://aws-us-east-2.entire.io/et/Acme/Web"),
-    ).toBe("entire.io/et/acme/web");
+    ).toBe("entire.com/et/acme/web");
   });
 
   it("reads a remote no host claims as an unknown host, and a local path as no host", () => {

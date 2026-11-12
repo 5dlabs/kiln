@@ -7,8 +7,15 @@ import {
   parseGitRemoteHost,
 } from "@t3tools/source-control-core/shared/definition";
 
-/** Entire's web host. Git remotes name a regional cluster under it instead. */
-export const ENTIRE_WEB_HOST = "entire.io";
+/** Entire's web host. Git remotes name a regional cluster under `entire.io` instead. */
+export const ENTIRE_WEB_HOST = "entire.com";
+const ENTIRE_CLUSTER_DOMAIN = "entire.io";
+/** Hosts whose trail pages are Entire's: its site, and the older address its tools still print. */
+const ENTIRE_WEB_HOSTS = new Set([
+  ENTIRE_WEB_HOST,
+  `www.${ENTIRE_WEB_HOST}`,
+  ENTIRE_CLUSTER_DOMAIN,
+]);
 export const ENTIRE_WEB_BASE_URL = `https://${ENTIRE_WEB_HOST}`;
 
 const KIND = SourceControlProviderKind.make("entire");
@@ -34,6 +41,12 @@ export interface EntireRepository {
   readonly path: string;
 }
 
+/** A repository as a git remote names it, on one of the clusters it is placed on. */
+export interface EntireRemoteRepository extends EntireRepository {
+  /** The cluster's host, such as `aws-us-east-2.entire.io`. */
+  readonly cluster: string;
+}
+
 /** Reads `<forge>/<project>/<name>`, with or without the leading slash the CLI prints. */
 export function parseEntireRepositoryPath(path: string): EntireRepository | null {
   const match = REPOSITORY_PATH.exec(
@@ -48,16 +61,17 @@ export function parseEntireRepositoryPath(path: string): EntireRepository | null
     : null;
 }
 
-function isEntireHost(hostname: string): boolean {
-  return hostname === ENTIRE_WEB_HOST || hostname.endsWith(`.${ENTIRE_WEB_HOST}`);
+function isEntireCluster(hostname: string): boolean {
+  return hostname.endsWith(`.${ENTIRE_CLUSTER_DOMAIN}`);
 }
 
 /** The repository an `entire://<cluster>/<forge>/<project>/<name>` remote names. */
-export function parseEntireRemote(remoteUrl: string): EntireRepository | null {
+export function parseEntireRemote(remoteUrl: string): EntireRemoteRepository | null {
   const remote = parseGitRemoteHost(remoteUrl);
-  if (remote === null || !isEntireHost(remote.hostname)) return null;
+  if (remote === null || !isEntireCluster(remote.hostname)) return null;
   try {
-    return parseEntireRepositoryPath(new URL(remote.remoteUrl).pathname);
+    const repository = parseEntireRepositoryPath(new URL(remote.remoteUrl).pathname);
+    return repository === null ? null : { ...repository, cluster: remote.hostname };
   } catch {
     return null;
   }
@@ -70,7 +84,7 @@ export function parseEntireRemote(remoteUrl: string): EntireRepository | null {
 export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
   const hostname = url.hostname.toLowerCase();
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-  if (hostname !== ENTIRE_WEB_HOST && hostname !== `www.${ENTIRE_WEB_HOST}`) return null;
+  if (!ENTIRE_WEB_HOSTS.has(hostname)) return null;
   for (const route of CHANGE_ROUTES) {
     const [, forge, project, name, rawNumber] = route.exec(url.pathname) ?? [];
     const number = Number(rawNumber);
@@ -92,9 +106,7 @@ export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
  */
 function repositoryKeyFromRemote(key: string): string | null {
   const [host = "", ...path] = key.split("/");
-  return host !== ENTIRE_WEB_HOST &&
-    isEntireHost(host) &&
-    parseEntireRepositoryPath(path.join("/")) !== null
+  return isEntireCluster(host) && parseEntireRepositoryPath(path.join("/")) !== null
     ? `${ENTIRE_WEB_HOST}/${path.join("/")}`
     : null;
 }
@@ -124,7 +136,7 @@ export const definition = defineSourceControl({
       : `${ENTIRE_WEB_BASE_URL}/${repository}/trails/${number}`,
   parseChangeRequestUrl,
   changeRequestUrlFromReferenceAutolink: () => null,
-  changeRequestActions: new Set(),
+  changeRequestActions: new Set(["merge", "ready", "draft", "close", "reopen"] as const),
   checkoutCommand: ({ headBranch }) => `entire trail checkout --branch ${headBranch}`,
   changeRequestCloseCommand: /\bentire\s+trail\s+merge\b/u,
   authorProfileUrl: () => null,
@@ -139,7 +151,7 @@ export const definition = defineSourceControl({
   },
   checkoutChangeRequestHost: () => ENTIRE_WEB_HOST,
   recognizeRemote: ({ hostname }) =>
-    isEntireHost(hostname) ? { kind: KIND, name: "Entire", baseUrl: ENTIRE_WEB_BASE_URL } : null,
+    isEntireCluster(hostname) ? { kind: KIND, name: "Entire", baseUrl: ENTIRE_WEB_BASE_URL } : null,
   changeRequestHost: () => ENTIRE_WEB_HOST,
   repositoryKeyFromRemote,
   canonicalRepositoryKey: (key) =>

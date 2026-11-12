@@ -619,6 +619,29 @@ export const PullRequestReportStateInput = Schema.Struct({
 });
 export type PullRequestReportStateInput = typeof PullRequestReportStateInput.Type;
 
+/**
+ * For a host whose change requests belong to a larger unit of work, such as an Entire trail that
+ * spans repositories: that unit, and every change request on it. Each is numbered within its own
+ * repository, separately from the parent.
+ */
+export const PullRequestParent = Schema.Struct({
+  number: PositiveInt,
+  title: TrimmedNonEmptyString,
+  url: Schema.NullOr(Schema.String),
+  changes: Schema.Array(
+    Schema.Struct({
+      /** Null when the host did not name the repository, so the change cannot be opened here. */
+      repository: Schema.NullOr(TrimmedNonEmptyString),
+      number: PositiveInt,
+      title: TrimmedNonEmptyString,
+      state: PullRequestState,
+      url: Schema.NullOr(Schema.String),
+      current: Schema.Boolean,
+    }),
+  ),
+});
+export type PullRequestParent = typeof PullRequestParent.Type;
+
 export const PullRequestDetail = Schema.Struct({
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
@@ -658,6 +681,7 @@ export const PullRequestDetail = Schema.Struct({
   autoMergeEnabled: Schema.optional(Schema.Boolean),
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
+  parent: Schema.optional(PullRequestParent),
   maintainerCanModify: Schema.optional(Schema.Boolean),
 });
 export type PullRequestDetail = typeof PullRequestDetail.Type;

@@ -1,4 +1,7 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  type ChangeRequestTerminology,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
@@ -107,7 +110,24 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 
+/** What the thread's host calls a change request, in the forms the panel's labels need. */
+function changeRequestLabels(terms: ChangeRequestTerminology | undefined) {
+  const { singular, plural } = terms ?? sourceControlClients.get(null).changeRequest;
+  const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+  return {
+    one: capitalize(singular),
+    many: capitalize(plural),
+    linked: `Linked ${plural}`,
+    noneOnBranch: `No ${singular} on this branch yet.`,
+    noneOnThreadBranch: `This thread's branch has no ${singular} yet.`,
+    noneLinked: `No linked ${plural} available.`,
+    noneLinkedOnThread: `No linked ${plural} are available for this thread.`,
+  };
+}
+
 export interface RightPanelTabsProps {
+  /** Absent means the default host's terms, as for a thread with no repository. */
+  changeRequestTerms?: ChangeRequestTerminology | undefined;
   mode: PreviewPanelMode;
   maximized?: boolean;
   open?: boolean;
@@ -178,8 +198,6 @@ const SURFACE_DISABLED_REASONS = {
   terminal: "Terminal surfaces are only available from a project thread.",
   files: "Files are only available when a project is open.",
   diff: "Diff is only available for server threads in Git repositories.",
-  pullRequest: "This thread's branch has no pull request yet.",
-  pullRequests: "No linked pull requests are available for this thread.",
   device: "Devices are only available from a thread.",
   sideChat: "Side chats start after the first message.",
 } as const;
@@ -203,8 +221,6 @@ const SURFACE_UNAVAILABLE_HINTS = {
   terminal: "Available when a project is open.",
   files: "Available when a project is open.",
   diff: "Available for Git repositories.",
-  pullRequest: "No pull request on this branch yet.",
-  pullRequests: "No linked pull requests available.",
   device: "Available from a thread.",
   sideChat: "Available after the first message.",
 } as const;
@@ -335,8 +351,10 @@ function RightPanelEmptyState(props: {
   deviceAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
+  changeRequestTerms: ChangeRequestTerminology | undefined;
 }) {
   const [highlight, setHighlight] = useState(-1);
+  const changeRequest = changeRequestLabels(props.changeRequestTerms);
 
   const actions = [
     {
@@ -372,19 +390,19 @@ function RightPanelEmptyState(props: {
       onClick: props.onAddDiff,
     },
     {
-      label: "Pull request",
+      label: changeRequest.one,
       icon: PullRequestGlyph.pullRequest,
       shortcut: "P",
       available: props.pullRequestAvailable,
-      disabledReason: SURFACE_UNAVAILABLE_HINTS.pullRequest,
+      disabledReason: changeRequest.noneOnBranch,
       onClick: props.onAddPullRequest,
     },
     {
-      label: "Linked pull requests",
+      label: changeRequest.linked,
       icon: PullRequestGlyph.link,
       shortcut: "L",
       available: props.pullRequestsAvailable,
-      disabledReason: SURFACE_UNAVAILABLE_HINTS.pullRequests,
+      disabledReason: changeRequest.noneLinked,
       onClick: props.onAddPullRequests,
     },
     {
@@ -573,6 +591,7 @@ function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
+  changeRequestTerms: ChangeRequestTerminology | undefined,
 ): string {
   switch (surface.kind) {
     case "diff":
@@ -591,7 +610,7 @@ function surfaceTitle(
     case "pull-request":
       return `#${surface.number}`;
     case "pull-requests":
-      return "Pull requests";
+      return changeRequestLabels(changeRequestTerms).many;
     case "device":
       return surface.title ?? surface.target?.name ?? "Device";
     case "side-chat":
@@ -1096,6 +1115,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     });
   };
 
+  const changeRequest = changeRequestLabels(props.changeRequestTerms);
   const addSurfaceActions = [
     {
       label: "Browser",
@@ -1130,19 +1150,19 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       onClick: props.onAddDiff,
     },
     {
-      label: "Pull request",
+      label: changeRequest.one,
       icon: PullRequestGlyph.pullRequest,
       shortcut: "P",
       available: props.pullRequestAvailable,
-      disabledReason: SURFACE_DISABLED_REASONS.pullRequest,
+      disabledReason: changeRequest.noneOnThreadBranch,
       onClick: props.onAddPullRequest,
     },
     {
-      label: "Linked pull requests",
+      label: changeRequest.linked,
       icon: PullRequestGlyph.link,
       shortcut: "L",
       available: props.pullRequestsAvailable,
-      disabledReason: SURFACE_DISABLED_REASONS.pullRequests,
+      disabledReason: changeRequest.noneLinkedOnThread,
       onClick: props.onAddPullRequests,
     },
     {
@@ -1328,7 +1348,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       workspaceFocusKey={`panel:${props.environmentId}:${props.activeSurfaceId ?? "empty"}`}
       workspaceLabel={
         focusedSurface
-          ? `Workspace panel: ${surfaceTitle(focusedSurface, props.previewSessions, props.terminalLabelsById)}`
+          ? `Workspace panel: ${surfaceTitle(focusedSurface, props.previewSessions, props.terminalLabelsById, props.changeRequestTerms)}`
           : "Workspace panel"
       }
       mode={props.mode}
@@ -1379,7 +1399,12 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     dragDisabled={!props.onMoveSurface || renamingDevice === surface.id}
                     active={surface.id === props.activeSurfaceId}
                     pending={props.pendingSurfaceIds.has(surface.id)}
-                    title={surfaceTitle(surface, props.previewSessions, props.terminalLabelsById)}
+                    title={surfaceTitle(
+                      surface,
+                      props.previewSessions,
+                      props.terminalLabelsById,
+                      props.changeRequestTerms,
+                    )}
                     audio={tabAudioState(
                       previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
                     )}
@@ -1538,6 +1563,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            changeRequestTerms={props.changeRequestTerms}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}

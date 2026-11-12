@@ -1,7 +1,7 @@
 # Source control
 
-T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, and Cursor
-Origin to clone and publish repositories, create pull requests, and review changes.
+T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor
+Origin, and Entire to clone and publish repositories, create pull requests, and review changes.
 
 ## Review turn changes
 
@@ -142,6 +142,29 @@ origin auth login
 If cloning or pushing asks for a username, run `origin auth setup-git` to point Git at the CLI's
 credentials again. Origin repositories use HTTPS and are published privately. Repositories mirrored
 from GitHub keep their pull requests on GitHub; open those from the GitHub remote.
+
+### Entire
+
+Install the [Entire CLI](https://docs.entire.io) on your T3 Code server and sign in:
+
+```bash
+entire login
+```
+
+T3 Code recognizes a repository by its `entire://` remote and calls its change requests trails.
+An Entire trail can span repositories, and each repository's branch on it is a change with its own
+number, review, and merge. T3 Code lists and opens one change at a time: the Summary tab shows the
+project trail it belongs to and the trail's other changes, which you can open from there. The
+title and description come from the project trail.
+
+You can comment, reply to and resolve discussions, approve or request changes, close, reopen, and
+merge. Entire merges with a merge commit. Marking a trail ready or draft is offered only where the
+repository has an approval gate, because Entire does not track readiness elsewhere. Line comments,
+reviewer requests, reactions, and editing the title or description are not available yet; use
+entire.com for those. Checking out a trail uses `entire trail checkout`, which needs the
+repository's remote to be named `origin`.
+
+When publishing, name the repository as `project/name`. The project must already exist.
 
 ## Start, clone, or publish a project
 

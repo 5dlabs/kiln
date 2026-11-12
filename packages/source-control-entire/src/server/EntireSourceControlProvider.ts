@@ -4,11 +4,9 @@ import {
   providerAuth,
   type SourceControlCliDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -20,41 +18,34 @@ import {
   parseEntireRepositoryPath,
 } from "../shared/definition.ts";
 
+import * as EntireApi from "./EntireApi.ts";
 import {
   entireAccount,
   entireChangeReference,
   entireCloneUrl,
+  EntireChangeListSchema,
+  EntireChangeSchema,
   EntireRepositoryViewSchema,
+  entireState,
   EntireTrailSchema,
-  selectEntireChange,
-  toEntireChangeRequest,
-} from "./entireTrails.ts";
+  toChangeRequest,
+} from "./entireChanges.ts";
 
-const ENTIRE_COMMAND = "entire";
 const KIND = SourceControlProviderKind.make("entire");
-const DEFAULT_TIMEOUT_MS = 30_000;
 /** `entire repo create` waits for the repository to be provisioned before it answers. */
 const CREATE_REPOSITORY_WAIT = "2m";
 const CREATE_REPOSITORY_TIMEOUT_MS = 150_000;
-const MAX_OUTPUT_BYTES = 8_000_000;
-const UNAUTHENTICATED_DETAIL = "Entire CLI is not signed in. Run `entire login` and retry.";
-/** What `entire trail show` says of a branch or number that has no trail, which is an answer. */
-const NO_TRAIL = /no discoverable project trail|no trail .*found|no change .* found/iu;
+const PAGE_SIZE = 100;
+/** Entire's list takes no branch filter, so a branch's change is looked for this many pages deep. */
+const MAX_BRANCH_PAGES = 5;
 
-class EntireCliError extends Schema.TaggedError<EntireCliError>()("EntireCliError", {
-  operation: Schema.String,
-  reason: Schema.Literals(["missing-tool", "unauthenticated", "not-found", "failed"]),
-  detail: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
-}) {}
-
-const isEntireCliError = Schema.is(EntireCliError);
+const isEntireApiError = Schema.is(EntireApi.EntireApiError);
 
 export const discovery = {
   type: "cli",
   kind: KIND,
   label: "Entire",
-  executable: ENTIRE_COMMAND,
+  executable: EntireApi.ENTIRE_COMMAND,
   versionArgs: ["--version"],
   authArgs: ["auth", "status", "--json"],
   parseAuth: (input) => {
@@ -70,195 +61,88 @@ export const discovery = {
   installHint: "Install the Entire CLI from https://docs.entire.io, then run `entire login`.",
 } satisfies SourceControlCliDiscoverySpec;
 
-function failure(operation: string, stderr: string): EntireCliError {
-  const firstLine = stderr
-    .split(/\r?\n/u)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0)
-    ?.replace(/^Error:\s*/u, "");
-  const reason = /not (?:logged|signed) in|entire login|unauthenticated|unauthorized/iu.test(stderr)
-    ? "unauthenticated"
-    : NO_TRAIL.test(stderr) || /\bnot found\b/iu.test(stderr)
-      ? "not-found"
-      : "failed";
-  return new EntireCliError({
-    operation,
-    reason,
-    detail:
-      reason === "unauthenticated"
-        ? UNAUTHENTICATED_DETAIL
-        : (firstLine ?? "Entire CLI command failed."),
-  });
-}
+const ChangePageSchema = Schema.Struct({
+  ...EntireChangeListSchema.fields,
+  next_cursor: Schema.optional(Schema.NullOr(Schema.String)),
+});
 
 export const make = Effect.gen(function* () {
+  const api = yield* EntireApi.EntireApi;
   const fs = yield* FileSystem.FileSystem;
-  const { git, process } = yield* SourceControlHost.SourceControlHost;
 
-  const execute = Effect.fn("EntireSourceControlProvider.execute")(function* (input: {
-    readonly cwd: string;
-    readonly operation: string;
-    readonly args: ReadonlyArray<string>;
-    readonly timeoutMs?: number;
-  }) {
-    const result = yield* process
-      .run({
-        operation: `Entire.${input.operation}`,
-        command: ENTIRE_COMMAND,
-        args: input.args,
-        cwd: input.cwd,
-        env: { NO_COLOR: "1" },
-        allowNonZeroExit: true,
-        timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxOutputBytes: MAX_OUTPUT_BYTES,
-        outputMode: "error",
-      })
-      .pipe(
-        Effect.mapError((cause) => {
-          const missing =
-            cause._tag === "VcsProcessSpawnError" &&
-            cause.cause instanceof PlatformError.PlatformError &&
-            cause.cause.reason._tag === "NotFound";
-          return new EntireCliError({
-            operation: input.operation,
-            reason: missing ? "missing-tool" : "failed",
-            detail: missing
-              ? "Entire CLI (`entire`) is required but not available on PATH."
-              : "Entire CLI could not be run.",
-            cause,
-          });
-        }),
-      );
-    if (result.exitCode !== 0) return yield* failure(input.operation, result.stderr);
-    return result.stdout;
-  });
+  const changesPath = (target: EntireApi.EntireTarget) =>
+    `/repos/${encodeURIComponent(target.repoId)}/trails`;
 
-  const executeJson = <S extends Schema.Codec<unknown, unknown, never, never>>(
-    input: Parameters<typeof execute>[0],
-    schema: S,
-  ) =>
-    execute(input).pipe(
-      Effect.flatMap((stdout) => {
-        const decoded = decodeJsonResult(schema)(stdout);
-        return Result.isSuccess(decoded)
-          ? Effect.succeed(decoded.success)
-          : Effect.fail(
-              new EntireCliError({
-                operation: input.operation,
-                reason: "failed",
-                detail: "Entire CLI returned output this version cannot read.",
-                cause: decoded.failure,
-              }),
-            );
-      }),
-    );
-
-  const remoteOf = Effect.fn("EntireSourceControlProvider.remoteOf")(function* (input: {
-    readonly cwd: string;
-    readonly context?: SourceControlProvider.SourceControlProviderContext;
-  }) {
-    if (input.context) return input.context;
-    const remoteName = yield* git.resolvePrimaryRemoteName(input.cwd);
-    return {
-      remoteName,
-      remoteUrl: (yield* git.readConfigValue(input.cwd, `remote.${remoteName}.url`)) ?? "",
-    };
-  });
-
-  /** The checkout's Entire repository, and the remote that names it. */
-  const resolveRepository = Effect.fn("EntireSourceControlProvider.resolveRepository")(function* (
-    input: Parameters<typeof remoteOf>[0],
+  /** The trail's title, which names a change still titled after its branch. Null if unreadable. */
+  const trailTitle = (
+    cwd: string,
+    target: EntireApi.EntireTarget,
+    parent: (typeof EntireChangeSchema.Type)["parent"],
     operation: string,
-  ) {
-    const remote = yield* remoteOf(input).pipe(Effect.orElseSucceed(() => null));
-    const repository = remote === null ? null : parseEntireRemote(remote.remoteUrl);
-    if (remote === null || repository === null)
-      return yield* new EntireCliError({
-        operation,
-        reason: "not-found",
-        detail: "This checkout has no Entire remote.",
-      });
-    return { repository, remoteName: remote.remoteName };
-  });
+  ) =>
+    parent == null
+      ? Effect.succeed(null)
+      : api
+          .json(
+            {
+              cwd,
+              operation,
+              baseUrl: target.baseUrl,
+              path: `/${encodeURIComponent(parent.host)}/${encodeURIComponent(parent.project)}/trails/${encodeURIComponent(parent.id)}`,
+            },
+            "TrailResponse",
+            EntireTrailSchema,
+          )
+          .pipe(
+            Effect.map((trail) => trail.title),
+            Effect.orElseSucceed(() => null),
+          );
 
-  /** Named explicitly so the CLI never falls back to a remote called `origin`. */
-  const repositoryArgs = (repository: EntireRepository) => [
-    "--project",
-    `${repository.forge}/${repository.project}`,
-    "--repo",
-    repository.path,
-  ];
-
-  /** The remote's default branch as the last fetch left it, which costs no request. */
-  const remoteDefaultBranch = (cwd: string, remoteName: string) =>
-    git
-      .execute({
-        operation: "Entire.remoteDefaultBranch",
-        cwd,
-        args: ["symbolic-ref", "--short", `refs/remotes/${remoteName}/HEAD`],
-      })
-      .pipe(
-        Effect.map((result) => {
-          const ref = result.stdout.trim();
-          const branch = ref.startsWith(`${remoteName}/`) ? ref.slice(remoteName.length + 1) : ref;
-          return result.exitCode === 0 && branch.length > 0 ? branch : null;
-        }),
-        Effect.orElseSucceed(() => null),
-      );
-
-  /** Null when the branch or number has no trail. */
-  const readChange = Effect.fn("EntireSourceControlProvider.readChange")(function* (input: {
+  const changeOnBranch = Effect.fn("EntireSourceControlProvider.changeOnBranch")(function* (input: {
     readonly cwd: string;
     readonly operation: string;
-    readonly repository: EntireRepository;
-    readonly remoteName: string;
-    readonly select: { readonly number: number } | { readonly branch: string };
+    readonly target: EntireApi.EntireTarget;
+    readonly branch: string;
+    readonly state: "open" | "closed" | "merged" | "all";
   }) {
-    const { repository, select } = input;
-    const trail = yield* executeJson(
-      {
-        cwd: input.cwd,
-        operation: input.operation,
-        args: [
-          "trail",
-          "show",
-          ...repositoryArgs(repository),
-          ...("number" in select
-            ? [`${repository.name}/${select.number}`]
-            : ["--branch", select.branch]),
-          "--json",
-        ],
-      },
-      EntireTrailSchema,
-    ).pipe(
-      Effect.catchIf(
-        (error) => error.reason === "not-found",
-        () => Effect.succeed(null),
-      ),
-    );
-    const change = trail === null ? null : selectEntireChange(trail, repository, select);
-    if (trail === null || change === null) return null;
-    return toEntireChangeRequest({
-      change,
-      trail,
-      repository,
-      fallbackBase:
-        change.base === undefined || change.base.trim().length === 0
-          ? yield* remoteDefaultBranch(input.cwd, input.remoteName)
-          : null,
-    });
+    const { target } = input;
+    let cursor: string | null = null;
+    for (let page = 0; page < MAX_BRANCH_PAGES; page += 1) {
+      const query = new URLSearchParams({ per_page: String(PAGE_SIZE) });
+      if (input.state !== "all")
+        query.set("status", input.state === "open" ? "open,draft" : input.state);
+      if (cursor !== null) query.set("cursor", cursor);
+      const changes: typeof ChangePageSchema.Type = yield* api.json(
+        {
+          cwd: input.cwd,
+          operation: input.operation,
+          baseUrl: target.baseUrl,
+          path: `${changesPath(target)}?${query}`,
+        },
+        "TrailsListResponse",
+        ChangePageSchema,
+      );
+      const change = changes.items.find((item) => item.branch === input.branch);
+      if (change !== undefined)
+        return toChangeRequest({
+          change,
+          repository: target.repository,
+          trailTitle: yield* trailTitle(input.cwd, target, change.parent, input.operation),
+        });
+      cursor = changes.next_cursor?.trim() || null;
+      if (cursor === null) break;
+    }
+    return null;
   });
 
   const viewRepository = (cwd: string, repository: EntireRepository, operation: string) =>
-    executeJson(
-      { cwd, operation, args: ["repo", "view", `/${repository.path}`, "--json"] },
-      EntireRepositoryViewSchema,
-    ).pipe(
-      Effect.flatMap((view) => {
-        const url = entireCloneUrl(view);
+    api.execute({ cwd, operation, args: ["repo", "view", `/${repository.path}`, "--json"] }).pipe(
+      Effect.flatMap((stdout) => {
+        const view = decodeJsonResult(EntireRepositoryViewSchema)(stdout);
+        const url = Result.isSuccess(view) ? entireCloneUrl(view.success) : null;
         return url === null
           ? Effect.fail(
-              new EntireCliError({
+              new EntireApi.EntireApiError({
                 operation,
                 reason: "not-found",
                 detail: `Entire reports no clone URL for ${repository.path} yet.`,
@@ -277,7 +161,7 @@ export const make = Effect.gen(function* () {
     );
     return repository === null
       ? Effect.fail(
-          new EntireCliError({
+          new EntireApi.EntireApiError({
             operation,
             reason: "failed",
             detail: "Specify an Entire repository as project/name.",
@@ -297,7 +181,7 @@ export const make = Effect.gen(function* () {
           provider: KIND,
           operation,
           cwd,
-          command: ENTIRE_COMMAND,
+          command: EntireApi.ENTIRE_COMMAND,
           ...(extra?.repository
             ? {
                 repository: SourceControlProvider.transportSafeSourceControlErrorValue(
@@ -312,7 +196,7 @@ export const make = Effect.gen(function* () {
                 ),
               }
             : {}),
-          detail: isEntireCliError(cause) ? cause.detail : "Entire operation failed.",
+          detail: isEntireApiError(cause) ? cause.detail : "Entire operation failed.",
           cause,
         }),
     );
@@ -320,7 +204,7 @@ export const make = Effect.gen(function* () {
   return SourceControlProvider.SourceControlProvider.of({
     kind: KIND,
 
-    /** Entire's pages live on entire.io, not on the cluster the remote names. */
+    /** Entire's pages live on entire.com, not on the cluster the remote names. */
     refineRepositoryIdentity: Effect.fn("EntireSourceControlProvider.refineRepositoryIdentity")(
       ({ identity }) => {
         const repository =
@@ -335,17 +219,16 @@ export const make = Effect.gen(function* () {
 
     listChangeRequests: Effect.fn("EntireSourceControlProvider.listChangeRequests")(
       function* (input) {
-        const resolved = yield* resolveRepository(input, "listChangeRequests");
-        // A branch is on at most one trail, so its change is the whole answer.
-        const change = yield* readChange({
+        const target = yield* api.target({ ...input, operation: "listChangeRequests" });
+        // A branch is linked to at most one change, so that change is the whole answer.
+        const change = yield* changeOnBranch({
           cwd: input.cwd,
           operation: "listChangeRequests",
-          ...resolved,
-          select: { branch: SourceControlProvider.sourceBranch(input) },
+          target,
+          branch: SourceControlProvider.sourceBranch(input),
+          state: input.state,
         });
-        return change !== null && (input.state === "all" || change.state === input.state)
-          ? [change]
-          : [];
+        return change === null ? [] : [change];
       },
       (effect, input) =>
         effect.pipe(mapError("listChangeRequests", input.cwd, { reference: input.headSelector })),
@@ -353,34 +236,57 @@ export const make = Effect.gen(function* () {
 
     getChangeRequest: Effect.fn("EntireSourceControlProvider.getChangeRequest")(
       function* (input) {
-        const resolved = yield* resolveRepository(input, "getChangeRequest");
+        const target = yield* api.target({ ...input, operation: "getChangeRequest" });
         const reference = entireChangeReference(input.reference);
-        const inThisRepository =
-          reference.repository === null ||
-          reference.repository === resolved.repository.path.toLowerCase();
-        const select =
-          reference.number !== null
-            ? { number: reference.number }
-            : reference.branch !== null
-              ? { branch: reference.branch }
-              : null;
-        const change =
-          select === null || !inThisRepository
-            ? null
-            : yield* readChange({
-                cwd: input.cwd,
-                operation: "getChangeRequest",
-                ...resolved,
-                select,
-              });
-        if (change === null)
-          return yield* new EntireCliError({
+        const notFound = (detail: string) =>
+          new EntireApi.EntireApiError({
             operation: "getChangeRequest",
             reason: "not-found",
-            detail: inThisRepository
-              ? `No trail found for ${input.reference.trim()} in ${resolved.repository.path}.`
-              : `That trail is in ${reference.repository}, not this checkout's ${resolved.repository.path}.`,
+            detail,
           });
+        if (
+          reference.repository !== null &&
+          reference.repository !== target.repository.path.toLowerCase()
+        )
+          return yield* notFound(
+            `That trail is in ${reference.repository}, not this checkout's ${target.repository.path}.`,
+          );
+        if (reference.number === null) {
+          const change =
+            reference.branch === null
+              ? null
+              : yield* changeOnBranch({
+                  cwd: input.cwd,
+                  operation: "getChangeRequest",
+                  target,
+                  branch: reference.branch,
+                  state: "all",
+                });
+          if (change === null)
+            return yield* notFound(
+              `No trail found for ${input.reference.trim()} in ${target.repository.path}.`,
+            );
+          return change;
+        }
+        const detail = yield* api.json(
+          {
+            cwd: input.cwd,
+            operation: "getChangeRequest",
+            baseUrl: target.baseUrl,
+            path: `${changesPath(target)}/${reference.number}`,
+          },
+          "TrailDetailResponse",
+          EntireChangeSchema,
+        );
+        const change = toChangeRequest({
+          change: detail,
+          repository: target.repository,
+          trailTitle: yield* trailTitle(input.cwd, target, detail.parent, "getChangeRequest"),
+        });
+        if (change === null)
+          return yield* notFound(
+            `Trail ${reference.number} in ${target.repository.path} is ${entireState(detail.status)} and no longer has a branch.`,
+          );
         return change;
       },
       (effect, input) =>
@@ -389,16 +295,21 @@ export const make = Effect.gen(function* () {
 
     createChangeRequest: Effect.fn("EntireSourceControlProvider.createChangeRequest")(
       function* (input) {
-        const { repository } = yield* resolveRepository(input, "createChangeRequest");
+        const { repository } = yield* api.target({ ...input, operation: "createChangeRequest" });
         const body = yield* fs.readFileString(input.bodyFile);
-        // With `--repo` the CLI links the branch T3 already pushed instead of publishing one.
-        yield* execute({
+        // Creating is the CLI's: it makes the project trail, links the branch as its change, and
+        // sets the description in one step. With `--repo` it links the branch T3 already pushed
+        // and never falls back to a remote called `origin`.
+        yield* api.execute({
           cwd: input.cwd,
           operation: "createChangeRequest",
           args: [
             "trail",
             "create",
-            ...repositoryArgs(repository),
+            "--project",
+            `${repository.forge}/${repository.project}`,
+            "--repo",
+            repository.path,
             `--branch=${SourceControlProvider.sourceBranch(input)}`,
             `--base=${input.target?.refName ?? input.baseRefName}`,
             `--title=${input.title}`,
@@ -426,12 +337,12 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const repository = yield* requestedRepository(input.repository, "createRepository");
         if (repository.forge !== "et")
-          return yield* new EntireCliError({
+          return yield* new EntireApi.EntireApiError({
             operation: "createRepository",
             reason: "failed",
             detail: "Entire creates repositories it hosts. Specify one as project/name.",
           });
-        yield* execute({
+        yield* api.execute({
           cwd: input.cwd,
           operation: "createRepository",
           timeoutMs: CREATE_REPOSITORY_TIMEOUT_MS,
@@ -456,30 +367,30 @@ export const make = Effect.gen(function* () {
 
     getDefaultBranch: Effect.fn("EntireSourceControlProvider.getDefaultBranch")(
       function* (input) {
-        const { remoteName } = yield* resolveRepository(input, "getDefaultBranch");
-        return yield* remoteDefaultBranch(input.cwd, remoteName);
+        return (yield* api.target({ ...input, operation: "getDefaultBranch" })).defaultBranch;
       },
       (effect, input) => effect.pipe(mapError("getDefaultBranch", input.cwd)),
     ),
 
     checkoutChangeRequest: Effect.fn("EntireSourceControlProvider.checkoutChangeRequest")(
       function* (input) {
-        const { repository } = yield* resolveRepository(input, "checkoutChangeRequest");
+        const { repository } = yield* api.target({ ...input, operation: "checkoutChangeRequest" });
         const reference = entireChangeReference(input.reference);
+        const refuse = (detail: string) =>
+          new EntireApi.EntireApiError({
+            operation: "checkoutChangeRequest",
+            reason: "not-found",
+            detail,
+          });
         if (reference.repository !== null && reference.repository !== repository.path.toLowerCase())
-          return yield* new EntireCliError({
-            operation: "checkoutChangeRequest",
-            reason: "not-found",
-            detail: `That trail is in ${reference.repository}, not this checkout's ${repository.path}.`,
-          });
+          return yield* refuse(
+            `That trail is in ${reference.repository}, not this checkout's ${repository.path}.`,
+          );
         if (reference.number === null && reference.branch === null)
-          return yield* new EntireCliError({
-            operation: "checkoutChangeRequest",
-            reason: "not-found",
-            detail: "Specify a trail number, branch, or Entire trail URL.",
-          });
-        // The CLI looks the trail up against the remote named `origin` and takes no `--repo` here.
-        yield* execute({
+          return yield* refuse("Specify a trail number, branch, or Entire trail URL.");
+        // Checking out changes the working tree, which is the CLI's to do. It looks the trail up
+        // against the remote named `origin` and takes no `--repo` here.
+        yield* api.execute({
           cwd: input.cwd,
           operation: "checkoutChangeRequest",
           args: [

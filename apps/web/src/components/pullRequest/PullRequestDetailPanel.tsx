@@ -1876,6 +1876,7 @@ export function PullRequestDetailPanel({
               <div className={cn("absolute inset-0", tab !== "summary" && "invisible")}>
                 <PullRequestSummaryTab
                   scrollerRef={scrollerRefs.summary}
+                  onSelectPullRequest={onSelectPullRequest}
                   revealUrl={tab === "summary" ? revealUrl : undefined}
                   onRevealSettled={settleReveal}
                   environmentId={environmentId}
