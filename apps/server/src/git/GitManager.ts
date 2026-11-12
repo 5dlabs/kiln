@@ -3085,6 +3085,16 @@ export const make = Effect.gen(function* () {
         return null;
       });
 
+      // Git checks a branch out in one place only. Moving the project folder off it would
+      // disturb whoever works there, so the caller decides whether to work in that folder.
+      const headBranchInProjectCheckout = (branch: string) =>
+        new GitManagerError({
+          operation: "preparePullRequestThread",
+          cwd: input.cwd,
+          reason: "head_branch_in_project_checkout",
+          detail: `\`${branch}\` is already checked out in the project folder, and Git checks a branch out in one place only. Work in the project folder, or switch it to another branch and try again.`,
+        });
+
       const existingBranchBeforeFetch = yield* findLocalHeadBranch(input.cwd);
       const existingBranchBeforeFetchPath = existingBranchBeforeFetch?.worktreePath
         ? yield* canonicalizeExistingPath(existingBranchBeforeFetch.worktreePath)
@@ -3098,13 +3108,8 @@ export const make = Effect.gen(function* () {
           existingBranchBeforeFetch.name,
         );
       }
-      if (existingBranchBeforeFetchPath === rootWorktreePath) {
-        return yield* new GitManagerError({
-          operation: "preparePullRequestThread",
-          cwd: input.cwd,
-          detail:
-            "This PR branch is already checked out in the main repo. Use Local, or switch the main repo off that branch before creating a worktree thread.",
-        });
+      if (existingBranchBeforeFetch && existingBranchBeforeFetchPath === rootWorktreePath) {
+        return yield* headBranchInProjectCheckout(existingBranchBeforeFetch.name);
       }
 
       yield* materializePullRequestHeadBranch(
@@ -3126,13 +3131,8 @@ export const make = Effect.gen(function* () {
           existingBranchAfterFetch.name,
         );
       }
-      if (existingBranchAfterFetchPath === rootWorktreePath) {
-        return yield* new GitManagerError({
-          operation: "preparePullRequestThread",
-          cwd: input.cwd,
-          detail:
-            "This PR branch is already checked out in the main repo. Use Local, or switch the main repo off that branch before creating a worktree thread.",
-        });
+      if (existingBranchAfterFetch && existingBranchAfterFetchPath === rootWorktreePath) {
+        return yield* headBranchInProjectCheckout(existingBranchAfterFetch.name);
       }
 
       const worktree = yield* gitCore.createWorktree(

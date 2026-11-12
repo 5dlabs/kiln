@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  GitManagerError,
   ProjectId,
   SourceControlProviderKind,
   ThreadId,
@@ -7,6 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -278,6 +280,68 @@ it("adds the failing checks to a given composer instead of opening a new thread"
   expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toContain(
     "https://github.com/owner/repo/pull/1",
   );
+});
+
+it("offers the project folder when the failing branch is already checked out there", async () => {
+  await using screen = await setup();
+  state.status = "failure";
+  state.prepareThread
+    .mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new GitManagerError({
+            operation: "preparePullRequestThread",
+            cwd: "/workspace",
+            reason: "head_branch_in_project_checkout",
+            detail: "`feature` is already checked out in the project folder.",
+          }),
+        ),
+      ),
+    )
+    .mockResolvedValueOnce(
+      AsyncResult.success({
+        pullRequest: { url: "https://github.com/owner/repo/pull/1" },
+        branch: "feature",
+        worktreePath: null,
+        isOnPullRequestHead: true,
+      }),
+    );
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={null}
+        label="Test PR"
+        openAriaLabel="Open PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  await clickButton(screen.container, "Fix");
+  expect(state.prepareThread).toHaveBeenCalledWith(expect.objectContaining({ mode: "worktree" }));
+  const failed = state.updateToast.mock.calls.at(-1)![1];
+  expect(failed).toMatchObject({
+    type: "error",
+    description: "`feature` is already checked out in the project folder.",
+    actionProps: { children: "Work in project folder" },
+  });
+
+  // A second click on the same toast must not prepare twice.
+  await act(async () => {
+    failed.actionProps.onClick();
+    failed.actionProps.onClick();
+  });
+  await vi.waitFor(() =>
+    expect(state.newThread).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ branch: "feature", worktreePath: null, envMode: "local" }),
+    ),
+  );
+  expect(state.prepareThread).toHaveBeenCalledTimes(2);
+  expect(state.prepareThread).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "local" }));
 });
 
 const repositoryClone = {
