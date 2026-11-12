@@ -1,0 +1,118 @@
+# T3 Code CI on Buildkite, triggered by Entire's Buildkite plugin on pushes to the default
+# branch and to trail branches. It runs the jobs of .github/workflows/ci.yml; docs/operations/buildkite-ci.md maps
+# every workflow in .github/workflows to what happens to it here.
+#
+# Each job is a Dagger function (.dagger/modules/t3code-ci), so an agent needs the Dagger CLI
+# and an engine, not Node, Rust or Docker. Checks only: no step takes a secret, publishes,
+# releases or deploys.
+#
+# Buildkite interpolates $VAR when the pipeline is uploaded. $$ defers to the step's shell.
+
+env:
+  DAGGER_VERSION: "1.0.0-beta.21" # Same as engineVersion in dagger-module.toml.
+  DAGGER_NO_NAG: "1"
+
+x-dagger: &dagger |
+  set -euo pipefail
+  export PATH="$$HOME/.local/bin:$$PATH"
+  sh ci/buildkite/ensure-dagger.sh "$$DAGGER_VERSION" "$$HOME/.local/bin"
+
+x-linux: &linux
+  agents:
+    queue: kubernetes
+
+steps:
+  - label: ":mag: lint"
+    key: lint
+    <<: *linux
+    timeout_in_minutes: 20
+    commands:
+      - *dagger
+      - dagger call lint
+
+  - label: ":hammer: build"
+    key: build
+    <<: *linux
+    timeout_in_minutes: 30
+    commands:
+      - *dagger
+      - dagger call build --output=artifacts/build
+    artifact_paths:
+      - "artifacts/build/**/*"
+
+  - label: ":test_tube: test"
+    key: test
+    <<: *linux
+    timeout_in_minutes: 20
+    commands:
+      - *dagger
+      - dagger call test
+
+  - label: ":globe_with_meridians: test web %n"
+    key: test-web
+    <<: *linux
+    parallelism: 2
+    timeout_in_minutes: 20
+    commands:
+      - *dagger
+      - dagger call test-web --shard="$$((BUILDKITE_PARALLEL_JOB + 1))/$$BUILDKITE_PARALLEL_JOB_COUNT"
+
+  - label: ":satellite: test server %n"
+    key: test-server
+    <<: *linux
+    parallelism: 8
+    timeout_in_minutes: 30
+    commands:
+      - *dagger
+      - dagger call test-server --shard="$$((BUILDKITE_PARALLEL_JOB + 1))/$$BUILDKITE_PARALLEL_JOB_COUNT" --output=artifacts/transfer
+      # One shard runs the transfer budget test and writes the report.
+      - |
+        if test -f artifacts/transfer/t3code-transfer-budget.md; then
+          buildkite-agent annotate --style info --context transfer-budget < artifacts/transfer/t3code-transfer-budget.md
+        fi
+    artifact_paths:
+      - "artifacts/transfer/*"
+
+  - label: ":crab: rust"
+    key: rust
+    <<: *linux
+    timeout_in_minutes: 20
+    commands:
+      - *dagger
+      - dagger call rust
+
+  - label: ":package: release smoke"
+    key: release-smoke
+    <<: *linux
+    timeout_in_minutes: 25
+    commands:
+      - *dagger
+      - dagger call release-smoke
+
+  # swiftlint, ktlint and detekt on the native mobile sources. This needs a macOS agent, and
+  # Linux is no substitute. Set T3CODE_MACOS_QUEUE on the pipeline to the queue of a macOS
+  # agent that has Homebrew and Vite+. Without it this step does not run, and the gate below
+  # fails any build whose change touches native mobile sources.
+  - label: ":apple: mobile native lint"
+    key: mobile-native-lint
+    if: build.env("T3CODE_MACOS_QUEUE") != null
+    agents:
+      queue: "${T3CODE_MACOS_QUEUE}"
+    timeout_in_minutes: 20
+    commands:
+      - brew bundle install --file apps/mobile/Brewfile
+      - vp run lint:mobile
+
+  # Waits for every job above, whatever its result, so the gate always runs and judges them.
+  - wait: ~
+    continue_on_failure: true
+
+  # The one result to require in Entire's checks gate. It runs whatever happened above and
+  # passes only if every job passed or the change could not affect it (ci/buildkite/gate.sh).
+  - label: ":white_check_mark: check"
+    key: check
+    <<: *linux
+    timeout_in_minutes: 15
+    commands:
+      - *dagger
+      - bash ci/buildkite/collect.sh

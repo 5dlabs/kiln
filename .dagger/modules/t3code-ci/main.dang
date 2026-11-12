@@ -1,0 +1,142 @@
+"""
+T3 Code's CI jobs as Dagger functions, for Buildkite agents that have a Dagger
+engine and nothing else. Each function runs one job of .github/workflows/ci.yml
+through the script of the same name in ci/buildkite/steps/, so the commands are
+readable there and the same on any engine. Checks only: no function takes a
+secret, publishes, releases or deploys. The mapping is in docs/operations/buildkite-ci.md.
+"""
+type T3codeCi {
+  """
+  The checkout, with .git: several checks ask git what is tracked. The vendored
+  reference repositories and local T3 state are left out, as CI's sparse
+  checkout leaves them out.
+  """
+  source: Directory!
+
+  """
+  Node image. The version is package.json's `engines.node`.
+  """
+  nodeImage: String!
+
+  """
+  Rust image for the native crates. GitHub's job uses whatever stable is.
+  """
+  rustImage: String!
+
+  """
+  Vite+ release. The version is pnpm-workspace.yaml's `vite-plus` catalog entry.
+  """
+  vitePlusVersion: String!
+
+  new(
+    ws: Workspace!,
+    nodeImage: String! = "node:26.12.1-bookworm",
+    rustImage: String! = "rust:1-bookworm",
+    vitePlusVersion: String! = "1.4.0",
+  ) {
+    self.source = ws.directory("/", exclude: [".repos", ".t3", "node_modules", "artifacts"], gitignore: true)
+    self.nodeImage = nodeImage
+    self.rustImage = rustImage
+    self.vitePlusVersion = vitePlusVersion
+    self
+  }
+
+  """
+  Node, Vite+ and the system packages the jobs need: the browser secret
+  helper's build libraries, xvfb for the desktop launch check, and python3
+  and jq for workflow script tests.
+  """
+  pub toolbox: Container! {
+    container
+      .from(nodeImage)
+      .withEnvVariable("CI", "true")
+      .withEnvVariable("LANG", "C.UTF-8")
+      .withExec(["apt-get", "update"])
+      .withExec([
+        "apt-get", "install", "-y", "--no-install-recommends",
+        "ca-certificates", "git", "jq", "libsecret-1-dev", "pkg-config", "python3", "xvfb",
+      ])
+      .withExec(["npm", "install", "--global", "vite-plus@" + vitePlusVersion])
+  }
+
+  """
+  The toolbox with the repository at /src and its dependencies installed. The
+  pnpm store is a cache volume, so a new commit downloads only what changed.
+  """
+  pub workspace: Container! {
+    toolbox
+      .withEnvVariable("npm_config_store_dir", "/pnpm-store")
+      .withMountedCache("/pnpm-store", cacheVolume("t3code-pnpm-store"))
+      .withDirectory("/src", source)
+      .withWorkdir("/src")
+      .withExec(["git", "config", "--global", "--add", "safe.directory", "/src"])
+      .withExec(["vp", "install", "--frozen-lockfile"])
+  }
+
+  """
+  Which jobs the change can affect, as `key=true|false` lines from
+  .github/scripts/ci-changes.cjs. It reads the changed paths from
+  .buildkite-changed-paths when the agent wrote one, and otherwise answers
+  that every job is needed.
+  """
+  pub ciChanges: String! {
+    workspace
+      .withExec([
+        "sh", "-c",
+        "if test -f .buildkite-changed-paths; then node .github/scripts/ci-changes.cjs --paths .buildkite-changed-paths; else node .github/scripts/ci-changes.cjs; fi",
+      ])
+      .stdout
+  }
+
+  pub lint: Void {
+    workspace.withExec(["bash", "ci/buildkite/steps/lint.sh"]).sync
+    null
+  }
+
+  """
+  Returns the desktop launch check's artifacts.
+  """
+  pub build: Directory! {
+    workspace
+      .withExec(["bash", "ci/buildkite/steps/build.sh", "/artifacts"])
+      .directory("/artifacts")
+  }
+
+  pub test: Void {
+    workspace.withExec(["bash", "ci/buildkite/steps/test.sh"]).sync
+    null
+  }
+
+  """
+  `shard` is `index/total`, as Vitest takes it.
+  """
+  pub testWeb(shard: String!): Void {
+    workspace.withExec(["bash", "ci/buildkite/steps/test-web.sh", shard]).sync
+    null
+  }
+
+  """
+  Returns the thread transfer measurements, which one shard writes.
+  """
+  pub testServer(shard: String!): Directory! {
+    workspace
+      .withExec(["bash", "ci/buildkite/steps/test-server.sh", shard, "/artifacts"])
+      .directory("/artifacts")
+  }
+
+  pub rust: Void {
+    container
+      .from(rustImage)
+      .withExec(["rustup", "component", "add", "rustfmt"])
+      .withDirectory("/src", source)
+      .withWorkdir("/src")
+      .withExec(["bash", "ci/buildkite/steps/rust.sh"])
+      .sync
+    null
+  }
+
+  pub releaseSmoke: Void {
+    workspace.withExec(["node", "scripts/release-smoke.ts"]).sync
+    null
+  }
+}

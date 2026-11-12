@@ -1,0 +1,16 @@
+# Dagger 1.0 workspace for T3 Code's Buildkite CI. See docs/operations/buildkite-ci.md.
+# dagger.lock is written by the Dagger CLI on its first run; commit what it writes.
+
+[modules.dang-sdk]
+source = "dagger.io/sdk/dang"
+
+[sdks.dang]
+module = "dang-sdk"
+
+[modules.t3code-ci]
+source = ".dagger/modules/t3code-ci"
+main = true
+
+[sdks.dang.scopes.".dagger/modules/t3code-ci"]
+is-module = true
+name = "t3code-ci"
