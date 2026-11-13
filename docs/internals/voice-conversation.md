@@ -113,7 +113,11 @@ and talks to T3 Code over `/ws/voice-realtime`.
   The reply's spoken form is derived when the run ends and is never written back.
 - **A reply belongs to its run, not its socket.** The watcher for a run lives in the route layer's
   scope and is shared by every connection that asks, so a session that expires mid-run loses
-  nothing. Two turns steered into one run share one reply, said once.
+  nothing. Two turns steered into one run share one reply: the client ties both to it, says it
+  once and retires them together. The receipt's run is not final, because the orchestrator can
+  move a turn's message afterwards (a steer that missed its turn, a queued turn promoted into the
+  running one). When a watched run ends the route re-reads the message and follows it, sending a
+  second receipt, so the turn is given the reply of the run that actually took it.
 - **Recovery is proof of authorship.** A reconnect asks for a reply by operation id, and the server
   finds it through the message that operation wrote. A turn can only be submitted to a chat the
   user selected in that connection.

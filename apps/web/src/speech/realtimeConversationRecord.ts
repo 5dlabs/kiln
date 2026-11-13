@@ -59,16 +59,22 @@ export function openRealtimeConversationRecord(
       save();
       return true;
     },
+    /** Drops a turn T3 has no record of, or whose chat is gone: no reply will ever come. */
+    forget(id: string) {
+      if (!operations.some((operation) => operation.id === id)) return;
+      operations = operations.filter((operation) => operation.id !== id);
+      save();
+    },
     forgetUnsubmitted(id: string) {
       const entry = operations.find((operation) => operation.id === id);
       if (!entry || entry.phase !== "queued" || entry.resultId !== undefined) return;
       operations = operations.filter((operation) => operation !== entry);
       save();
     },
-    wasPlayed: (id: string, resultId: string) =>
-      operations.some(
-        (entry) => entry.id === id && entry.resultId === resultId && entry.phase === "played",
-      ),
+    /** Whether this reply was already heard, for whichever turn it was first said. */
+    wasPlayed: (resultId: string) =>
+      operations.some((entry) => entry.resultId === resultId && entry.phase === "played"),
+    /** Ties a turn to the reply it is owed. Turns steered into one run are owed the same reply. */
     result(id: string, resultId: string, phase: typeof Phase.Type) {
       if (!isResultId(resultId)) return;
       const index = operations.findIndex((entry) => entry.id === id);
@@ -79,6 +85,17 @@ export function openRealtimeConversationRecord(
       )
         return;
       operations[index] = { ...previous, resultId, phase };
+      save();
+    },
+    /** Moves every turn owed this reply forward together, so none is left waiting for it. */
+    advance(resultId: string, phase: typeof Phase.Type) {
+      const next = operations.map((entry) =>
+        entry.resultId === resultId && phases.indexOf(entry.phase) < phases.indexOf(phase)
+          ? { ...entry, phase }
+          : entry,
+      );
+      if (next.every((entry, index) => entry === operations[index])) return;
+      operations = next;
       save();
     },
   };

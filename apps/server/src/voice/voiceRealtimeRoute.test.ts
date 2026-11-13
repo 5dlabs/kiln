@@ -26,6 +26,7 @@ const primary = ThreadId.make("voice-primary");
 const other = ThreadId.make("voice-other");
 const projectId = ProjectId.make("voice-project");
 const runId = RunId.make("run:thread:primary%3A1");
+const laterRunId = RunId.make("run:thread:primary%3A2");
 const shell = (id: ThreadId) =>
   ({ id, projectId, title: id, archivedAt: null, deletedAt: null, lineage: {} }) as never;
 
@@ -59,6 +60,8 @@ it.live(
   () => {
     const finish = Promise.withResolvers<void>();
     const sent: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    // The run that holds each turn's message; the orchestrator can move it after the receipt.
+    const owner = new Map<string, RunId>();
     const routes = voiceRealtimeRouteLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -89,7 +92,10 @@ it.live(
             sendToThread: (input) =>
               Effect.sync(() => {
                 // A replayed command starts nothing new, as the orchestrator's receipts ensure.
-                if (!sent.some(({ commandId }) => commandId === input.commandId)) sent.push(input);
+                if (!sent.some(({ commandId }) => commandId === input.commandId)) {
+                  sent.push(input);
+                  owner.set(input.messageId, runId);
+                }
                 return {
                   message: { id: input.messageId },
                   run: { id: runId, status: "running" },
@@ -100,23 +106,28 @@ it.live(
               Effect.sync(
                 () =>
                   (fields.includes("runs" as never)
-                    ? { runs: [{ id: runId, status: "running" }] }
+                    ? { runs: (filter?.runIds ?? []).map((id) => ({ id, status: "running" })) }
                     : {
                         messages: filter?.messageIds
                           ? sent
                               .filter(({ messageId }) => filter.messageIds?.includes(messageId))
-                              .map(({ messageId }) => ({ id: messageId, runId }))
-                          : [
-                              { streaming: false, text: "Looking at the log." },
-                              { streaming: false, text: "The **build** passed. See `ci.log`." },
-                              { streaming: true, text: "partial" },
-                            ],
+                              .map(({ messageId }) => ({
+                                id: messageId,
+                                runId: owner.get(messageId),
+                              }))
+                          : filter?.messageRunIds?.includes(laterRunId)
+                            ? [{ streaming: false, text: "The lint is fixed too." }]
+                            : [
+                                { streaming: false, text: "Looking at the log." },
+                                { streaming: false, text: "The **build** passed. See `ci.log`." },
+                                { streaming: true, text: "partial" },
+                              ],
                       }) as never,
               ),
-            waitForThread: () =>
+            waitForThread: (input) =>
               Effect.promise(async () => {
-                await finish.promise;
-                return { timedOut: false, run: { id: runId, status: "completed" } } as never;
+                if (input.runId === runId) await finish.promise;
+                return { timedOut: false, run: { id: input.runId, status: "completed" } } as never;
               }),
           }),
         ),
@@ -173,6 +184,14 @@ it.live(
           messageId: expect.stringMatching(/^voice-message:realtime:/),
         });
         expect(sent[0]).not.toHaveProperty("senderThreadId");
+        // A follow-up steered into the same run gets that run's receipt.
+        live.send({
+          type: "submit",
+          operationId: "late",
+          threadId: primary,
+          text: "And the lint?",
+        });
+        expect(await live.next()).toMatchObject({ type: "receipt", operationId: "late", runId });
         live.socket.close();
         await live.closed;
 
@@ -189,8 +208,19 @@ it.live(
           operationId: "never-said",
           reason: "operation-not-found",
         });
+        // A chat that no longer exists owes nothing, and says so the same way.
+        resumed.send({ type: "recover", operationId: "turn", threadId: ThreadId.make("gone") });
+        expect(await resumed.next()).toMatchObject({
+          type: "error",
+          operationId: "turn",
+          reason: "operation-not-found",
+        });
         resumed.send({ type: "recover", operationId: "turn", threadId: primary });
         expect(await resumed.next()).toMatchObject({ type: "receipt", runId, threadId: primary });
+        resumed.send({ type: "recover", operationId: "late", threadId: primary });
+        expect(await resumed.next()).toMatchObject({ type: "receipt", operationId: "late", runId });
+        // The follow-up missed the run's turn, so the orchestrator started a run of its own for it.
+        owner.set(sent[1]!.messageId, laterRunId);
         finish.resolve();
         expect(await resumed.next()).toEqual({
           type: "result",
@@ -202,7 +232,21 @@ it.live(
           status: "completed",
           text: "The build passed. See ci.log.",
         });
-        expect(sent).toHaveLength(1);
+        // The moved turn is not given the first run's reply: it is pointed at its own run's.
+        expect(await resumed.next()).toEqual({
+          type: "receipt",
+          operationId: "late",
+          runId: laterRunId,
+          status: "running",
+          threadId: primary,
+        });
+        expect(await resumed.next()).toMatchObject({
+          type: "result",
+          operationId: "late",
+          sourceRunId: laterRunId,
+          text: "The lint is fixed too.",
+        });
+        expect(sent).toHaveLength(2);
         resumed.send({ type: "stop" });
         await resumed.closed;
       });

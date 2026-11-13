@@ -5,6 +5,7 @@ import {
   VOICE_REALTIME_MAX_COMMAND_BYTES,
   VoiceRealtimeCommand,
   type VoiceRealtimeEvent,
+  type RunId,
   type ThreadId,
   VoiceSessionError,
 } from "@t3tools/contracts";
@@ -160,7 +161,11 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                     ? binding
                     : yield* resolve(threadId).pipe(Effect.orElseSucceed(() => null));
                 if (selected === null) {
-                  yield* fail(operationId, submitting ? "operation-rejected" : undefined);
+                  // A chat that is gone owes no reply, so the client stops asking for one.
+                  yield* fail(
+                    operationId,
+                    submitting ? "operation-rejected" : "operation-not-found",
+                  );
                   continue;
                 }
                 const { target, title } = selected;
@@ -198,9 +203,6 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   yield* fail(operationId, undefined, "T3 could not send that to the chat.");
                   continue;
                 }
-                const completion = operations.has(operation)
-                  ? undefined
-                  : yield* realtime.watch({ target, runId: receipt.runId, title });
                 yield* send({
                   type: "receipt",
                   operationId,
@@ -208,20 +210,43 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   status: receipt.status,
                   threadId,
                 });
-                if (completion === undefined) continue;
+                if (operations.has(operation)) continue;
                 operations.add(operation);
-                yield* completion.pipe(
-                  Effect.flatMap((result) =>
-                    result
-                      ? send({ ...result, operationId })
-                      : fail(
-                          operationId,
-                          undefined,
-                          "T3 could not deliver that reply. Reconnect to try again.",
-                        ),
-                  ),
-                  Effect.forkIn(scope),
-                );
+                // The orchestrator can move a turn's message to another run after the receipt: a
+                // steer that missed its turn starts a new one, and a queued turn can be promoted
+                // into the running one. The reply owed is the one from the run that has the
+                // message when the watched run ends, so the watch follows it there.
+                const deliver: (runId: RunId) => Effect.Effect<void> = Effect.fn(
+                  "VoiceRealtime.deliver",
+                )(function* (runId) {
+                  const result = yield* yield* realtime.watch({ target, runId, title });
+                  const moved = yield* work.recover(operationId).pipe(
+                    Effect.map((message) => message?.runId ?? null),
+                    Effect.orElseSucceed(() => null),
+                  );
+                  const next =
+                    moved === null || moved === runId
+                      ? null
+                      : yield* work.status(moved).pipe(Effect.orElseSucceed(() => null));
+                  if (next !== null) {
+                    yield* send({
+                      type: "receipt",
+                      operationId,
+                      runId: next.runId,
+                      status: next.status,
+                      threadId,
+                    });
+                    return yield* deliver(next.runId);
+                  }
+                  yield* result
+                    ? send({ ...result, operationId })
+                    : fail(
+                        operationId,
+                        undefined,
+                        "T3 could not deliver that reply. Reconnect to try again.",
+                      );
+                });
+                yield* deliver(receipt.runId).pipe(Effect.forkIn(scope));
               }
             }
           }).pipe(
