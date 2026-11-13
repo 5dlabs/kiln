@@ -14,7 +14,8 @@ speech, and the client only talks to `/ws/voice-session`. The alternatives were 
 
 - A hosted voice agent that calls back into T3 Code needs a public endpoint on every environment,
   and can only speak in reply to the user. A finished worker could not announce itself.
-- A speech-to-speech model would be a second brain beside the voice thread.
+- A speech-to-speech model that answers for itself would be a second brain beside the voice
+  thread. [Realtime](#realtime) uses one for hearing and speaking only.
 
 Outbound-only also means local, Tailscale and T3 Connect environments behave the same, and the API
 key never reaches a client.
@@ -84,3 +85,35 @@ key never reaches a client.
   agent knows a turn was spoken. Clients drop it in `resolveUserMessagePresentation`, keyed on the
   `voice-message:` id prefix, not on the text, so a typed message that starts the same way is shown
   as written. Do not strip it at dispatch: the agent would lose the signal.
+
+## Realtime
+
+Realtime is a second way to talk, started on any chat. The browser holds the ElevenLabs Realtime
+socket with a one-minute secret minted by [`ElevenRealtimeSecret.ts`](../../apps/server/src/voice/ElevenRealtimeSecret.ts),
+and talks to T3 Code over `/ws/voice-realtime`.
+
+- **The chat answers; Realtime only hears and speaks.** The speech-to-speech model is given no
+  tools or thread excerpts, because with them it is a second brain that answers without the
+  chat's context. Cross-chat work belongs to the chat's agent, which already has T3's thread
+  tools.
+- **Realtime cannot be told to stay quiet, so its own answers are cancelled.** It accepts
+  `create_response: false` and still answers each utterance, and it ignores `instructions` and
+  `input` on `response.create`. It does answer the newest text item in its conversation. So
+  everything it says is asked for as a "read this aloud exactly" item followed by a response
+  carrying a `t3` metadata mark, and a response that comes back without the mark is cancelled and
+  its audio dropped ([`elevenRealtimeConversation.ts`](../../apps/web/src/speech/elevenRealtimeConversation.ts)).
+  These were observed against the live service, not taken from its documentation.
+- **A spoken turn is the user's message.** The client submits every committed, transcribed
+  utterance itself; the model never decides whether to pass one on. The server sends it with
+  `sendToThread` in `auto` mode, so it starts a run or steers the running one exactly as typing
+  would. Its id starts `voice-message:realtime:`, which selects a brief that leaves the chat's
+  role alone ([`routerBrief.ts`](../../apps/server/src/voice/routerBrief.ts)); the router brief is
+  only for the voice thread.
+- **Nothing voice-specific is stored.** The record is the user message and the run's own reply.
+  The reply's spoken form is derived when the run ends and is never written back.
+- **A reply belongs to its run, not its socket.** The watcher for a run lives in the route layer's
+  scope and is shared by every connection that asks, so a session that expires mid-run loses
+  nothing. Two turns steered into one run share one reply, said once.
+- **Recovery is proof of authorship.** A reconnect asks for a reply by operation id, and the server
+  finds it through the message that operation wrote. A turn can only be submitted to a chat the
+  user selected in that connection.

@@ -3,7 +3,7 @@ import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contr
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import {
@@ -63,11 +63,7 @@ function setup(options: {
           acknowledged: false,
           ...(options.activeTarget
             ? {
-                realtimeTarget: {
-                  threadId: options.activeTarget,
-                  title: "Primary",
-                  crossThread: true,
-                },
+                realtimeTarget: { threadId: options.activeTarget, title: "Primary" },
               }
             : {}),
         }
@@ -142,27 +138,6 @@ it("opts into realtime on the selected thread while the standard button keeps it
   await userEvent.click(screen.getByRole("button", { name: "Start voice conversation" }));
   expect(vi.mocked(startVoiceConversation).mock.lastCall?.[0]).not.toHaveProperty(
     "realtimeThreadId",
-  );
-});
-
-it("requires separate confirmation before making chats in the environment available to Realtime", async () => {
-  setup({ realtime: true });
-  const threadId = ThreadId.make("primary");
-  await using screen = await render(
-    <ComposerVoiceConversationButton environmentId={environmentId} threadId={threadId} />,
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Realtime across chats" }));
-  await expect.element(page.getByRole("alertdialog")).toBeVisible();
-  expect(startVoiceConversation).not.toHaveBeenCalled();
-  const confirm = page.getByRole("button", { name: "Start across chats" });
-  await expect.element(confirm).toBeVisible();
-  (confirm.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}");
-  expect(startVoiceConversation).toHaveBeenCalledWith(
-    expect.objectContaining({
-      realtimeThreadId: threadId,
-      realtimeCrossThread: true,
-    }),
   );
 });
 

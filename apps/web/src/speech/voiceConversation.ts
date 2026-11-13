@@ -31,7 +31,6 @@ export interface VoiceConversationSnapshot extends VoiceConversationState {
   readonly realtimeTarget?: {
     readonly threadId: ThreadId;
     readonly title: string;
-    readonly crossThread: boolean;
   };
 }
 
@@ -108,7 +107,6 @@ export async function startVoiceConversation(input: {
   readonly grantId: string;
   readonly microphoneId: string;
   readonly realtimeThreadId?: ThreadId;
-  readonly realtimeCrossThread?: boolean;
 }) {
   if (active) return;
   const canSend = bindVoiceConversationGrant(input.grantId, input.environmentId);
@@ -124,11 +122,7 @@ export async function startVoiceConversation(input: {
   let realtimeTarget =
     input.realtimeThreadId === undefined
       ? undefined
-      : {
-          threadId: input.realtimeThreadId,
-          title: "Current chat",
-          crossThread: input.realtimeCrossThread === true,
-        };
+      : { threadId: input.realtimeThreadId, title: "Current chat" };
   const base = {
     environmentId: input.environmentId,
     acknowledged: false,
@@ -235,20 +229,20 @@ export async function startVoiceConversation(input: {
       },
     };
     if (input.realtimeThreadId) {
-      const legacyKey = `t3.voice-realtime.v1.${input.environmentId}.${input.realtimeThreadId}`;
-      const storageKey = input.realtimeCrossThread
-        ? `t3.voice-realtime.v2.${input.environmentId}`
-        : legacyKey;
       conversation = openElevenRealtimeConversation({
         ...options,
         threadId: input.realtimeThreadId,
-        ...(input.realtimeCrossThread ? { crossThread: true } : {}),
         onTarget: (threadId, title) => {
-          realtimeTarget = { threadId, title, crossThread: input.realtimeCrossThread === true };
+          realtimeTarget = { threadId, title };
           if (snapshot) publish({ ...snapshot, realtimeTarget });
         },
         newOperationId: randomUUID,
-        record: openRealtimeConversationRecord(localStorage, storageKey, Date.now),
+        // One record per environment, so a reply is recovered whichever chat it was asked in.
+        record: openRealtimeConversationRecord(
+          localStorage,
+          `t3.voice-realtime.v3.${input.environmentId}`,
+          Date.now,
+        ),
       });
     } else {
       conversation = openVoiceConversation(options);

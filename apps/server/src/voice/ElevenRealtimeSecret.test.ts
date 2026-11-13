@@ -22,10 +22,10 @@ it.effect(
             assert.equal(body.session.max_duration_seconds, 300);
             assert.equal(body.session.audio.input.format.rate, 24_000);
             assert.equal(body.session.audio.output.voice, "fixture-voice");
-            assert.include(
-              body.session.instructions,
-              "Never infer their name from replayed conversation, chat titles, or tool results.",
-            );
+            // Realtime only hears and speaks: nothing to call, and no reply of its own to speech.
+            assert.isUndefined(body.session.tools);
+            assert.isFalse(body.session.audio.input.turn_detection.create_response);
+            assert.include(body.session.instructions, "Never answer a question");
           }
           return HttpClientResponse.fromWeb(
             request,

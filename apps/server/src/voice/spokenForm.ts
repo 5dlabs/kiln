@@ -14,6 +14,10 @@ export function spokenForm(text: string): ReadonlyArray<string> {
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "a link")
+    // A path is spelled out a character at a time; its last part is the name a person would say.
+    .replace(/(?<=^|[\s"'(`])(?:~|\.{1,2})?(?:\/[\w.@-]+){2,}\/?/g, (path) =>
+      path.replace(/\/$/, "").slice(path.replace(/\/$/, "").lastIndexOf("/") + 1),
+    )
     .replace(/`([^`]*)`/g, "$1")
     .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
     .replace(/(\*\*|__|\*|_|~~)(?=\S)([^*_~]+?)\1/g, "$2")

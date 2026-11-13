@@ -76,6 +76,8 @@ export const VOICE_SESSION_PATH = "/ws/voice-session";
 export const VOICE_UTTERANCE_PREFIX = "[voice] ";
 /** Starts the id of a message that came from speech. The id, not the text, marks its source. */
 export const VOICE_MESSAGE_ID_PREFIX = "voice-message:";
+/** A turn spoken to a chat through Realtime, which any chat's own agent answers in writing. */
+export const VOICE_REALTIME_MESSAGE_ID_PREFIX = `${VOICE_MESSAGE_ID_PREFIX}realtime:`;
 /** Microphone audio: 16 kHz mono Float32 PCM, the same frames `/ws/voice` takes. */
 export const VOICE_SESSION_INPUT_SAMPLE_RATE = 16_000;
 export const VOICE_SESSION_MAX_CHUNK_BYTES = SPEECH_STREAM_MAX_CHUNK_BYTES;
@@ -310,34 +312,13 @@ export const VOICE_REALTIME_MAX_COMMAND_BYTES = 32_768;
 
 const VoiceOperationId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));
 export const VoiceRealtimeCommand = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("start"),
-    threadId: ThreadId,
-    crossThread: Schema.optional(Schema.Boolean),
-  }),
+  Schema.Struct({ type: Schema.Literal("start"), threadId: ThreadId }),
   Schema.Struct({ type: Schema.Literal("select"), threadId: ThreadId }),
-  Schema.Struct({
-    type: Schema.Literal("transcript"),
-    operationId: VoiceOperationId,
-    threadId: ThreadId,
-    role: Schema.Literals(["user", "assistant"]),
-    text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4000)),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("discover"),
-    operationId: VoiceOperationId,
-    query: Schema.optional(Schema.String.check(Schema.isMaxLength(160))),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("read"),
-    operationId: VoiceOperationId,
-    threadId: ThreadId,
-  }),
+  /** One finished spoken turn, sent to the chat as the user's message. */
   Schema.Struct({
     type: Schema.Literal("submit"),
     operationId: VoiceOperationId,
-    threadId: Schema.optional(ThreadId),
-    originThreadId: Schema.optional(ThreadId),
+    threadId: ThreadId,
     text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4000)),
   }),
   Schema.Struct({
@@ -352,37 +333,30 @@ export type VoiceRealtimeCommand = typeof VoiceRealtimeCommand.Type;
 export const VoiceRealtimeEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("ready"), value: Schema.String, threadId: ThreadId }),
   Schema.Struct({ type: Schema.Literal("target"), threadId: ThreadId, title: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("transcript-saved"), operationId: VoiceOperationId }),
-  Schema.Struct({
-    type: Schema.Literal("tool-output"),
-    operationId: VoiceOperationId,
-    text: Schema.String,
-  }),
   Schema.Struct({
     type: Schema.Literal("receipt"),
     threadId: Schema.optional(ThreadId),
     operationId: VoiceOperationId,
     runId: Schema.String,
     status: Schema.String,
-    link: Schema.String,
   }),
+  /** The chat's reply to a spoken turn, to be said aloud. */
   Schema.Struct({
     type: Schema.Literal("result"),
     operationId: VoiceOperationId,
     resultId: Schema.String,
     sourceRunId: Schema.String,
-    conversationThreadId: Schema.optional(ThreadId),
     threadId: ThreadId,
     threadTitle: Schema.String,
-    taskLabel: Schema.String,
     status: Schema.String,
     text: Schema.String,
-    link: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("error"),
     operationId: Schema.optional(VoiceOperationId),
-    reason: Schema.optional(Schema.Literals(["operation-not-found", "operation-rejected"])),
+    reason: Schema.optional(
+      Schema.Literals(["operation-not-found", "operation-rejected", "not-a-turn"]),
+    ),
     message: Schema.String,
   }),
 ]);

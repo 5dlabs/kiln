@@ -16,6 +16,14 @@ it("gives the router brief to spoken turns only, ahead of the user's words", () 
   expect(spoken.text).toMatch(
     /^<voice_router_instructions>\n[\s\S]+`delegate_task`[\s\S]+\n<\/voice_router_instructions>\n\n\[voice\] Fix the login bug\.$/,
   );
+  // A Realtime turn can land in any chat, so it keeps that chat's role and gets no router duties.
+  const realtime = withVoiceRouterBrief(
+    message("voice-message:realtime:voice-work:t:1", "[voice] Fix the login bug."),
+  );
+  expect(realtime.text).toMatch(
+    /^<voice_turn_instructions>\n[\s\S]+read aloud[\s\S]+\n<\/voice_turn_instructions>\n\n\[voice\] Fix the login bug\.$/,
+  );
+  expect(realtime.text).not.toContain("delegate_task");
   // Typed text is passed on untouched, so `/compact` and worker reports keep their meaning.
   for (const typed of [message("message:1", "/compact"), message("message:2", "[voice] typed")])
     expect(withVoiceRouterBrief(typed)).toBe(typed);

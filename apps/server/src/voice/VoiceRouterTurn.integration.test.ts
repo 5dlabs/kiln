@@ -2,7 +2,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CommandId, MessageId, ThreadId, type VoiceSessionEvent } from "@t3tools/contracts";
+import { MessageId, type VoiceSessionEvent } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -38,14 +38,17 @@ import { bindVoiceThreadWork } from "./VoiceThreadWork.ts";
 import { VoiceSpeechProvider, type VoiceSpeechSinks } from "./VoiceSpeechProvider.ts";
 
 const SPOKEN_TURN = `[voice] ${SIMPLE_PROMPT}`;
-/** What the provider is sent for it: the router brief, then the user's words. */
-const PROVIDER_TURN = withVoiceRouterBrief({
-  messageId: MessageId.make("voice-message:fixture"),
-  text: SPOKEN_TURN,
-  attachments: [],
-  createdBy: "user",
-  creationSource: "web",
-}).text;
+/** What the provider is sent for it: that mode's brief, then the user's words. */
+const providerTurn = (mode: "standard" | "realtime") =>
+  withVoiceRouterBrief({
+    messageId: MessageId.make(
+      mode === "standard" ? "voice-message:fixture" : "voice-message:realtime:fixture",
+    ),
+    text: SPOKEN_TURN,
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+  }).text;
 
 const replayVoiceTask = (mode: "standard" | "realtime") =>
   Effect.scoped(
@@ -55,11 +58,9 @@ const replayVoiceTask = (mode: "standard" | "realtime") =>
       const cwd = yield* checkpointWorkspace("voice-router-turn");
       const fs = yield* FileSystem.FileSystem;
       const recorded = yield* fs.readFileString(NodeURL.fileURLToPath(variant.transcriptFile));
-      // The recording was made with the bare prompt; the voice thread is sent it marked as spoken.
+      // The recording was made with the bare prompt; a spoken turn is sent marked as spoken.
       const rewritten = yield* decodeProviderReplayNdjson(
-        mode === "standard"
-          ? recorded.replaceAll(SIMPLE_PROMPT, JSON.stringify(PROVIDER_TURN).slice(1, -1))
-          : recorded,
+        recorded.replaceAll(SIMPLE_PROMPT, JSON.stringify(providerTurn(mode)).slice(1, -1)),
       );
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(
@@ -134,19 +135,12 @@ const replayVoiceTask = (mode: "standard" | "realtime") =>
         const created = yield* orchestrator.dispatch(createThread);
         if (mode === "realtime") {
           const threads = yield* ThreadManagementService.ThreadManagementService;
-          const origin = ThreadId.make("voice:realtime-origin");
-          yield* orchestrator.dispatch({
-            ...createThread,
-            commandId: CommandId.make("voice:realtime-origin-create"),
-            threadId: origin,
-            title: "Primary chat",
-          });
           const work = bindVoiceThreadWork(threads, {
             projectId: createThread.projectId,
             threadId,
           });
-          const receipt = yield* work.submit("test-realtime-task", SIMPLE_PROMPT, origin);
-          assert.include(receipt, { threadId, taskText: SIMPLE_PROMPT });
+          const receipt = yield* work.submit("test-realtime-turn", SIMPLE_PROMPT);
+          assert.include(receipt, { threadId, delivery: "started" });
           const result = yield* threads.waitForThread({
             projectId: createThread.projectId,
             threadId,
@@ -155,15 +149,17 @@ const replayVoiceTask = (mode: "standard" | "realtime") =>
             untilDelegatedWorkSettled: true,
           });
           assert.equal(result.run?.status, "completed");
-          const recovered = yield* work.recover("test-realtime-task");
-          assert.deepInclude(recovered, { runId: receipt.runId, senderThreadId: origin });
+          assert.deepEqual(yield* work.recover("test-realtime-turn"), { runId: receipt.runId });
+          // The chat's own model answered the user's spoken message, as it would a typed one.
           const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepInclude(
+            projection.messages.find((message) => message.role === "user"),
+            { text: SPOKEN_TURN, createdBy: "user", creationSource: "web" },
+          );
           assert.include(
             projection.messages.find((message) => message.role === "assistant")?.text,
             "fixture simple ok",
           );
-          const originProjection = yield* orchestrator.getThreadProjection(origin);
-          assert.isEmpty(originProjection.runs);
           return;
         }
         const frames = yield* Queue.unbounded<VoiceSessionEvent>();

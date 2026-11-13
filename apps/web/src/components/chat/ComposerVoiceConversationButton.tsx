@@ -7,7 +7,6 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { useState } from "react";
 import { AudioLinesIcon } from "lucide-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
@@ -24,15 +23,6 @@ import {
 } from "../../speech/voiceConversationStatus";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -46,7 +36,6 @@ export function ComposerVoiceConversationButton(props: {
 }) {
   const { environmentId, threadId } = props;
   const navigate = useNavigate();
-  const [confirmCrossThread, setConfirmCrossThread] = useState(false);
   const supported = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.voiceConversation === true,
@@ -155,49 +144,16 @@ export function ComposerVoiceConversationButton(props: {
         </Button>
       ) : null}
       {realtime ? (
-        <>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-label="Start ElevenLabs Realtime in this thread"
-            title="Start ElevenLabs Realtime in this chat. Connected time may be billed."
-            onClick={() => void startVoiceConversation(realtime)}
-          >
-            Realtime
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => setConfirmCrossThread(true)}
-          >
-            Realtime across chats
-          </Button>
-          <AlertDialog open={confirmCrossThread} onOpenChange={setConfirmCrossThread}>
-            <AlertDialogPopup>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Start Realtime across chats?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  On request, voice can find and read chats and queue work in this environment.
-                  Relevant excerpts and results are sent to ElevenLabs. The current chat receives
-                  the conversation. Connected time may be billed.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-                <Button
-                  onClick={() => {
-                    setConfirmCrossThread(false);
-                    void startVoiceConversation({ ...realtime, realtimeCrossThread: true });
-                  }}
-                >
-                  Start across chats
-                </Button>
-              </AlertDialogFooter>
-            </AlertDialogPopup>
-          </AlertDialog>
-        </>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label="Start ElevenLabs Realtime in this thread"
+          title="Start ElevenLabs Realtime in this chat. Connected time may be billed."
+          onClick={() => void startVoiceConversation(realtime)}
+        >
+          Realtime
+        </Button>
       ) : null}
     </>
   );

@@ -27,8 +27,7 @@ export function VoiceConversationPanel(props: {
         <p className="truncate text-sm font-medium">{status.label}</p>
         {props.snapshot?.realtimeTarget ? (
           <p className="truncate text-xs text-muted-foreground">
-            {props.snapshot.realtimeTarget.title} ·{" "}
-            {props.snapshot.realtimeTarget.crossThread ? "This environment" : "Selected chat"}
+            Talking to {props.snapshot.realtimeTarget.title}
           </p>
         ) : null}
         {status.detail || props.startDisabledReason ? (
