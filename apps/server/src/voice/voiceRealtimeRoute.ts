@@ -159,12 +159,31 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                 const selected =
                   threadId === binding.target.threadId
                     ? binding
-                    : yield* resolve(threadId).pipe(Effect.orElseSucceed(() => null));
-                if (selected === null) {
-                  // A chat that is gone owes no reply, so the client stops asking for one.
+                    : yield* resolve(threadId).pipe(
+                        // Only "no such chat" means the chat is gone. Anything else is a read
+                        // that failed, and says nothing about the turn.
+                        Effect.catch((error) =>
+                          Effect.succeed(
+                            isVoiceSessionError(error) ? ("gone" as const) : ("unread" as const),
+                          ),
+                        ),
+                      );
+                if (selected === "gone" || selected === "unread") {
+                  const archived =
+                    selected === "gone" && !submitting
+                      ? yield* realtime.isArchived(threadId).pipe(Effect.option)
+                      : undefined;
+                  // A deleted chat owes no reply, so the client stops asking. An archived chat
+                  // may return, and a failed read is retried on the next connection.
                   yield* fail(
                     operationId,
-                    submitting ? "operation-rejected" : "operation-not-found",
+                    submitting
+                      ? "operation-rejected"
+                      : archived === undefined || archived._tag === "None"
+                        ? undefined
+                        : archived.value
+                          ? "chat-archived"
+                          : "operation-not-found",
                   );
                   continue;
                 }
@@ -220,6 +239,10 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   "VoiceRealtime.deliver",
                 )(function* (runId) {
                   const result = yield* yield* realtime.watch({ target, runId, title });
+                  // A steer decided just as its turn finished is re-homed when its effect runs,
+                  // which can be after the run is seen to end. A stuck effect must not hold back
+                  // a reply that is already here, so the wait is bounded.
+                  yield* work.steerSettled(operationId).pipe(Effect.timeoutOption("10 seconds"));
                   const moved = yield* work.recover(operationId).pipe(
                     Effect.map((message) => message?.runId ?? null),
                     Effect.orElseSucceed(() => null),

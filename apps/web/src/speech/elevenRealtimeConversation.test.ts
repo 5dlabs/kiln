@@ -358,6 +358,26 @@ it("says a reply again when the user talked over it before any of it was heard",
   expect(provider.sent.slice(2)).toEqual(said("Build passed.", answer.resultId));
   speak("again", answer.resultId);
   expect(record.pending()).toEqual([]);
+
+  // A reply that did reach the speaker was heard, even if the provider calls it incomplete.
+  say("next", "And the lint?");
+  receipt("turn-2", "run:2");
+  const second = reply("turn-2", "run:2", "Lint passed.");
+  control.receive(second);
+  const before = provider.sent.length;
+  provider.receive({
+    type: "response.created",
+    response: { id: "cut", metadata: own(second.resultId) },
+  });
+  provider.receive({
+    type: "response.output_audio.delta",
+    response_id: "cut",
+    item_id: "cut-audio",
+    delta: "AAA=",
+  });
+  provider.receive({ type: "response.done", response: { id: "cut", status: "incomplete" } });
+  expect(provider.sent).toHaveLength(before);
+  expect(record.pending()).toEqual([]);
 });
 
 it("drops a listening sound quietly and reports a turn the chat never received", () => {
@@ -396,6 +416,16 @@ it("drops a listening sound quietly and reports a turn the chat never received",
     reason: "connection",
     message: "T3 could not send that to the chat.",
   });
+
+  // A turn from an earlier connection reached its chat. It is kept when its chat is archived,
+  // quietly, and when reading it failed, so its reply can still be recovered later.
+  record.remember("earlier");
+  control.receive({ type: "error", operationId: "earlier", reason: "chat-archived", message: "x" });
+  expect(lastError()).toMatchObject({ message: "T3 could not send that to the chat." });
+  control.receive({ type: "error", operationId: "earlier", message: "Could not read that." });
+  expect(record.pending()).toEqual(["earlier"]);
+  expect(lastError()).toMatchObject({ message: "Could not read that." });
+  record.forget("earlier");
 });
 
 it("stays silent for a run that was steered away and says that a run failed", () => {

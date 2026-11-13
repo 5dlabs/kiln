@@ -397,6 +397,11 @@ export interface OrchestratorV2Shape {
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
+  /**
+   * Resolves once the steers this command started are settled. A steer that missed its turn
+   * moves its message to a new run as it settles, which can be after the steered run ended.
+   */
+  readonly awaitSteerSettled: (commandId: CommandId) => Effect.Effect<void>;
   readonly dispatch: (
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
@@ -14847,6 +14852,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
     awaitRestartContinuation: Effect.fn("OrchestratorV2.awaitRestartContinuation")(function (run) {
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
+    }),
+    awaitSteerSettled: Effect.fn("OrchestratorV2.awaitSteerSettled")(function* (commandId) {
+      const effects = yield* effectOutbox
+        .listByCommandId(commandId)
+        .pipe(Effect.orElseSucceed(() => []));
+      yield* Effect.forEach(
+        effects.filter((effect) => effect.request.type === "provider-turn.steer"),
+        (effect) => effectOutbox.awaitSettled(effect.id).pipe(Effect.ignore),
+        { discard: true },
+      );
     }),
     dispatch: dispatchWithReceipt,
     autoArmLimitRecovery: Effect.fn("OrchestratorV2.autoArmLimitRecovery")(function (input) {

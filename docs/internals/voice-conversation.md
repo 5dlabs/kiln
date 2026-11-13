@@ -116,8 +116,11 @@ and talks to T3 Code over `/ws/voice-realtime`.
   nothing. Two turns steered into one run share one reply: the client ties both to it, says it
   once and retires them together. The receipt's run is not final, because the orchestrator can
   move a turn's message afterwards (a steer that missed its turn, a queued turn promoted into the
-  running one). When a watched run ends the route re-reads the message and follows it, sending a
-  second receipt, so the turn is given the reply of the run that actually took it.
+  running one). When a watched run ends the route waits for the turn's steer to settle, re-reads
+  the message and follows it, sending a second receipt, so the turn is given the reply of the run
+  that actually took it. The wait matters in one order only: a steer decided just as its turn
+  finished commits after the turn's checkpoint was queued, so the run is seen to end before the
+  steer is re-homed. It is bounded, because a stuck effect must not hold back a reply.
 - **Recovery is proof of authorship.** A reconnect asks for a reply by operation id, and the server
   finds it through the message that operation wrote. A turn can only be submitted to a chat the
   user selected in that connection.

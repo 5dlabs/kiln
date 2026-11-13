@@ -24,6 +24,8 @@ import { voiceRealtimeRouteLayer } from "./voiceRealtimeRoute.ts";
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(VoiceRealtimeEvent));
 const primary = ThreadId.make("voice-primary");
 const other = ThreadId.make("voice-other");
+const archived = ThreadId.make("voice-archived");
+const unreadable = ThreadId.make("voice-unreadable");
 const projectId = ProjectId.make("voice-project");
 const runId = RunId.make("run:thread:primary%3A1");
 const laterRunId = RunId.make("run:thread:primary%3A2");
@@ -88,7 +90,15 @@ it.live(
           ),
           Layer.mock(ThreadManagement.ThreadManagementService)({
             getThreadShell: (id) =>
-              Effect.succeed(id === primary || id === other ? shell(id) : null),
+              id === unreadable
+                ? Effect.fail(new Error("storage is busy") as never)
+                : Effect.succeed(
+                    id === primary || id === other
+                      ? shell(id)
+                      : id === archived
+                        ? ({ ...(shell(id) as object), archivedAt: "2026-01-01" } as never)
+                        : null,
+                  ),
             sendToThread: (input) =>
               Effect.sync(() => {
                 // A replayed command starts nothing new, as the orchestrator's receipts ensure.
@@ -124,6 +134,13 @@ it.live(
                               ],
                       }) as never,
               ),
+            // The follow-up missed the run's turn. The orchestrator gives it a run of its own
+            // only as its steer settles, which is after the first run was seen to end.
+            awaitSteerSettled: (commandId) =>
+              Effect.sync(() => {
+                const late = sent.find((turn) => turn.commandId === commandId && turn !== sent[0]);
+                if (late) owner.set(late.messageId, laterRunId);
+              }),
             waitForThread: (input) =>
               Effect.promise(async () => {
                 if (input.runId === runId) await finish.promise;
@@ -208,19 +225,22 @@ it.live(
           operationId: "never-said",
           reason: "operation-not-found",
         });
-        // A chat that no longer exists owes nothing, and says so the same way.
-        resumed.send({ type: "recover", operationId: "turn", threadId: ThreadId.make("gone") });
-        expect(await resumed.next()).toMatchObject({
-          type: "error",
-          operationId: "turn",
-          reason: "operation-not-found",
-        });
+        // A chat that no longer exists owes nothing, and says so the same way. An archived
+        // chat may come back, and a read that failed says nothing about the turn at all.
+        for (const [threadId, reason] of [
+          [ThreadId.make("gone"), "operation-not-found"],
+          [archived, "chat-archived"],
+          [unreadable, undefined],
+        ] as const) {
+          resumed.send({ type: "recover", operationId: "turn", threadId });
+          const answer = await resumed.next();
+          expect(answer).toMatchObject({ type: "error", operationId: "turn" });
+          expect((answer as { reason?: string }).reason).toBe(reason);
+        }
         resumed.send({ type: "recover", operationId: "turn", threadId: primary });
         expect(await resumed.next()).toMatchObject({ type: "receipt", runId, threadId: primary });
         resumed.send({ type: "recover", operationId: "late", threadId: primary });
         expect(await resumed.next()).toMatchObject({ type: "receipt", operationId: "late", runId });
-        // The follow-up missed the run's turn, so the orchestrator started a run of its own for it.
-        owner.set(sent[1]!.messageId, laterRunId);
         finish.resolve();
         expect(await resumed.next()).toEqual({
           type: "result",
