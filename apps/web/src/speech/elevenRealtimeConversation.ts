@@ -323,8 +323,8 @@ export function openElevenRealtimeConversation(input: {
           event.response?.status !== "completed" &&
           !input.record.wasPlayed(unsaid.resultId)
         ) {
-          // Audio that reached the speaker was heard, however the response is said to have
-          // ended; only a reply with none is owed another go.
+          // Audio already queued plays out unless the user cuts it off, which retires the reply
+          // by their choice. So only a reply that produced no audio is owed another go.
           if (responseAudio.has(responseId)) input.record.advance(unsaid.resultId, "played");
           else if ((attempts.get(unsaid.resultId) ?? 0) < 2) announced.delete(unsaid.resultId);
         }
@@ -430,6 +430,7 @@ export function openElevenRealtimeConversation(input: {
       // A second receipt names the run the turn's message was moved to; its reply comes from there.
       if (event.threadId && event.threadId !== threadId) return;
       receiptRuns.set(event.operationId, { runId: event.runId, threadId });
+      input.record.reachable(event.operationId);
       if (existing === undefined) input.onAcknowledged();
       // A recovered turn was acknowledged when it was spoken, in an earlier connection.
       if (existing === undefined && spokenHere.has(event.operationId))
@@ -457,6 +458,7 @@ export function openElevenRealtimeConversation(input: {
     // failed read of it must not lose its reply.
     else if (spokenHere.has(event.operationId) && !receiptRuns.has(event.operationId))
       input.record.forgetUnsubmitted(event.operationId);
+    else if (!spokenHere.has(event.operationId)) input.record.park(event.operationId);
     // A listening sound is dropped quietly, and a turn in an archived chat waits for the chat
     // to return; anything else means the chat never got the turn.
     if (

@@ -13,6 +13,10 @@ const Operation = Schema.Struct({
   phase: Phase,
   resultId: Schema.optionalKey(ResultId),
   threadId: Schema.optionalKey(ThreadId),
+  /** When the turn was spoken. Each turn ages out by itself, however busy the record stays. */
+  at: Schema.optionalKey(Schema.Finite),
+  /** No reply can be fetched for it right now: its chat is archived, or reading it failed. */
+  parked: Schema.optionalKey(Schema.Boolean),
 });
 const decode = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -33,10 +37,12 @@ export function openRealtimeConversationRecord(
   try {
     const value = decode(storage.getItem(key));
     if (value._tag === "Some" && value.value.expires > now())
-      operations = [...value.value.operations];
+      operations = value.value.operations.map((entry) => ({ at: now(), ...entry }));
   } catch {
     // Private browser contexts can disable persistent storage.
   }
+  const fresh = (entry: typeof Operation.Type) => (entry.at ?? 0) + RETENTION_MS > now();
+  operations = operations.filter(fresh);
   const save = () => {
     try {
       storage.setItem(key, JSON.stringify({ expires: now() + RETENTION_MS, operations }));
@@ -50,12 +56,22 @@ export function openRealtimeConversationRecord(
     remember(id: string, threadId?: ThreadId) {
       if (!isKey(id)) return false;
       if (operations.some((entry) => entry.id === id)) return true;
+      operations = operations.filter(fresh);
       if (operations.length >= 24) {
-        const played = operations.find((entry) => entry.phase === "played");
-        if (!played) return false;
-        operations = operations.filter((entry) => entry !== played);
+        // A heard turn goes first, then one that cannot be answered now; a turn still owed a
+        // reply that can arrive is never pushed out by a new one.
+        const spare =
+          operations.find((entry) => entry.phase === "played") ??
+          operations.find((entry) => entry.parked === true);
+        if (!spare) return false;
+        operations = operations.filter((entry) => entry !== spare);
       }
-      operations.push({ id, phase: "queued", ...(threadId === undefined ? {} : { threadId }) });
+      operations.push({
+        id,
+        phase: "queued",
+        at: now(),
+        ...(threadId === undefined ? {} : { threadId }),
+      });
       save();
       return true;
     },
@@ -63,6 +79,23 @@ export function openRealtimeConversationRecord(
     forget(id: string) {
       if (!operations.some((operation) => operation.id === id)) return;
       operations = operations.filter((operation) => operation.id !== id);
+      save();
+    },
+    /** Marks a turn whose reply cannot be fetched now, so it gives way when the record is full. */
+    park(id: string) {
+      const index = operations.findIndex((entry) => entry.id === id);
+      const entry = operations[index];
+      if (!entry || entry.parked === true || entry.phase === "played") return;
+      operations[index] = { ...entry, parked: true };
+      save();
+    },
+    /** T3 answered for the turn again, so its reply can arrive and it keeps its place. */
+    reachable(id: string) {
+      const index = operations.findIndex((entry) => entry.id === id);
+      const entry = operations[index];
+      if (entry?.parked !== true) return;
+      const { parked: _, ...rest } = entry;
+      operations[index] = rest;
       save();
     },
     forgetUnsubmitted(id: string) {
