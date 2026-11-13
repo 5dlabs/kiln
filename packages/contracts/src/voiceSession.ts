@@ -355,7 +355,7 @@ export const VoiceRealtimeEvent = Schema.Union([
     type: Schema.Literal("error"),
     operationId: Schema.optional(VoiceOperationId),
     reason: Schema.optional(
-      Schema.Literals(["operation-not-found", "operation-rejected", "not-a-turn"]),
+      Schema.Literals(["operation-not-found", "operation-rejected", "not-a-turn", "chat-archived"]),
     ),
     message: Schema.String,
   }),

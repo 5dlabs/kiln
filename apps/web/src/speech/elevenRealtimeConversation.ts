@@ -318,12 +318,16 @@ export function openElevenRealtimeConversation(input: {
         // is said again once the user has finished, instead of resurfacing in a later session.
         const unsaid = responseId ? responseResults.get(responseId) : undefined;
         if (
+          responseId &&
           unsaid &&
           event.response?.status !== "completed" &&
-          !input.record.wasPlayed(unsaid.resultId) &&
-          (attempts.get(unsaid.resultId) ?? 0) < 2
-        )
-          announced.delete(unsaid.resultId);
+          !input.record.wasPlayed(unsaid.resultId)
+        ) {
+          // Audio that reached the speaker was heard, however the response is said to have
+          // ended; only a reply with none is owed another go.
+          if (responseAudio.has(responseId)) input.record.advance(unsaid.resultId, "played");
+          else if ((attempts.get(unsaid.resultId) ?? 0) < 2) announced.delete(unsaid.resultId);
+        }
         responding = false;
         activeResponseId = undefined;
         if (!speech) update({ speaking: null });
@@ -449,9 +453,17 @@ export function openElevenRealtimeConversation(input: {
     }
     if (event.type !== "error" || event.operationId === undefined) return;
     if (event.reason === "operation-not-found") input.record.forget(event.operationId);
-    else if (!receiptRuns.has(event.operationId)) input.record.forgetUnsubmitted(event.operationId);
-    // A listening sound is dropped quietly; anything else means the chat never got the turn.
-    if (event.reason !== "not-a-turn" && event.reason !== "operation-not-found")
+    // Only a turn refused as it was spoken never reached the chat. A recovered one did, so a
+    // failed read of it must not lose its reply.
+    else if (spokenHere.has(event.operationId) && !receiptRuns.has(event.operationId))
+      input.record.forgetUnsubmitted(event.operationId);
+    // A listening sound is dropped quietly, and a turn in an archived chat waits for the chat
+    // to return; anything else means the chat never got the turn.
+    if (
+      event.reason !== "not-a-turn" &&
+      event.reason !== "operation-not-found" &&
+      event.reason !== "chat-archived"
+    )
       update({ error: { reason: "connection", message: event.message } });
   };
   control.onclose = () => finish("T3 closed the realtime conversation.");

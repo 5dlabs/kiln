@@ -13,7 +13,7 @@ import type { ThreadManagementService } from "../orchestration-v2/ThreadManageme
 
 type Threads = Pick<
   ThreadManagementService["Service"],
-  "dispatch" | "sendToThread" | "getProjectThreadRecords"
+  "dispatch" | "sendToThread" | "getProjectThreadRecords" | "awaitSteerSettled"
 >;
 
 /** Bind only after the T3 caller has been authorized for this local target. */
@@ -68,6 +68,9 @@ export function bindVoiceThreadWork(
         delivery: receipt.delivery,
       };
     }),
+    /** Until this resolves, the run that holds the turn's message is not final. */
+    steerSettled: (operationId: string) =>
+      threads.awaitSteerSettled(CommandId.make(operationKey(operationId))),
     recover: Effect.fn("VoiceThreadWork.recover")(function* (operationId: string) {
       const { messages } = yield* threads.getProjectThreadRecords(
         { projectId, threadId },

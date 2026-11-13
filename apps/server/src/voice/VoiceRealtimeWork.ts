@@ -70,6 +70,11 @@ export function bindRealtimeVoiceWork(threads: Threads, scope: Scope.Scope) {
         ? thread
         : null;
     }),
+    /** An archived chat can come back, so what it owes is kept; a deleted one owes nothing. */
+    isArchived: Effect.fn("VoiceRealtimeWork.isArchived")(function* (threadId: ThreadId) {
+      const thread = yield* threads.getThreadShell(threadId);
+      return thread !== null && thread.archivedAt !== null && thread.deletedAt === null;
+    }),
     /** One watcher per run outlives the socket that asked, so a reconnect joins it. */
     watch: Effect.fn("VoiceRealtimeWork.watch")(function* (input: Parameters<typeof complete>[0]) {
       const pending = yield* Deferred.make<Result | null>();
