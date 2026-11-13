@@ -807,6 +807,27 @@ function findingPath(discussion: EntireDiscussion): string | null {
   return discussion.review_comment?.location?.file_path?.trim() || null;
 }
 
+/** The first `limit` open changes of a listing, which are read again for checks and comments. */
+export function entireAttentionTargets(
+  changes: ReadonlyArray<{ readonly number: number; readonly status: string }>,
+  limit: number,
+): ReadonlySet<number> {
+  return new Set(
+    changes
+      .filter((change) => entireState(change.status) === "open")
+      .slice(0, limit)
+      .map((change) => change.number),
+  );
+}
+
+/** Discussions and findings still open, counted as the Comments tab shows them. */
+export function entireUnresolvedCount(discussions: typeof EntireDiscussionListSchema.Type): number {
+  return discussions.items.filter(
+    (discussion) =>
+      !discussionResolved(discussion) && discussionComments(discussion, "").length > 0,
+  ).length;
+}
+
 /** A discussion with no file of its own is a thread on the whole change. */
 export function entireOverviewThreads(
   discussions: typeof EntireDiscussionListSchema.Type,

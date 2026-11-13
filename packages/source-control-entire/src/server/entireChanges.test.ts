@@ -17,6 +17,8 @@ import {
   EntireDiscussionListSchema,
   entireOverviewThreads,
   entireReviewThreads,
+  entireAttentionTargets,
+  entireUnresolvedCount,
   EntireTrailSchema,
   entireViewerPermissions,
   toChangeRequest,
@@ -275,6 +277,19 @@ describe("activity", () => {
     ).toEqual(["aaa", "bbb"]);
   });
 
+  it("reads only the first open changes of a listing again for checks and comments", () => {
+    const changes = [
+      { number: 1, status: "merged" },
+      { number: 2, status: "open" },
+      { number: 3, status: "closed" },
+      { number: 4, status: "open" },
+      { number: 5, status: "open" },
+    ];
+    // Closed and merged changes neither get read nor use up the cap.
+    expect([...entireAttentionTargets(changes, 2)]).toEqual([2, 4]);
+    expect([...entireAttentionTargets(changes, 30)]).toEqual([2, 4, 5]);
+  });
+
   it("reads agent review findings as review threads on the lines they name", () => {
     // Shaped like Entire's TrailDiscussionsListResponseBody for a trail with agent findings.
     const discussions = decode(
@@ -378,6 +393,9 @@ describe("activity", () => {
         url,
       },
     ]);
+    // Open, stale and unknown-status findings, the unlocated finding and the discussion count;
+    // the dismissed finding and the one with no text do not.
+    expect(entireUnresolvedCount(discussions)).toBe(5);
     expect(entireOverviewThreads(discussions, url).map((t) => [t.id, t.comments[0]?.body])).toEqual(
       [
         ["finding-unlocated", "Add a changelog entry."],

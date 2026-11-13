@@ -133,6 +133,7 @@ export function PullRequestListGroups({
                   closing={closingKeys.has(entryKey)}
                   sweeping={sweepingKeys.has(entryKey)}
                   onCloseSweepStart={onCloseSweepStart}
+                  allowFixAll={group.key !== "others" && group.key !== "reviewRequested"}
                 />
               );
             })}

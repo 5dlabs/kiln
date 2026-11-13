@@ -14,6 +14,8 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
+import { PullRequestFixAllButton } from "./PullRequestFixAllButton";
+import { pullRequestNeedsAttention } from "./pullRequestDetail.logic";
 import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
 import {
@@ -84,7 +86,10 @@ function PullRequestRowImpl({
   closing = false,
   sweeping = false,
   onCloseSweepStart,
+  allowFixAll = true,
 }: {
+  /** False for other people's changes, which the viewer may not be able to push to. */
+  allowFixAll?: boolean;
   entry: EnvironmentPullRequestEntry;
   selected: boolean;
   showProjectTitle: boolean;
@@ -104,6 +109,7 @@ function PullRequestRowImpl({
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
+  const needsAttention = pullRequestNeedsAttention(entry);
   return (
     <div
       ref={statsRef}
@@ -156,7 +162,16 @@ function PullRequestRowImpl({
               #{entry.number}
             </span>
           }
-          title={entry.title}
+          title={
+            needsAttention ? (
+              <span className="text-destructive">
+                {entry.title}
+                <span className="sr-only"> (needs attention)</span>
+              </span>
+            ) : (
+              entry.title
+            )
+          }
           signals={
             <>
               {entry.checksState === undefined ? null : (
@@ -248,6 +263,7 @@ function PullRequestRowImpl({
           updatedAt={entry.updatedAt}
         />
       </button>
+      {needsAttention && allowFixAll ? <PullRequestFixAllButton entry={entry} /> : null}
       {hostActions.size > 0 ? (
         <PullRequestSpeedActions
           entry={entry}

@@ -1105,6 +1105,21 @@ export function commentsToFix(detail: {
   return { reviewThreads, comments: [...reviewComments, ...overview] };
 }
 
+/** A change with failing checks, conflicts or open review comments, which its row flags. */
+export function pullRequestNeedsAttention(entry: {
+  readonly state: PullRequestState;
+  readonly checksState?: ContractPullRequestChecksState | undefined;
+  readonly mergeability: PullRequestMergeability;
+  readonly unresolvedCommentCount?: number | undefined;
+}): boolean {
+  return (
+    entry.state === "open" &&
+    (entry.checksState === "failing" ||
+      entry.mergeability === "conflicting" ||
+      (entry.unresolvedCommentCount ?? 0) > 0)
+  );
+}
+
 /** Review bodies and check output are attacker-controlled on public repositories. */
 export function buildFixFindingsHandoff(input: {
   readonly number: number;
@@ -1712,4 +1727,52 @@ export function resolveDisplayedPullRequestDetail(input: {
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;
+}
+
+/**
+ * One task for everything a change needs: its conflicts first, since checks and comments are
+ * judged on the merged result, then failing CI and every unresolved review comment.
+ */
+export function buildFixAllHandoff(
+  detail: Pick<
+    PullRequestDetailView,
+    | "number"
+    | "title"
+    | "url"
+    | "headBranch"
+    | "baseBranch"
+    | "state"
+    | "isDraft"
+    | "mergeability"
+    | "commentsTruncated"
+    | "reviewThreads"
+    | "overviewThreads"
+    | "comments"
+    | "checks"
+    | "pipeline"
+  >,
+  inThisThread: boolean,
+): FixFindingsHandoff {
+  const findings = buildFixFindingsHandoff({
+    number: detail.number,
+    title: detail.title,
+    url: detail.url,
+    headBranch: detail.headBranch,
+    baseBranch: detail.baseBranch,
+    state: detail.state,
+    isDraft: detail.isDraft,
+    ...commentsToFix(detail),
+    checks: failingCiChecks(detail),
+    commentsTruncated: detail.commentsTruncated,
+    inThisThread,
+  });
+  if (detail.mergeability !== "conflicting") return findings;
+  const conflicts = buildResolveConflictsPrompt({
+    number: detail.number,
+    url: detail.url,
+    headBranch: detail.headBranch,
+    baseBranch: detail.baseBranch,
+    inThisThread,
+  });
+  return { ...findings, prompt: `${conflicts}\n\nThen:\n\n${findings.prompt}` };
 }
