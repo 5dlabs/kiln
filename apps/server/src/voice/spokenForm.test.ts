@@ -19,6 +19,11 @@ it.each([
     ["Here is the fix: It passes now."],
   ],
   ["a bare link", "Details at https://example.test/a/b?c=1 today.", ["Details at a link today."]],
+  [
+    "a file path",
+    "The heading is in /Users/me/work/app/README.md and `./src/voice/index.ts`, updated 11/12/2026.",
+    ["The heading is in README.md and index.ts, updated 11/12/2026."],
+  ],
   ["nothing", "   \n", []],
 ])("says %s the way a person would", (_name, text, spoken) => {
   expect(spokenForm(text)).toEqual(spoken);

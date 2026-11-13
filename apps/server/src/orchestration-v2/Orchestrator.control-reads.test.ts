@@ -22,6 +22,8 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Result from "effect/Result";
@@ -36,6 +38,11 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { bindRealtimeVoiceWork } from "../voice/VoiceRealtimeWork.ts";
+import { bindVoiceThreadWork } from "../voice/VoiceThreadWork.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -2199,3 +2206,136 @@ it.effect("a user message dispatched first stays run 1 when its lineage read is 
     );
   }).pipe(Effect.provide(layerGatedLineageRead));
 });
+
+it.effect(
+  "delivers a chat's reply exactly once for a spoken turn that outlives the control socket",
+  () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.Scope;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const events = yield* EventSink.EventSinkV2;
+      const chat = ThreadId.make("voice-chat");
+      const other = ThreadId.make("voice-other-chat");
+      const projectId = ProjectId.make("voice-project");
+      for (const threadId of [chat, other]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${threadId}`),
+          threadId,
+          projectId,
+          title: threadId,
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      const target = { projectId, threadId: chat };
+      const work = bindVoiceThreadWork(threads, target);
+      const receipt = yield* work.submit("long-turn", "Check the build");
+      const duplicate = yield* work.submit("long-turn", "Check the build");
+      assert.equal(duplicate.runId, receipt.runId);
+      // A turn spoken in another chat is that chat's own run, with its own reply.
+      const elsewhere = yield* bindVoiceThreadWork(threads, { projectId, threadId: other }).submit(
+        "other-turn",
+        "Review the docs",
+      );
+      assert.notEqual(elsewhere.runId, receipt.runId);
+      const realtime = bindRealtimeVoiceWork(threads, scope);
+      const input = { target, runId: receipt.runId, title: "Chat" };
+      const first = yield* realtime.watch(input);
+      const socket = yield* first.pipe(Effect.timeoutOption("310 seconds"), Effect.forkChild);
+      yield* TestClock.adjust("310 seconds");
+      assert.isTrue(Option.isNone(yield* Fiber.join(socket)));
+
+      assert.deepEqual(yield* work.recover("long-turn"), { runId: receipt.runId });
+      const reconnected = yield* realtime.watch(input);
+      const secondSocket = yield* reconnected.pipe(Effect.forkChild);
+      yield* TestClock.adjust("60 seconds");
+      yield* Fiber.interrupt(secondSocket);
+
+      const now = yield* DateTime.now;
+      const finish = Effect.fn("finish")(function* (
+        threadId: ThreadId,
+        runId: RunId,
+        text: string,
+      ) {
+        const { runs } = yield* threads.getProjectThreadRecords({ projectId, threadId }, ["runs"]);
+        const run = runs.find((candidate) => candidate.id === runId)!;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`voice:finished:${threadId}`),
+              type: "run.updated" as const,
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                ...run,
+                status: "completed" as const,
+                completedAt: now,
+                queuePosition: null,
+              },
+            },
+            {
+              id: EventId.make(`voice:reply:${threadId}`),
+              type: "message.updated" as const,
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make(`voice:reply:${threadId}`),
+                threadId,
+                runId,
+                nodeId: null,
+                role: "assistant" as const,
+                text,
+                createdBy: "agent" as const,
+                creationSource: "provider" as const,
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+      });
+      yield* finish(other, elsewhere.runId, "Docs updated.");
+      yield* finish(chat, receipt.runId, "Build passed.");
+      const delivered = yield* first;
+      assert.deepEqual(delivered, {
+        type: "result",
+        resultId: `voice-result:${receipt.runId}`,
+        sourceRunId: receipt.runId,
+        threadId: chat,
+        threadTitle: "Chat",
+        status: "completed",
+        text: "Build passed.",
+      });
+      const afterCompletion = yield* bindRealtimeVoiceWork(threads, scope).watch(input);
+      assert.deepEqual(yield* afterCompletion, delivered);
+      // The chat holds what was said and what was answered once each, and nothing voice-specific.
+      const final = yield* orchestrator.getThreadProjection(chat);
+      assert.deepEqual(
+        final.messages.map((message) => [message.role, message.createdBy, message.text]),
+        [
+          ["user", "user", "[voice] Check the build"],
+          ["assistant", "agent", "Build passed."],
+        ],
+      );
+      assert.lengthOf(final.runs, 1);
+    }).pipe(
+      Effect.provide(
+        ThreadManagement.layer.pipe(
+          Layer.provideMerge(layerTest),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+        ),
+      ),
+    ),
+);

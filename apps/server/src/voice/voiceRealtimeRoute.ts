@@ -5,23 +5,23 @@ import {
   VOICE_REALTIME_MAX_COMMAND_BYTES,
   VoiceRealtimeCommand,
   type VoiceRealtimeEvent,
+  type ThreadId,
   VoiceSessionError,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { mintElevenRealtimeSecret } from "./ElevenRealtimeSecret.ts";
-import { spokenForm } from "./spokenForm.ts";
+import { classifyVoiceTurn } from "./turnFilter.ts";
+import { bindRealtimeVoiceWork, realtimeVoiceText } from "./VoiceRealtimeWork.ts";
 import { bindVoiceThreadWork } from "./VoiceThreadWork.ts";
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(VoiceRealtimeCommand));
@@ -35,7 +35,8 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
     const settings = yield* ServerSettings.ServerSettingsService;
     const resolver = yield* SecretResolver.SecretResolver;
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+    const realtime = bindRealtimeVoiceWork(threads, yield* Scope.Scope);
+    const http = yield* HttpClient.HttpClient;
     return HttpRouter.add(
       "GET",
       VOICE_REALTIME_PATH,
@@ -68,130 +69,156 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
               const command = decode(frame);
               return command._tag === "Some" ? command.value : yield* unavailable;
             });
+            const resolve = Effect.fn("VoiceRealtime.resolve")(function* (threadId: ThreadId) {
+              const shell = yield* realtime.find(threadId);
+              if (shell === null)
+                return yield* new VoiceSessionError({ reason: "router-unavailable" });
+              return {
+                target: { projectId: shell.projectId, threadId },
+                title: realtimeVoiceText(shell.title, 120),
+              };
+            });
             const start = Effect.fn("VoiceRealtime.start")(function* (
               command: VoiceRealtimeCommand,
             ) {
               if (command.type !== "start") return yield* unavailable;
-              const { threadId } = command;
-              const shell = yield* threads.getThreadShell(threadId);
-              if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null)
-                return yield* new VoiceSessionError({ reason: "no-router" });
+              const selected = yield* resolve(command.threadId);
               const { elevenLabs } = yield* settings.getSettings;
               if (elevenLabs.apiKey === "" || !elevenLabs.voiceId)
                 return yield* new VoiceSessionError({ reason: "not-configured" });
               if (elevenLabs.zeroRetention || elevenLabs.serverLocation !== "global")
                 return yield* new VoiceSessionError({ reason: "zero-retention-unavailable" });
-              const key = yield* requireSettingsSecret(resolver, elevenLabs.apiKey);
-              const value = yield* mintElevenRealtimeSecret(Redacted.make(key), elevenLabs.voiceId);
-              const environmentId = yield* identity.getEnvironmentId;
-              const target = { projectId: shell.projectId, threadId };
-              const link = formatThreadLink({ environmentId, threadId }, shell.title);
-              yield* send({ type: "ready", value, threadId });
-              return {
-                work: bindVoiceThreadWork(threads, target),
-                target,
-                link,
-                title: shell.title,
-              };
+              const key = yield* requireSettingsSecret(resolver, elevenLabs.apiKey).pipe(
+                Effect.mapError(() => new VoiceSessionError({ reason: "unreadable-key" })),
+              );
+              const value = yield* mintElevenRealtimeSecret(
+                Redacted.make(key),
+                elevenLabs.voiceId,
+              ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+              yield* send({ type: "ready", value, threadId: command.threadId });
+              yield* send({ type: "target", threadId: command.threadId, title: selected.title });
+              return selected;
             });
             let binding: Effect.Success<ReturnType<typeof start>> | undefined;
+            // Chats the user chose to talk to in this connection; a spoken turn goes nowhere else.
+            const selectedChats = new Set<ThreadId>();
             const operations = new Set<string>();
+            const fail = (
+              operationId?: string,
+              reason?: Extract<VoiceRealtimeEvent, { type: "error" }>["reason"],
+              message = "That voice action is unavailable in this conversation.",
+            ) =>
+              send({
+                type: "error",
+                ...(operationId === undefined ? {} : { operationId }),
+                ...(reason === undefined ? {} : { reason }),
+                message,
+              });
             while (true) {
               for (const frame of yield* reader.pull) {
                 const command = yield* read(frame);
                 if (command.type === "stop") return;
                 if (binding === undefined) {
-                  binding = yield* start(command);
+                  const started = yield* start(command).pipe(Effect.result);
+                  if (started._tag === "Failure") {
+                    yield* send({
+                      type: "error",
+                      message: isVoiceSessionError(started.failure)
+                        ? started.failure.message
+                        : unavailable.message,
+                    });
+                    return;
+                  }
+                  binding = started.success;
+                  selectedChats.add(binding.target.threadId);
                   continue;
                 }
                 if (command.type === "start") return yield* unavailable;
-                const { operationId } = command;
-                const { work, target, link, title } = binding;
-                if (operations.size >= MAX_OPERATIONS && !operations.has(operationId)) {
-                  yield* send({
-                    type: "error",
-                    operationId,
-                    message: "This conversation reached its task limit.",
-                  });
+                if (command.type === "select") {
+                  const selected = yield* resolve(command.threadId).pipe(Effect.option);
+                  if (
+                    selected._tag === "None" ||
+                    (selectedChats.size >= MAX_OPERATIONS && !selectedChats.has(command.threadId))
+                  ) {
+                    yield* fail();
+                    continue;
+                  }
+                  binding = selected.value;
+                  selectedChats.add(command.threadId);
+                  yield* send({ type: "target", threadId: command.threadId, title: binding.title });
                   continue;
                 }
+                const { operationId } = command;
+                const threadId = command.threadId ?? binding.target.threadId;
+                const submitting = command.type === "submit";
+                if (submitting && !selectedChats.has(threadId)) {
+                  yield* fail(operationId, "operation-rejected");
+                  continue;
+                }
+                const selected =
+                  threadId === binding.target.threadId
+                    ? binding
+                    : yield* resolve(threadId).pipe(Effect.orElseSucceed(() => null));
+                if (selected === null) {
+                  yield* fail(operationId, submitting ? "operation-rejected" : undefined);
+                  continue;
+                }
+                const { target, title } = selected;
+                const work = bindVoiceThreadWork(threads, target);
+                const operation = `${threadId}:${operationId}`;
+                if (operations.size >= MAX_OPERATIONS && !operations.has(operation)) {
+                  yield* fail(operationId, submitting ? "operation-rejected" : undefined);
+                  continue;
+                }
+                const text =
+                  command.type === "submit" ? realtimeVoiceText(command.text, 4000) : undefined;
+                if (text === "[credential removed]") {
+                  yield* fail(operationId, "operation-rejected");
+                  continue;
+                }
+                // Listening sounds are not turns: they would cost a model call and an answer.
+                if (text !== undefined && classifyVoiceTurn(text, false).kind !== "utterance") {
+                  yield* fail(operationId, "not-a-turn");
+                  continue;
+                }
+                // A recovered turn is found by the message its own operation wrote in that chat,
+                // so a reconnect can only hear replies to what the user said there.
                 const receipt = yield* Effect.gen(function* () {
-                  if (command.type === "submit") {
-                    const { runId, status, taskText } = yield* work.submit(
-                      operationId,
-                      command.text,
-                    );
-                    return { runId, status, taskText };
-                  }
-                  const operation = yield* work.recover(operationId);
-                  if (operation === null) return "not-found" as const;
-                  if (operation.runId === null) return null;
-                  const status = yield* work.status(operation.runId);
-                  return status === null ? null : { ...status, taskText: operation.taskText };
+                  if (text !== undefined) return yield* work.submit(operationId, text);
+                  const recovered = yield* work.recover(operationId);
+                  if (recovered === null) return "not-found" as const;
+                  if (recovered.runId === null) return null;
+                  return yield* work.status(recovered.runId);
                 }).pipe(Effect.orElseSucceed(() => null));
                 if (receipt === "not-found") {
-                  yield* send({
-                    type: "error",
-                    operationId,
-                    reason: "operation-not-found",
-                    message: "That task was not queued.",
-                  });
+                  yield* fail(operationId, "operation-not-found", "T3 did not receive that turn.");
                   continue;
                 }
                 if (receipt === null) {
-                  yield* send({
-                    type: "error",
-                    operationId,
-                    message: "T3 could not find or queue that task.",
-                  });
+                  yield* fail(operationId, undefined, "T3 could not send that to the chat.");
                   continue;
                 }
+                const completion = operations.has(operation)
+                  ? undefined
+                  : yield* realtime.watch({ target, runId: receipt.runId, title });
                 yield* send({
                   type: "receipt",
                   operationId,
                   runId: receipt.runId,
                   status: receipt.status,
-                  link,
+                  threadId,
                 });
-                if (operations.has(operationId)) continue;
-                operations.add(operationId);
-                yield* Effect.gen(function* () {
-                  const result = yield* threads.waitForThread({
-                    ...target,
-                    runId: receipt.runId,
-                    timeoutMs: 300_000,
-                  });
-                  if (result.timedOut || result.run === null) return;
-                  const run = result.resultRun ?? result.run;
-                  const { messages } = yield* threads.getProjectThreadRecords(
-                    target,
-                    ["messages"],
-                    { messageRunIds: [run.id], messageRoles: ["assistant"] },
-                  );
-                  const text = spokenForm(
-                    messages.filter((message) => !message.streaming).at(-1)?.text ?? "",
-                  ).join(" ");
-                  yield* send({
-                    type: "result",
-                    operationId,
-                    resultId: `voice-result:${run.id}`,
-                    sourceRunId: receipt.runId,
-                    threadId: target.threadId,
-                    threadTitle: title,
-                    taskLabel: spokenForm(receipt.taskText ?? "")
-                      .join(" ")
-                      .slice(0, 160),
-                    status: run.status,
-                    text,
-                    link,
-                  });
-                }).pipe(
-                  Effect.catch(() =>
-                    send({
-                      type: "error",
-                      operationId,
-                      message: "T3 could not read that task's result.",
-                    }),
+                if (completion === undefined) continue;
+                operations.add(operation);
+                yield* completion.pipe(
+                  Effect.flatMap((result) =>
+                    result
+                      ? send({ ...result, operationId })
+                      : fail(
+                          operationId,
+                          undefined,
+                          "T3 could not deliver that reply. Reconnect to try again.",
+                        ),
                   ),
                   Effect.forkIn(scope),
                 );

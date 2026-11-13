@@ -29,10 +29,13 @@ const makeStorage = () => {
   };
 };
 
-const setup = (storage = makeStorage()) => {
+const setup = (
+  storage = makeStorage(),
+  options: { threadId?: ThreadId; now?: () => number; operations?: string } = {},
+) => {
   const control = new FakeSocket();
   const provider = new FakeSocket();
-  const threadId = ThreadId.make("thread:voice");
+  const threadId = options.threadId ?? ThreadId.make("thread:voice");
   const playback = {
     enqueue: vi.fn(),
     clear: vi.fn(() => 123),
@@ -40,17 +43,18 @@ const setup = (storage = makeStorage()) => {
     isDrained: vi.fn(() => false),
     adjustVolume: vi.fn(() => 1),
   };
-  const record = openRealtimeConversationRecord(storage, "test", () => 0);
-  record.remember("previous");
+  const record = openRealtimeConversationRecord(storage, "test", options.now ?? (() => 0));
+  const onState = vi.fn();
+  const onAcknowledged = vi.fn();
   let count = 0;
   const conversation = openElevenRealtimeConversation({
     url: "wss://t3.invalid",
     threadId,
     playback,
     canSend: () => true,
-    onState: vi.fn(),
-    onAcknowledged: vi.fn(),
-    newOperationId: () => `work-${++count}`,
+    onState,
+    onAcknowledged,
+    newOperationId: () => `${options.operations ?? "turn"}-${++count}`,
     record,
     createSocket: (url) =>
       (url.includes("t3.invalid") ? control : provider) as unknown as WebSocket,
@@ -58,179 +62,194 @@ const setup = (storage = makeStorage()) => {
   control.onopen?.();
   control.receive({ type: "ready", threadId, value: "fixture" });
   provider.receive({ type: "session.created" });
-  return { control, provider, playback, conversation, record, storage, threadId };
-};
-
-it("returns a work receipt before completion and delivers a late result as fresh context", () => {
-  const { control, provider, record, threadId } = setup();
-  expect(control.sent).toEqual([
-    { type: "start", threadId },
-    { type: "recover", operationId: "previous" },
-  ]);
-  provider.receive({ type: "input_audio_buffer.speech_started" });
-  provider.receive({ type: "input_audio_buffer.speech_stopped" });
-  provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken-item" });
-  provider.receive({ type: "response.created" });
-  const tool = {
-    type: "response.function_call_arguments.done",
-    name: "queue_work",
-    call_id: "call-1",
-    arguments: '{"text":"Check the build"}',
+  const say = (item: string, transcript: string) => {
+    provider.receive({ type: "input_audio_buffer.speech_started", item_id: item });
+    provider.receive({ type: "input_audio_buffer.speech_stopped", item_id: item });
+    provider.receive({ type: "input_audio_buffer.committed", item_id: item });
+    provider.receive({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: item,
+      transcript,
+    });
   };
-  provider.receive(tool);
-  provider.receive(tool);
-  expect(control.sent.slice(2)).toEqual([
-    { type: "submit", operationId: "work-1", text: "Check the build" },
-  ]);
-  const receipt = {
-    type: "receipt",
-    operationId: "work-1",
-    runId: "run:1",
-    status: "queued",
-    link: "t3-thread://v2/env/thread",
-  };
-  control.receive(receipt);
-  expect(provider.sent).toEqual([
-    expect.objectContaining({
-      type: "conversation.item.create",
-      item: expect.objectContaining({ type: "function_call_output", call_id: "call-1" }),
-    }),
-  ]);
-  provider.receive({ type: "response.done" });
-  provider.receive({ type: "response.created" });
-  const result = {
-    ...receipt,
+  const reply = (operationId: string, runId: string, text: string, status = "completed") => ({
     type: "result",
-    resultId: "result-1",
-    sourceRunId: "run:1",
+    operationId,
+    resultId: `voice-result:${runId}`,
+    sourceRunId: runId,
     threadId,
     threadTitle: "Build thread",
-    taskLabel: "Check the build",
-    text: "Build passed",
-    status: "completed",
+    text,
+    status,
+  });
+  const receipt = (operationId: string, runId: string) =>
+    control.receive({ type: "receipt", operationId, runId, status: "running", threadId });
+  /** The provider speaks one response to the end and its audio finishes playing. */
+  const speak = (id: string, resultId?: string) => {
+    provider.receive({
+      type: "response.created",
+      response: { id, metadata: own(resultId) },
+    });
+    provider.receive({
+      type: "response.output_audio.delta",
+      response_id: id,
+      item_id: `audio-${id}`,
+      delta: "AAA=",
+    });
+    provider.receive({ type: "response.done", response: { id, status: "completed" } });
+    playback.isDrained.mockReturnValue(true);
+    provider.receive({ type: "response.output_audio_transcript.done", item_id: `audio-${id}` });
   };
-  control.receive(result);
-  control.receive(result);
-  expect(provider.sent).toHaveLength(2);
-  provider.receive({ type: "response.done" });
-  expect(provider.sent.slice(2)).toEqual([
-    expect.objectContaining({
-      type: "conversation.item.create",
-      item: expect.objectContaining({ id: "item_work-2", type: "message" }),
-    }),
-    { type: "response.create", response: { metadata: { t3ResultId: "result-1" } } },
+  const lastError = () => onState.mock.lastCall?.[0]?.error ?? null;
+  return {
+    control,
+    provider,
+    playback,
+    conversation,
+    record,
+    storage,
+    threadId,
+    onAcknowledged,
+    say,
+    reply,
+    receipt,
+    speak,
+    lastError,
+  };
+};
+
+/** What the provider is sent to make it say `words`: a request to read them, then a response. */
+const said = (words: string, resultId?: string) => [
+  {
+    type: "conversation.item.create",
+    item: {
+      type: "message",
+      role: "user",
+      content: [
+        {
+          type: "input_text",
+          text: `Read this aloud exactly, and nothing else: ${JSON.stringify(words)}`,
+        },
+      ],
+    },
+  },
+  {
+    type: "response.create",
+    response: { metadata: { t3: "say", ...(resultId ? { t3ResultId: resultId } : {}) } },
+  },
+];
+/** The mark the provider echoes on a response this client asked for. */
+const own = (resultId?: string) => ({ t3: "say", ...(resultId ? { t3ResultId: resultId } : {}) });
+
+it("sends each finished spoken turn to the chat once, acknowledges a slow reply, and then says it", () => {
+  vi.useFakeTimers();
+  const { control, provider, threadId, onAcknowledged, reply, receipt, speak } = setup();
+  expect(control.sent).toEqual([{ type: "start", threadId }]);
+  // Transcription can arrive before the commit, and the provider can repeat either.
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "spoken" });
+  const transcribed = {
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "spoken",
+    transcript: " Why did the build fail? ",
+  };
+  provider.receive(transcribed);
+  expect(control.sent).toHaveLength(1);
+  provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken" });
+  provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken" });
+  provider.receive(transcribed);
+  expect(control.sent.slice(1)).toEqual([
+    { type: "submit", operationId: "turn-1", threadId, text: "Why did the build fail?" },
   ]);
-  expect(record.pending()).toContain("work-1");
-  provider.receive({ type: "conversation.item.added", item: { id: "item_work-2" } });
-  expect(record.pending()).toContain("work-1");
-  control.receive(result);
-  expect(provider.sent).toHaveLength(4);
+
+  // Realtime says nothing by itself. Only when the chat is slow is it asked for a word.
+  receipt("turn-1", "run:1");
+  receipt("turn-1", "run:1");
+  expect(onAcknowledged).toHaveBeenCalledOnce();
+  expect(provider.sent).toEqual([]);
+  vi.advanceTimersByTime(1500);
+  expect(provider.sent).toEqual(said("One moment."));
+
+  // The reply waits for the acknowledgement to finish, and is said once.
+  provider.receive({ type: "response.created", response: { id: "ack", metadata: own() } });
+  const answer = reply("turn-1", "run:1", "A test timed out.");
+  control.receive(answer);
+  expect(provider.sent).toHaveLength(2);
+  speak("ack");
+  control.receive(answer);
+  expect(provider.sent.slice(2)).toEqual(said("A test timed out.", "voice-result:run:1"));
+
+  // A reply that is already there is said straight away, with nothing before it.
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "again" });
+  provider.receive({ type: "input_audio_buffer.committed", item_id: "again" });
+  provider.receive({ ...transcribed, item_id: "again", transcript: "And the fix?" });
+  receipt("turn-2", "run:2");
+  speak("reply", "voice-result:run:1");
+  control.receive(reply("turn-2", "run:2", "Raise the timeout."));
+  vi.advanceTimersByTime(5000);
+  expect(provider.sent.slice(4)).toEqual(said("Raise the timeout.", "voice-result:run:2"));
+  vi.useRealTimers();
 });
 
-it("truncates playback at the heard boundary and leaves accepted work alone", () => {
-  const { control, provider, playback, conversation } = setup();
-  conversation.feed(Float32Array.from([0, 1]));
-  expect(provider.sent[0]).toEqual({ type: "input_audio_buffer.append", audio: "AAD/fw==" });
-  provider.receive({
+it("truncates playback at the heard boundary and does not say a cut-off reply again", () => {
+  const first = setup();
+  first.conversation.feed(Float32Array.from([0, 1]));
+  expect(first.provider.sent[0]).toEqual({ type: "input_audio_buffer.append", audio: "AAD/fw==" });
+  first.say("spoken", "Summarise the diff");
+  first.receipt("turn-1", "run:1");
+  first.control.receive(first.reply("turn-1", "run:1", "Three files changed."));
+  first.provider.receive({
+    type: "response.created",
+    response: { id: "reply", metadata: own("voice-result:run:1") },
+  });
+  first.provider.receive({
     type: "response.output_audio.delta",
+    response_id: "reply",
     item_id: "item-a",
     delta: "AAA=",
     content_index: 1,
   });
-  provider.receive({ type: "input_audio_buffer.speech_started" });
-  provider.receive({ type: "response.output_audio.delta", item_id: "item-a", delta: "AAA=" });
-  expect(playback.enqueue).toHaveBeenCalledTimes(1);
-  expect(provider.sent[1]).toEqual({
+  first.provider.receive({ type: "input_audio_buffer.speech_started", item_id: "barge-in" });
+  first.provider.receive({
+    type: "response.output_audio.delta",
+    response_id: "reply",
+    item_id: "item-a",
+    delta: "AAA=",
+  });
+  expect(first.playback.enqueue).toHaveBeenCalledTimes(1);
+  expect(first.provider.sent.at(-1)).toEqual({
     type: "conversation.item.truncate",
     item_id: "item-a",
     content_index: 1,
     audio_end_ms: 123,
   });
-  expect(control.sent).toHaveLength(2);
-});
-
-it("uses fresh context when a new response overtakes the original work receipt", () => {
-  const { control, provider } = setup();
-  provider.receive({ type: "input_audio_buffer.speech_started" });
-  provider.receive({ type: "input_audio_buffer.speech_stopped" });
-  provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken-item" });
-  provider.receive({ type: "response.created" });
-  provider.receive({
-    type: "response.function_call_arguments.done",
-    name: "queue_work",
-    call_id: "abandoned-call",
-    arguments: '{"text":"Check the build"}',
-  });
-  provider.receive({ type: "response.done" });
-  provider.receive({ type: "response.created" });
-  control.receive({
-    type: "receipt",
-    operationId: "work-1",
-    runId: "run:1",
-    status: "queued",
-    link: "t3-thread://v2/env/thread",
-  });
-  expect(provider.sent).toEqual([]);
-  provider.receive({ type: "response.done" });
-  expect(provider.sent).toEqual([
-    expect.objectContaining({
-      type: "conversation.item.create",
-      item: expect.objectContaining({ type: "message" }),
-    }),
-    { type: "response.create" },
-  ]);
-  expect(control.sent).toHaveLength(3);
-});
-
-it("recovers after context acceptance and generation, then records only drained playback", () => {
-  const first = setup();
-  const result = {
-    type: "result",
-    operationId: "previous",
-    resultId: "voice-result:run-1",
-    sourceRunId: "run-1",
-    threadId: first.threadId,
-    threadTitle: "Build thread",
-    taskLabel: "Check the build",
-    text: "Build passed",
-    status: "completed",
-    link: "t3-thread://v2/env/thread",
-  };
-  first.control.receive({
-    type: "receipt",
-    operationId: result.operationId,
-    runId: result.sourceRunId,
-    status: result.status,
-    link: result.link,
-  });
-  first.control.receive(result);
-  first.provider.receive({ type: "conversation.item.added", item: { id: "item_work-1" } });
   first.conversation.stop();
 
   const second = setup(first.storage);
-  expect(second.control.sent).toContainEqual({ type: "recover", operationId: "previous" });
-  second.control.receive({
-    type: "receipt",
-    operationId: result.operationId,
-    runId: result.sourceRunId,
-    status: result.status,
-    link: result.link,
-  });
-  second.control.receive(result);
+  expect(second.control.sent).toEqual([{ type: "start", threadId: second.threadId }]);
+});
+
+it("recovers an unheard reply after reconnect and retires it only once its audio has drained", () => {
+  const first = setup();
+  first.say("spoken", "Check the build");
+  first.receipt("turn-1", "run-1");
+  const answer = first.reply("turn-1", "run-1", "Build passed");
+  first.control.receive(answer);
+  first.conversation.stop();
+
+  // Generated but not played out: the tab closed while the audio was still buffered.
+  const second = setup(first.storage, { operations: "second" });
+  expect(second.control.sent).toContainEqual({ type: "recover", operationId: "turn-1" });
+  second.receipt("turn-1", "run-1");
+  second.control.receive(answer);
   second.provider.receive({
     type: "response.created",
-    response: { id: "reply", metadata: { t3ResultId: result.resultId } },
+    response: { id: "reply", metadata: own(answer.resultId) },
   });
   second.provider.receive({
     type: "response.output_audio.delta",
     response_id: "reply",
     item_id: "audio",
     delta: "AAA=",
-  });
-  second.provider.receive({
-    type: "response.output_audio_transcript.done",
-    item_id: "audio",
-    transcript: "Build passed",
   });
   second.provider.receive({
     type: "response.done",
@@ -238,257 +257,178 @@ it("recovers after context acceptance and generation, then records only drained 
   });
   second.conversation.stop();
 
-  const third = setup(first.storage);
-  expect(third.control.sent).toContainEqual({ type: "recover", operationId: "previous" });
-  third.control.receive({
-    type: "receipt",
-    operationId: result.operationId,
-    runId: result.sourceRunId,
-    status: result.status,
-    link: result.link,
-  });
-  third.control.receive(result);
-  third.provider.receive({
-    type: "response.created",
-    response: { id: "reply", metadata: { t3ResultId: result.resultId } },
-  });
-  third.provider.receive({
-    type: "response.output_audio.delta",
-    response_id: "reply",
-    item_id: "audio",
-    delta: "AAA=",
-  });
-  third.provider.receive({ type: "response.done", response: { id: "reply", status: "completed" } });
-  third.playback.isDrained.mockReturnValue(true);
-  third.provider.receive({
-    type: "response.output_audio_transcript.done",
-    item_id: "audio",
-    transcript: "Build passed",
-  });
-  expect(third.record.pending()).not.toContain("previous");
-  expect(third.record.context()).toEqual([{ speaker: "assistant", text: "Build passed" }]);
+  const third = setup(first.storage, { operations: "third" });
+  expect(third.control.sent).toContainEqual({ type: "recover", operationId: "turn-1" });
+  third.receipt("turn-1", "run-1");
+  third.control.receive(answer);
+  third.speak("reply", answer.resultId);
+  expect(third.record.pending()).toEqual([]);
+  third.conversation.stop();
+
+  const fourth = setup(first.storage, { operations: "fourth" });
+  expect(fourth.control.sent).toEqual([{ type: "start", threadId: fourth.threadId }]);
 });
 
-it("uses committed audio once and replays sanitized history after tab close", () => {
-  const first = setup();
-  const tool = {
-    type: "response.function_call_arguments.done",
-    name: "queue_work",
-    call_id: "tool-a",
-    arguments: '{"text":"Check the build"}',
-  };
-  first.provider.receive({ type: "input_audio_buffer.speech_started", item_id: "spoken" });
-  first.provider.receive({ type: "input_audio_buffer.speech_stopped", item_id: "spoken" });
-  first.provider.receive(tool);
-  first.provider.receive({ type: "input_audio_buffer.speech_started", item_id: "spoken" });
-  expect(first.control.sent).toHaveLength(2);
-  first.provider.receive({
-    type: "conversation.item.input_audio_transcription.completed",
-    item_id: "spoken",
-    transcript: "Check build. Password fixture.",
+it("drops a listening sound quietly and reports a turn the chat never received", () => {
+  const { control, record, say, lastError } = setup();
+  say("hum", "Mm-hmm.");
+  expect(record.pending()).toEqual(["turn-1"]);
+  control.receive({
+    type: "error",
+    operationId: "turn-1",
+    reason: "not-a-turn",
+    message: "That voice action is unavailable in this conversation.",
   });
-  first.provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken" });
-  first.provider.receive({ ...tool, call_id: "tool-b" });
-  first.provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken" });
-  first.provider.receive({ ...tool, call_id: "tool-c" });
-  expect(first.control.sent.slice(2)).toEqual([
-    { type: "submit", operationId: "work-1", text: "Check the build" },
-  ]);
-  first.conversation.stop();
-  const second = setup(first.storage);
-  expect(JSON.stringify(second.provider.sent)).toContain("Earlier conversation for reference only");
-  expect(JSON.stringify(second.provider.sent)).toContain("credential removed");
-  expect(JSON.stringify(second.provider.sent)).not.toContain("fixture");
-  second.provider.receive(tool);
-  expect(second.control.sent).not.toContainEqual(expect.objectContaining({ type: "submit" }));
+  expect(record.pending()).toEqual([]);
+  expect(lastError()).toBeNull();
+
+  say("real", "Deploy it");
+  control.receive({
+    type: "error",
+    operationId: "turn-2",
+    message: "T3 could not send that to the chat.",
+  });
+  expect(record.pending()).toEqual([]);
+  expect(lastError()).toEqual({
+    reason: "connection",
+    message: "T3 could not send that to the chat.",
+  });
 });
 
-it("acknowledges work, keeps talking, and attributes an older result after reconnect", () => {
-  const first = setup();
-  const link = "t3-thread://v2/working/thread:voice";
-  const say = (id: string) => {
-    first.provider.receive({ type: "input_audio_buffer.speech_started", item_id: id });
-    first.provider.receive({ type: "input_audio_buffer.committed", item_id: id });
-    first.provider.receive({ type: "response.created", response: { id } });
-  };
-  const queue = (id: string, text: string) =>
-    first.provider.receive({
-      type: "response.function_call_arguments.done",
-      name: "queue_work",
-      call_id: id,
-      arguments: JSON.stringify({ text }),
-    });
-  const receipt = (operationId: string, runId: string) => ({
-    type: "receipt",
-    operationId,
-    runId,
-    status: "queued",
-    link,
-  });
+it("stays silent for a run that was steered away and says that a run failed", () => {
+  const { control, provider, record, say, reply, receipt } = setup();
+  say("first", "Fix the test");
+  receipt("turn-1", "run:1");
+  control.receive(reply("turn-1", "run:1", "", "interrupted"));
+  expect(provider.sent).toEqual([]);
+  expect(record.pending()).toEqual([]);
 
-  say("build-request");
-  queue("build-call", "Check the build");
-  first.control.receive(receipt("work-1", "run-build"));
-  expect(first.provider.sent).toContainEqual(
-    expect.objectContaining({
-      type: "conversation.item.create",
-      item: expect.objectContaining({
-        type: "function_call_output",
-        call_id: "build-call",
-        output: JSON.stringify({
-          operationId: "work-1",
-          status: "queued",
-          runId: "run-build",
-          link,
-        }),
-      }),
-    }),
+  say("second", "Try again");
+  receipt("turn-2", "run:2");
+  control.receive(reply("turn-2", "run:2", "", "failed"));
+  expect(provider.sent).toEqual(
+    said("The chat's run failed before it answered.", "voice-result:run:2"),
   );
-  first.provider.receive({
-    type: "response.done",
-    response: { id: "build-request", status: "completed" },
-  });
-  expect(first.record.pending()).toContain("work-1");
+});
 
-  first.provider.receive({ type: "response.created", response: { id: "ack" } });
-  first.provider.receive({
-    type: "response.output_audio.delta",
-    response_id: "ack",
-    item_id: "ack-audio",
+it("accepts compatible PCM output and ignores chunks from an interrupted response", () => {
+  const { provider, playback } = setup();
+  provider.receive({ type: "response.created", response: { id: "reply", metadata: own() } });
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "barge-in" });
+  provider.receive({
+    type: "response.audio.delta",
+    item_id: "old-output",
+    response_id: "reply",
     delta: "AQI=",
   });
-  first.provider.receive({
-    type: "response.output_audio_transcript.done",
-    item_id: "ack-audio",
-    transcript: "I queued the build check.",
+  expect(playback.enqueue).not.toHaveBeenCalled();
+  provider.receive({ type: "response.done", response: { id: "reply", status: "cancelled" } });
+  provider.receive({ type: "response.created", response: { id: "new-reply", metadata: own() } });
+  provider.receive({
+    type: "response.audio.delta",
+    item_id: "new-output",
+    response_id: "new-reply",
+    delta: "AQI=",
   });
-  first.playback.isDrained.mockReturnValue(true);
-  first.provider.receive({ type: "response.done", response: { id: "ack", status: "completed" } });
-  expect(first.playback.enqueue).toHaveBeenCalledWith(1, new Uint8Array([1, 2]));
-  expect(first.record.context()).toContainEqual({
-    speaker: "assistant",
-    text: "I queued the build check.",
-  });
-
-  say("ordinary-question");
-  first.provider.receive({
-    type: "response.output_audio.delta",
-    response_id: "ordinary-question",
-    item_id: "ordinary-audio",
-    delta: "AwQ=",
-  });
-  first.provider.receive({
-    type: "response.output_audio_transcript.done",
-    item_id: "ordinary-audio",
-    transcript: "We can keep talking.",
-  });
-  first.playback.isDrained.mockReturnValue(true);
-  first.provider.receive({
-    type: "response.done",
-    response: { id: "ordinary-question", status: "completed" },
-  });
-  expect(first.playback.enqueue).toHaveBeenCalledWith(2, new Uint8Array([3, 4]));
-  expect(first.record.context()).toContainEqual({
-    speaker: "assistant",
-    text: "We can keep talking.",
-  });
-  expect(
-    first.control.sent.filter((command) => (command as { type: string }).type === "submit"),
-  ).toHaveLength(1);
-
-  say("lint-request");
-  queue("lint-call", "Check lint");
-  first.control.receive(receipt("work-2", "run-lint"));
-  first.conversation.stop();
-
-  const next = setup(first.storage);
-  expect(next.control.sent).toEqual(
-    expect.arrayContaining([
-      { type: "recover", operationId: "work-1" },
-      { type: "recover", operationId: "work-2" },
-    ]),
-  );
-  next.control.receive(receipt("work-2", "run-lint"));
-  next.control.receive(receipt("work-1", "run-build"));
-  next.control.receive(receipt("work-1", "run-lint"));
-  const completion = {
-    type: "result",
-    operationId: "work-1",
-    sourceRunId: "run-build",
-    threadId: next.threadId,
-    threadTitle: "Build and lint",
-    taskLabel: "Check the build",
-    resultId: "voice-result:run-build",
-    status: "completed",
-    text: "The build passed",
-    link,
-  };
-  const beforeResult = next.provider.sent.length;
-  next.control.receive({ ...completion, operationId: "work-2" });
-  next.control.receive({ ...completion, threadId: ThreadId.make("wrong-thread") });
-  expect(next.provider.sent).toHaveLength(beforeResult);
-
-  next.control.receive(completion);
-  expect(JSON.stringify(next.provider.sent.slice(beforeResult))).toContain("Check the build");
-  expect(JSON.stringify(next.provider.sent.slice(beforeResult))).toContain("Build and lint");
-  expect(JSON.stringify(next.provider.sent.slice(beforeResult))).toContain(link);
-  expect(JSON.stringify(next.provider.sent.slice(beforeResult))).not.toContain("run-lint");
-  next.provider.receive({
-    type: "response.created",
-    response: { id: "build-result", metadata: { t3ResultId: completion.resultId } },
-  });
-  next.provider.receive({
-    type: "response.output_audio.delta",
-    response_id: "build-result",
-    item_id: "result-audio",
-    delta: "BQY=",
-  });
-  next.provider.receive({
-    type: "response.output_audio_transcript.done",
-    item_id: "result-audio",
-    transcript: "The build check in Build and lint passed.",
-  });
-  next.provider.receive({
-    type: "response.done",
-    response: { id: "build-result", status: "completed" },
-  });
-  expect(next.playback.enqueue).toHaveBeenCalledWith(1, new Uint8Array([5, 6]));
-  expect(next.record.pending()).toEqual(expect.arrayContaining(["work-1", "work-2"]));
-  next.playback.isDrained.mockReturnValue(true);
-  next.conversation.feed(new Float32Array());
-  expect(next.record.pending()).not.toContain("work-1");
-  expect(next.record.pending()).toContain("work-2");
-  expect(next.record.context()).toContainEqual({
-    speaker: "assistant",
-    text: "The build check in Build and lint passed.",
-  });
+  expect(playback.enqueue).toHaveBeenCalledOnce();
 });
 
-it("frees an unsubmitted operation only after T3 confirms it is missing", () => {
-  const first = setup();
-  first.provider.receive({ type: "input_audio_buffer.committed", item_id: "spoken" });
-  first.provider.receive({
-    type: "response.function_call_arguments.done",
-    name: "queue_work",
-    call_id: "lost-send",
-    arguments: '{"text":"Check the build"}',
+it("cancels and never plays an answer the provider starts by itself, then says the chat's reply", () => {
+  const { control, provider, playback, say, reply, receipt, lastError } = setup();
+  say("spoken", "What is the codeword?");
+  receipt("turn-1", "run:1");
+  // Told not to answer speech, the provider does anyway, from nothing.
+  provider.receive({ type: "response.created", response: { id: "guess", metadata: null } });
+  expect(provider.sent).toEqual([{ type: "response.cancel", response_id: "guess" }]);
+  provider.receive({
+    type: "response.output_audio.delta",
+    response_id: "guess",
+    item_id: "guess-audio",
+    delta: "AAA=",
   });
-  first.conversation.stop();
+  expect(playback.enqueue).not.toHaveBeenCalled();
+  control.receive(reply("turn-1", "run:1", "Pineapple."));
+  expect(provider.sent).toHaveLength(1);
+  provider.receive({ type: "response.done", response: { id: "guess", status: "completed" } });
+  expect(lastError()).toBeNull();
+  expect(provider.sent.slice(1)).toEqual(said("Pineapple.", "voice-result:run:1"));
+});
 
-  const next = setup(first.storage);
-  expect(next.control.sent).toContainEqual({ type: "recover", operationId: "work-1" });
-  next.control.receive({
-    type: "error",
-    operationId: "work-1",
-    message: "T3 could not read that task.",
+it("keeps a turn in the chat it was spoken to and names that chat when its reply arrives after a switch", () => {
+  const { control, provider, conversation, threadId, reply } = setup();
+  const other = ThreadId.make("thread:other");
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "before" });
+  conversation.selectThread(other);
+  control.receive({ type: "target", threadId: other, title: "Other chat" });
+  provider.receive({ type: "input_audio_buffer.committed", item_id: "before" });
+  provider.receive({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "before",
+    transcript: "Rename the helper",
   });
-  expect(next.record.pending()).toContain("work-1");
-  next.control.receive({
-    type: "error",
-    operationId: "work-1",
-    reason: "operation-not-found",
-    message: "That task was not queued.",
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "after" });
+  provider.receive({ type: "input_audio_buffer.committed", item_id: "after" });
+  provider.receive({
+    type: "conversation.item.input_audio_transcription.completed",
+    item_id: "after",
+    transcript: "What is this chat about?",
   });
-  expect(next.record.pending()).not.toContain("work-1");
-  expect(next.record.pending()).toContain("previous");
+  expect(control.sent.slice(1)).toEqual([
+    { type: "select", threadId: other },
+    { type: "submit", operationId: "turn-1", threadId, text: "Rename the helper" },
+    { type: "submit", operationId: "turn-2", threadId: other, text: "What is this chat about?" },
+  ]);
+
+  control.receive({
+    type: "receipt",
+    operationId: "turn-1",
+    runId: "run:1",
+    status: "running",
+    threadId,
+  });
+  // A receipt for another chat's run never binds this turn.
+  control.receive({
+    type: "receipt",
+    operationId: "turn-2",
+    runId: "run:x",
+    status: "running",
+    threadId,
+  });
+  control.receive({ ...reply("turn-2", "run:x", "Wrong chat"), threadId });
+  control.receive(reply("turn-1", "run:1", "Renamed it."));
+  expect(provider.sent).toEqual(said("From Build thread: Renamed it.", "voice-result:run:1"));
+});
+
+it("says a reply that took 370 seconds once, across session expiry and two reconnects", () => {
+  let now = 0;
+  const storage = makeStorage();
+  const first = setup(storage, { now: () => now });
+  first.say("spoken", "Run the full suite");
+  first.receipt("turn-1", "run:long");
+  // The five-minute session ends with the run still going.
+  now = 300_000;
+  first.control.onclose?.();
+
+  const second = setup(storage, { now: () => now, operations: "second" });
+  expect(second.control.sent).toContainEqual({ type: "recover", operationId: "turn-1" });
+  second.receipt("turn-1", "run:long");
+  second.control.receive({
+    type: "receipt",
+    operationId: "turn-1",
+    runId: "run:long",
+    status: "running",
+  });
+  expect(second.provider.sent).toEqual([]);
+  now = 370_000;
+  const answer = second.reply("turn-1", "run:long", "All 412 tests passed.");
+  second.control.receive(answer);
+  second.control.receive(answer);
+  expect(second.provider.sent).toEqual(said("All 412 tests passed.", answer.resultId));
+  second.speak("reply", answer.resultId);
+  second.conversation.stop();
+
+  const third = setup(storage, { now: () => now, operations: "third" });
+  expect(third.control.sent).toEqual([{ type: "start", threadId: third.threadId }]);
+  third.control.receive(answer);
+  expect(third.provider.sent).toEqual([]);
 });

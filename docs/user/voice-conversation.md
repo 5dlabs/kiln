@@ -68,20 +68,29 @@ an answer is ready: a short tone, an on-screen "Heard you", or nothing.
 
 ## Realtime conversation
 
-In an existing thread, choose **Realtime** beside the standard voice button to
-try Eleven Realtime Mini. The conversation can continue while a request runs in
-that thread. Ask for the status of an accepted request at any time. Review any
-approval in T3 Code. Interrupting speech leaves accepted work running.
+In an existing chat, choose **Realtime** to talk to that chat. Everything you
+say is sent to the chat as your message, so the chat's own model answers with
+the same history, project and tools it has when you type. The chat's reply
+is read aloud as soon as it is ready, after a brief "One moment" when it takes
+more than a second or two. Your words and the reply appear in the chat like any other turn.
+
+Speaking while the chat is still working adds to what it is doing, as a typed
+follow-up would. Interrupting the voice stops the audio only; the chat keeps
+working. Sounds of listening, such as "mm-hm", are not sent.
+
+The sidebar shows which chat you are talking to, and **Use this chat for
+voice** switches to the chat you have open. A reply to something you said
+before switching is still read out, with the name of the chat it came from.
 
 Realtime uses the configured ElevenLabs voice and requires workspace access to
-the Realtime API. Connected time may be billed, and a session lasts up to five
-minutes. Use the standard voice button to return to the original conversation
-mode. Realtime is available with the global endpoint and requires zero retention
-to be off.
+the Realtime API. ElevenLabs receives your speech and the replies it reads
+out. Connected time may be billed, and a session lasts up to five minutes.
+Realtime requires the global endpoint and zero retention to be off. The
+standard voice button uses the voice thread selected in Settings.
 
-Realtime keeps recent conversation text and unfinished task receipts in this
-browser for up to seven days. Starting Realtime again in the same thread can
-restore that context and recover results whose audio did not finish playing.
+A reply that arrives after the session ended is not lost: this browser
+remembers the turns still waiting for up to seven days, and starting Realtime
+again reads their replies out. A reply you cut off is not repeated.
 
 ## Hear about other work
 

@@ -1,4 +1,4 @@
-import { VOICE_MESSAGE_ID_PREFIX } from "@t3tools/contracts";
+import { VOICE_MESSAGE_ID_PREFIX, VOICE_REALTIME_MESSAGE_ID_PREFIX } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 /**
@@ -13,13 +13,25 @@ const VOICE_ROUTER_BRIEF = [
   "Use `memory_search` before asking the user something they may have told you, and `memory_write` for lasting facts, preferences and decisions.",
 ].join("\n");
 
-/** The message a provider is given: a spoken turn carries the router brief ahead of the user's words. */
+/**
+ * A Realtime turn lands in whichever chat the user is talking to, so that chat's agent keeps its
+ * own role and tools. It only needs to know its last message is what the user hears.
+ */
+const VOICE_REALTIME_BRIEF =
+  "The user said this aloud in a live voice conversation, and lines starting `[voice]` are their spoken words, which may be transcribed imperfectly. Handle it as you would a typed message, with the same context and tools. When you finish, your last message is read aloud to them: open it with the answer or outcome in one to three plain spoken sentences, with no markdown, code, paths or ids. Anything they need to read can follow after that.";
+
+const briefed = (
+  message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+  tag: string,
+  brief: string,
+) => ({ ...message, text: `<${tag}>\n${brief}\n</${tag}>\n\n${message.text}` });
+
+/** The message a provider is given: a spoken turn carries its brief ahead of the user's words. */
 export const withVoiceRouterBrief = (
   message: ProviderAdapter.ProviderAdapterV2TurnMessage,
 ): ProviderAdapter.ProviderAdapterV2TurnMessage =>
-  message.messageId.startsWith(VOICE_MESSAGE_ID_PREFIX)
-    ? {
-        ...message,
-        text: `<voice_router_instructions>\n${VOICE_ROUTER_BRIEF}\n</voice_router_instructions>\n\n${message.text}`,
-      }
-    : message;
+  message.messageId.startsWith(VOICE_REALTIME_MESSAGE_ID_PREFIX)
+    ? briefed(message, "voice_turn_instructions", VOICE_REALTIME_BRIEF)
+    : message.messageId.startsWith(VOICE_MESSAGE_ID_PREFIX)
+      ? briefed(message, "voice_router_instructions", VOICE_ROUTER_BRIEF)
+      : message;

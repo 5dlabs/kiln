@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -10,6 +11,7 @@ import { AudioLinesIcon } from "lucide-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import {
+  selectRealtimeVoiceThread,
   startVoiceConversation,
   stopVoiceConversation,
   useVoiceConversation,
@@ -49,6 +51,7 @@ export function ComposerVoiceConversationButton(props: {
   );
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const canTalk = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const grant = useVoiceConversationGrant();
   const microphoneId = useClientSettings().voiceMicrophone;
   const conversation = useVoiceConversation();
@@ -73,7 +76,24 @@ export function ComposerVoiceConversationButton(props: {
     ? elsewhere
       ? "Running on another environment"
       : voiceConversationStatus(conversation).label
-    : blocker;
+    : conversation?.environmentId === environmentId
+      ? (conversation.error?.message ?? blocker)
+      : blocker;
+  const activeTarget = !elsewhere && running ? conversation?.realtimeTarget : undefined;
+  const realtime =
+    realtimeSupported &&
+    !running &&
+    threadId &&
+    canTalk &&
+    canRead &&
+    prepared &&
+    elevenLabs.apiKey !== "" &&
+    elevenLabs.voiceId &&
+    !elevenLabs.zeroRetention &&
+    elevenLabs.serverLocation === "global" &&
+    grant?.destination.environmentId === environmentId
+      ? { prepared, environmentId, grantId: grant.id, microphoneId, realtimeThreadId: threadId }
+      : null;
 
   return (
     <>
@@ -113,31 +133,24 @@ export function ComposerVoiceConversationButton(props: {
           {detail ? ` · ${detail}` : ""}
         </TooltipPopup>
       </Tooltip>
-      {realtimeSupported &&
-      !running &&
-      threadId &&
-      canTalk &&
-      prepared &&
-      elevenLabs.apiKey !== "" &&
-      elevenLabs.voiceId &&
-      !elevenLabs.zeroRetention &&
-      elevenLabs.serverLocation === "global" &&
-      grant?.destination.environmentId === environmentId ? (
+      {activeTarget && threadId && activeTarget.threadId !== threadId ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => selectRealtimeVoiceThread(threadId)}
+        >
+          Use this chat for voice
+        </Button>
+      ) : null}
+      {realtime ? (
         <Button
           type="button"
           size="sm"
           variant="ghost"
           aria-label="Start ElevenLabs Realtime in this thread"
-          title="Start ElevenLabs Realtime in this thread. Connected time may be billed."
-          onClick={() =>
-            void startVoiceConversation({
-              prepared,
-              environmentId,
-              grantId: grant.id,
-              microphoneId,
-              realtimeThreadId: threadId,
-            })
-          }
+          title="Start ElevenLabs Realtime in this chat. Connected time may be billed."
+          onClick={() => void startVoiceConversation(realtime)}
         >
           Realtime
         </Button>

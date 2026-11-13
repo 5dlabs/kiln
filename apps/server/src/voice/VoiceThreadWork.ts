@@ -5,6 +5,7 @@ import {
   type RunId,
   type ThreadId,
   VOICE_MESSAGE_ID_PREFIX,
+  VOICE_REALTIME_MESSAGE_ID_PREFIX,
   VOICE_UTTERANCE_PREFIX,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -24,7 +25,7 @@ export function bindVoiceThreadWork(
   const operationKey = (operationId: string) =>
     `voice-work:${encodeURIComponent(threadId)}:${encodeURIComponent(operationId)}`;
   const operationMessageId = (operationId: string) =>
-    MessageId.make(`message:${operationKey(operationId)}`);
+    MessageId.make(`${VOICE_REALTIME_MESSAGE_ID_PREFIX}${operationKey(operationId)}`);
   return {
     dispatchUtterance: Effect.fn("VoiceThreadWork.dispatchUtterance")(function* (
       operationId: string,
@@ -43,17 +44,21 @@ export function bindVoiceThreadWork(
         dispatchMode: { type: "start_immediately" },
       });
     }),
+    /**
+     * A Realtime spoken turn: the user's own message in this chat, delivered as typing it would
+     * be, so the chat's model answers with its whole context. Replays return the first receipt.
+     */
     submit: Effect.fn("VoiceThreadWork.submit")(function* (operationId: string, text: string) {
       const receipt = yield* threads.sendToThread({
         projectId,
         threadId,
         commandId: CommandId.make(operationKey(operationId)),
         messageId: operationMessageId(operationId),
-        text,
+        text: `${VOICE_UTTERANCE_PREFIX}${text}`,
         attachments: [],
-        createdBy: "agent",
-        creationSource: "server",
-        mode: "queue",
+        createdBy: "user",
+        creationSource: "web",
+        mode: "auto",
       });
       return {
         threadId,
@@ -61,7 +66,6 @@ export function bindVoiceThreadWork(
         runId: receipt.run.id,
         status: receipt.run.status,
         delivery: receipt.delivery,
-        taskText: receipt.message.text,
       };
     }),
     recover: Effect.fn("VoiceThreadWork.recover")(function* (operationId: string) {
@@ -71,7 +75,7 @@ export function bindVoiceThreadWork(
         { messageIds: [operationMessageId(operationId)] },
       );
       const message = messages[0];
-      return message === undefined ? null : { runId: message.runId, taskText: message.text };
+      return message === undefined ? null : { runId: message.runId };
     }),
     status: Effect.fn("VoiceThreadWork.status")(function* (runId: RunId) {
       const { runs } = yield* threads.getProjectThreadRecords({ projectId, threadId }, ["runs"], {
