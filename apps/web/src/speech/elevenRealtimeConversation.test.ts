@@ -238,7 +238,11 @@ it("recovers an unheard reply after reconnect and retires it only once its audio
 
   // Generated but not played out: the tab closed while the audio was still buffered.
   const second = setup(first.storage, { operations: "second" });
-  expect(second.control.sent).toContainEqual({ type: "recover", operationId: "turn-1" });
+  expect(second.control.sent).toContainEqual({
+    type: "recover",
+    operationId: "turn-1",
+    threadId: first.threadId,
+  });
   second.receipt("turn-1", "run-1");
   second.control.receive(answer);
   second.provider.receive({
@@ -258,7 +262,11 @@ it("recovers an unheard reply after reconnect and retires it only once its audio
   second.conversation.stop();
 
   const third = setup(first.storage, { operations: "third" });
-  expect(third.control.sent).toContainEqual({ type: "recover", operationId: "turn-1" });
+  expect(third.control.sent).toContainEqual({
+    type: "recover",
+    operationId: "turn-1",
+    threadId: first.threadId,
+  });
   third.receipt("turn-1", "run-1");
   third.control.receive(answer);
   third.speak("reply", answer.resultId);
@@ -267,6 +275,89 @@ it("recovers an unheard reply after reconnect and retires it only once its audio
 
   const fourth = setup(first.storage, { operations: "fourth" });
   expect(fourth.control.sent).toEqual([{ type: "start", threadId: fourth.threadId }]);
+});
+
+it("says one reply for two turns that joined the same run, and recovers neither afterwards", () => {
+  const first = setup();
+  first.say("one", "Fix the build");
+  first.receipt("turn-1", "run:1");
+  // Said while the chat is still working, so it steers that run and is owed the same reply.
+  first.say("two", "And also the lint");
+  first.receipt("turn-2", "run:1");
+  const answer = first.reply("turn-1", "run:1", "Build and lint are fixed.");
+  first.control.receive(answer);
+  first.control.receive({ ...answer, operationId: "turn-2" });
+  expect(first.provider.sent).toEqual(said("Build and lint are fixed.", answer.resultId));
+  first.speak("reply", answer.resultId);
+  expect(first.record.pending()).toEqual([]);
+  first.conversation.stop();
+
+  const second = setup(first.storage, { operations: "second" });
+  expect(second.control.sent).toEqual([{ type: "start", threadId: second.threadId }]);
+
+  // The second turn's copy can also arrive after the reply was heard, or in a later session.
+  second.say("three", "Run the tests");
+  second.receipt("second-1", "run:2");
+  second.say("four", "Verbosely");
+  second.receipt("second-2", "run:2");
+  const later = second.reply("second-1", "run:2", "All tests pass.");
+  second.control.receive(later);
+  second.speak("reply", later.resultId);
+  expect(second.record.pending()).toEqual(["second-2"]);
+  second.conversation.stop();
+
+  vi.useFakeTimers();
+  const third = setup(first.storage, { operations: "third" });
+  expect(third.control.sent.slice(1)).toEqual([
+    { type: "recover", operationId: "second-2", threadId: third.threadId },
+  ]);
+  third.receipt("second-2", "run:2");
+  third.control.receive({ ...later, operationId: "second-2" });
+  // Nothing is said for it, not even the word that a reply is coming.
+  vi.advanceTimersByTime(5000);
+  expect(third.provider.sent).toEqual([]);
+  expect(third.record.pending()).toEqual([]);
+  vi.useRealTimers();
+});
+
+it("follows a turn whose message was moved to another run and says that run's reply", () => {
+  const { control, provider, record, say, reply, receipt, speak } = setup();
+  say("one", "Fix the build");
+  receipt("turn-1", "run:1");
+  say("two", "And also the lint");
+  receipt("turn-2", "run:1");
+  // The follow-up missed the first run's turn, so T3 started a run of its own for it.
+  receipt("turn-2", "run:2");
+  control.receive(reply("turn-1", "run:1", "The build is fixed."));
+  control.receive(reply("turn-2", "run:1", "The build is fixed."));
+  speak("first", "voice-result:run:1");
+  expect(record.pending()).toEqual(["turn-2"]);
+  control.receive(reply("turn-2", "run:2", "The lint is fixed too."));
+  expect(provider.sent.slice(2)).toEqual(said("The lint is fixed too.", "voice-result:run:2"));
+  speak("second", "voice-result:run:2");
+  expect(record.pending()).toEqual([]);
+});
+
+it("says a reply again when the user talked over it before any of it was heard", () => {
+  const { control, provider, record, say, reply, receipt, speak } = setup();
+  say("spoken", "Check the build");
+  receipt("turn-1", "run:1");
+  const answer = reply("turn-1", "run:1", "Build passed.");
+  control.receive(answer);
+  provider.receive({
+    type: "response.created",
+    response: { id: "lost", metadata: own(answer.resultId) },
+  });
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "over" });
+  provider.receive({ type: "response.done", response: { id: "lost", status: "cancelled" } });
+  // Still talking: the reply waits, and is not given up for a later session to find.
+  expect(provider.sent).toHaveLength(2);
+  provider.receive({ type: "input_audio_buffer.speech_stopped", item_id: "over" });
+  control.receive(answer);
+  provider.receive({ type: "response.done", response: { id: "none" } });
+  expect(provider.sent.slice(2)).toEqual(said("Build passed.", answer.resultId));
+  speak("again", answer.resultId);
+  expect(record.pending()).toEqual([]);
 });
 
 it("drops a listening sound quietly and reports a turn the chat never received", () => {
@@ -289,6 +380,18 @@ it("drops a listening sound quietly and reports a turn the chat never received",
     message: "T3 could not send that to the chat.",
   });
   expect(record.pending()).toEqual([]);
+
+  // A turn whose chat is gone is dropped even with its reply half delivered, so it stops
+  // being asked for on every start.
+  record.remember("gone");
+  record.result("gone", "voice-result:gone", "generated");
+  control.receive({
+    type: "error",
+    operationId: "gone",
+    reason: "operation-not-found",
+    message: "T3 did not receive that turn.",
+  });
+  expect(record.pending()).toEqual([]);
   expect(lastError()).toEqual({
     reason: "connection",
     message: "T3 could not send that to the chat.",
@@ -303,9 +406,23 @@ it("stays silent for a run that was steered away and says that a run failed", ()
   expect(provider.sent).toEqual([]);
   expect(record.pending()).toEqual([]);
 
+  // Two turns in one stopped run are both let go, also when they arrive while the user talks.
+  say("a", "Fix it");
+  receipt("turn-2", "run:x");
+  say("b", "Never mind");
+  receipt("turn-3", "run:x");
+  provider.receive({ type: "input_audio_buffer.speech_started", item_id: "busy" });
+  control.receive(reply("turn-2", "run:x", "", "interrupted"));
+  control.receive(reply("turn-3", "run:x", "", "interrupted"));
+  expect(record.pending()).toEqual(["turn-2", "turn-3"]);
+  provider.receive({ type: "input_audio_buffer.speech_stopped", item_id: "busy" });
+  provider.receive({ type: "response.done", response: { id: "none" } });
+  expect(provider.sent).toEqual([]);
+  expect(record.pending()).toEqual([]);
+
   say("second", "Try again");
-  receipt("turn-2", "run:2");
-  control.receive(reply("turn-2", "run:2", "", "failed"));
+  receipt("turn-4", "run:2");
+  control.receive(reply("turn-4", "run:2", "", "failed"));
   expect(provider.sent).toEqual(
     said("The chat's run failed before it answered.", "voice-result:run:2"),
   );
@@ -410,7 +527,11 @@ it("says a reply that took 370 seconds once, across session expiry and two recon
   first.control.onclose?.();
 
   const second = setup(storage, { now: () => now, operations: "second" });
-  expect(second.control.sent).toContainEqual({ type: "recover", operationId: "turn-1" });
+  expect(second.control.sent).toContainEqual({
+    type: "recover",
+    operationId: "turn-1",
+    threadId: first.threadId,
+  });
   second.receipt("turn-1", "run:long");
   second.control.receive({
     type: "receipt",

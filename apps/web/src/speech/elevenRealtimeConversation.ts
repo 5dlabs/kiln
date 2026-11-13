@@ -68,6 +68,8 @@ export function openElevenRealtimeConversation(input: {
   let activeResponseId: string | undefined;
   const committed = new Set<string>();
   const submitted = new Set<string>();
+  const spokenHere = new Set<string>();
+  const attempts = new Map<string, number>();
   const transcripts = new Map<string, string>();
   const seenEvents = new Set<string>();
   const completed = new Set<string>();
@@ -90,11 +92,11 @@ export function openElevenRealtimeConversation(input: {
     if (control.readyState === 1 && input.canSend()) control.send(JSON.stringify(command));
   };
   const recover = (operationId: string) => {
-    const threadId = input.record.target(operationId);
+    // Named every time: left out, the server would look in whichever chat is selected by then.
     sendControl({
       type: "recover",
       operationId,
-      ...(threadId === undefined || threadId === input.threadId ? {} : { threadId }),
+      threadId: input.record.target(operationId) ?? input.threadId,
     });
   };
   const send = (event: object) => provider?.send(JSON.stringify(event));
@@ -102,7 +104,7 @@ export function openElevenRealtimeConversation(input: {
     if (speech?.responseId !== responseId || !completed.has(responseId)) return;
     const result = responseResults.get(responseId);
     if (result) {
-      input.record.result(result.operationId, result.resultId, "generated");
+      input.record.advance(result.resultId, "generated");
       generated.set(responseId, result);
     }
   };
@@ -115,7 +117,7 @@ export function openElevenRealtimeConversation(input: {
       return;
     const result = generated.get(speech.responseId);
     if (result) {
-      input.record.result(result.operationId, result.resultId, "played");
+      input.record.advance(result.resultId, "played");
       generated.delete(speech.responseId);
     }
     speech = undefined;
@@ -175,11 +177,12 @@ export function openElevenRealtimeConversation(input: {
     const event = [...results.values()].find(({ resultId }) => !announced.has(resultId));
     if (!event) return;
     announced.add(event.resultId);
+    attempts.set(event.resultId, (attempts.get(event.resultId) ?? 0) + 1);
     // A run that was stopped or steered away has nothing to say; only a failure is worth hearing.
     const reply =
       event.text || (event.status === "failed" ? "The chat's run failed before it answered." : "");
     if (reply === "") {
-      input.record.result(event.operationId, event.resultId, "played");
+      input.record.advance(event.resultId, "played");
       return flushResults();
     }
     say(
@@ -212,6 +215,7 @@ export function openElevenRealtimeConversation(input: {
       });
       return;
     }
+    spokenHere.add(operationId);
     sendControl({ type: "submit", operationId, threadId, text: text.slice(0, 4000) });
   };
   const handleProvider = (event: typeof ProviderEvent.Type) => {
@@ -237,7 +241,7 @@ export function openElevenRealtimeConversation(input: {
           interrupted.add(speech.item);
           // Cutting a reply off is the user's choice, so a reconnect does not say it again.
           const cut = speech.responseId ? responseResults.get(speech.responseId) : undefined;
-          if (cut) input.record.result(cut.operationId, cut.resultId, "played");
+          if (cut) input.record.advance(cut.resultId, "played");
           const audioEnd = Math.floor(input.playback.clear(speech.id));
           send({
             type: "conversation.item.truncate",
@@ -310,6 +314,16 @@ export function openElevenRealtimeConversation(input: {
               },
             });
         }
+        // A reply talked over before any of it was heard, or one the provider failed to voice,
+        // is said again once the user has finished, instead of resurfacing in a later session.
+        const unsaid = responseId ? responseResults.get(responseId) : undefined;
+        if (
+          unsaid &&
+          event.response?.status !== "completed" &&
+          !input.record.wasPlayed(unsaid.resultId) &&
+          (attempts.get(unsaid.resultId) ?? 0) < 2
+        )
+          announced.delete(unsaid.resultId);
         responding = false;
         activeResponseId = undefined;
         if (!speech) update({ speaking: null });
@@ -409,33 +423,33 @@ export function openElevenRealtimeConversation(input: {
     if (event.type === "receipt") {
       const existing = receiptRuns.get(event.operationId);
       const threadId = input.record.target(event.operationId) ?? input.threadId;
-      if (
-        (event.threadId && event.threadId !== threadId) ||
-        (existing !== undefined && existing.runId !== event.runId)
-      )
-        return;
+      // A second receipt names the run the turn's message was moved to; its reply comes from there.
+      if (event.threadId && event.threadId !== threadId) return;
       receiptRuns.set(event.operationId, { runId: event.runId, threadId });
-      if (existing === undefined) {
-        input.onAcknowledged();
+      if (existing === undefined) input.onAcknowledged();
+      // A recovered turn was acknowledged when it was spoken, in an earlier connection.
+      if (existing === undefined && spokenHere.has(event.operationId))
         acknowledgeLater(event.operationId);
-      }
       return;
     }
     if (event.type === "result") {
       if (
         receiptRuns.get(event.operationId)?.threadId !== event.threadId ||
-        receiptRuns.get(event.operationId)?.runId !== event.sourceRunId ||
-        announced.has(event.resultId) ||
-        input.record.wasPlayed(event.operationId, event.resultId)
+        receiptRuns.get(event.operationId)?.runId !== event.sourceRunId
       )
         return;
-      input.record.result(event.operationId, event.resultId, "queued");
+      // Turns steered into one run share its reply. Each is tied to it, so the reply is said
+      // once and none of them is left waiting to be recovered and said again.
+      const heard = input.record.wasPlayed(event.resultId);
+      input.record.result(event.operationId, event.resultId, heard ? "played" : "queued");
+      if (heard || announced.has(event.resultId)) return;
       results.set(event.resultId, event);
       flushResults();
       return;
     }
     if (event.type !== "error" || event.operationId === undefined) return;
-    if (!receiptRuns.has(event.operationId)) input.record.forgetUnsubmitted(event.operationId);
+    if (event.reason === "operation-not-found") input.record.forget(event.operationId);
+    else if (!receiptRuns.has(event.operationId)) input.record.forgetUnsubmitted(event.operationId);
     // A listening sound is dropped quietly; anything else means the chat never got the turn.
     if (event.reason !== "not-a-turn" && event.reason !== "operation-not-found")
       update({ error: { reason: "connection", message: event.message } });
