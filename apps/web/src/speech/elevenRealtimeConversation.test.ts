@@ -428,6 +428,58 @@ it("drops a listening sound quietly and reports a turn the chat never received",
   record.forget("earlier");
 });
 
+it("makes room for a new turn among turns that cannot be answered, and ages each turn out by itself", () => {
+  let now = 0;
+  const storage = makeStorage();
+  const first = setup(storage, { now: () => now, operations: "old" });
+  // Twenty-four turns wait in a chat that was archived and never restored.
+  for (let index = 1; index <= 24; index++) {
+    first.say(`item-${index}`, `Question ${index}`);
+    first.receipt(`old-${index}`, `run:${index}`);
+  }
+  first.say("over", "One more");
+  expect(first.lastError()).toMatchObject({ message: expect.stringContaining("Too many") });
+  first.conversation.stop();
+
+  now = 60_000;
+  const second = setup(storage, { now: () => now, operations: "new" });
+  for (let index = 1; index <= 24; index++)
+    second.control.receive({
+      type: "error",
+      operationId: `old-${index}`,
+      reason: "chat-archived",
+      message: "That chat is archived.",
+    });
+  expect(second.lastError()).toBeNull();
+  // One of those chats was restored: T3 answers for its turn again, so it keeps its place.
+  second.receipt("old-1", "run:1");
+  second.say("fresh", "Is the build green?");
+  expect(second.control.sent.at(-1)).toMatchObject({ type: "submit", operationId: "new-1" });
+  expect(second.record.pending()).toHaveLength(24);
+  expect(second.record.pending()).toContain("old-1");
+  expect(second.record.pending()).not.toContain("old-2");
+  second.conversation.stop();
+
+  // Saving keeps the record alive, but not the turns in it: each is let go a week after it
+  // was spoken.
+  now = 6 * 24 * 60 * 60 * 1000;
+  const third = setup(storage, { now: () => now, operations: "later" });
+  third.say("again", "Still there?");
+  expect(third.record.pending()).toHaveLength(24);
+  third.conversation.stop();
+  now = 8 * 24 * 60 * 60 * 1000;
+  const fourth = setup(storage, { now: () => now, operations: "last" });
+  expect(fourth.record.pending()).toEqual(["later-1"]);
+
+  // A turn stored before turns carried their age starts its week when it is first read.
+  const upgraded = makeStorage();
+  upgraded.setItem(
+    "test",
+    JSON.stringify({ expires: now + 1, operations: [{ id: "legacy", phase: "queued" }] }),
+  );
+  expect(setup(upgraded, { now: () => now }).record.pending()).toEqual(["legacy"]);
+});
+
 it("stays silent for a run that was steered away and says that a run failed", () => {
   const { control, provider, record, say, reply, receipt } = setup();
   say("first", "Fix the test");

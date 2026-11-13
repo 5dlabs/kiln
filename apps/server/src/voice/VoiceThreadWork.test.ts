@@ -14,6 +14,7 @@ it.effect("sends a spoken turn to the authorized chat once across reconnects", (
     const runId = RunId.make("run:work");
     const commands: ThreadManagement.ThreadManagementSendInput[] = [];
     const receipts = new Set<string>();
+    const settled: string[] = [];
     const threads = yield* ThreadManagement.ThreadManagementService.pipe(
       Effect.provide(
         Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -27,6 +28,7 @@ it.effect("sends a spoken turn to the authorized chat once across reconnects", (
                 delivery: "steered",
               } as never;
             }),
+          awaitSteerSettled: (commandId) => Effect.sync(() => void settled.push(commandId)),
           getProjectThreadRecords: (scope, _fields, filter) =>
             Effect.sync(() => {
               assert.deepEqual(scope, target);
@@ -53,6 +55,9 @@ it.effect("sends a spoken turn to the authorized chat once across reconnects", (
       text: "[voice] Check the build",
     });
     assert.isTrue(commands[0]?.messageId.startsWith("voice-message:realtime:"));
+    // The steer to wait for is found by the command that sent the turn, so the two must agree.
+    yield* reconnected.steerSettled("operation:1");
+    assert.deepEqual(settled, [commands[0]!.commandId]);
     assert.deepEqual(yield* reconnected.status(first.runId), {
       threadId: target.threadId,
       runId,
