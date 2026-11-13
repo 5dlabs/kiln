@@ -14,7 +14,9 @@ import {
   entireChecksState,
   entireCloneUrl,
   entireCommits,
+  EntireDiscussionListSchema,
   entireOverviewThreads,
+  entireReviewThreads,
   EntireTrailSchema,
   entireViewerPermissions,
   toChangeRequest,
@@ -271,6 +273,117 @@ describe("activity", () => {
         ],
       }).map((commit) => commit.oid),
     ).toEqual(["aaa", "bbb"]);
+  });
+
+  it("reads agent review findings as review threads on the lines they name", () => {
+    // Shaped like Entire's TrailDiscussionsListResponseBody for a trail with agent findings.
+    const discussions = decode(
+      "TrailDiscussionsListResponseBody",
+      EntireDiscussionListSchema,
+      JSON.stringify({
+        items: [
+          {
+            id: "finding-open",
+            kind: "code_review",
+            resolved: false,
+            message_count: 0,
+            created_at: "2026-11-13T14:22:24.373Z",
+            review_comment: {
+              id: "rc-open",
+              body: "Cut the docstring to one line.",
+              severity: "low",
+              confidence: 0.5,
+              status: "open",
+              stale_outcome: "current",
+              actor_display_name: "Entire review",
+              location: { file_path: ".dagger/main.dang", start_line: 14, end_line: 19 },
+            },
+          },
+          {
+            id: "finding-dismissed",
+            kind: "code_review",
+            resolved: false,
+            review_comment: {
+              id: "rc-dismissed",
+              body: "Rename this.",
+              status: "dismissed",
+              location: { file_path: "src/a.ts", start_line: 3 },
+            },
+          },
+          {
+            id: "finding-stale",
+            kind: "code_review",
+            resolved: false,
+            review_comment: {
+              id: "rc-stale",
+              body: "Handle the error.",
+              status: "open",
+              stale_outcome: "stale",
+              location: { file_path: "src/b.ts", start_line: null, end_line: null },
+            },
+          },
+          {
+            id: "finding-new-status",
+            kind: "code_review",
+            resolved: false,
+            review_comment: {
+              id: "rc-new",
+              body: "Check the timeout.",
+              status: "awaiting_author",
+              location: { file_path: "src/c.ts", start_line: 7 },
+            },
+          },
+          {
+            id: "finding-no-body",
+            kind: "code_review",
+            resolved: false,
+            review_comment: { id: null, body: null, status: "open" },
+          },
+          {
+            id: "finding-unlocated",
+            kind: "code_review",
+            resolved: false,
+            review_comment: { id: "rc-whole", body: "Add a changelog entry.", status: "open" },
+          },
+          {
+            id: "talk",
+            kind: "general",
+            resolved: false,
+            review_comment: null,
+            messages: [
+              { id: "m1", author: "octo", body: "Ship it?", created_at: "2026-11-13T15:00:00Z" },
+            ],
+          },
+        ],
+      }),
+    );
+    const url = "https://entire.com/et/acme/web/trails/1";
+    const threads = entireReviewThreads(discussions, url);
+    expect(
+      threads.map((t) => [t.id, t.path, t.line, t.isResolved, t.isOutdated, t.canResolve]),
+    ).toEqual([
+      ["finding-open", ".dagger/main.dang", 19, false, false, true],
+      // Entire closed it, and reopening the discussion would not reopen it.
+      ["finding-dismissed", "src/a.ts", 3, true, false, false],
+      ["finding-stale", "src/b.ts", null, false, true, true],
+      // A status this mapping does not know stays open.
+      ["finding-new-status", "src/c.ts", 7, false, false, true],
+    ]);
+    expect(threads[0]!.comments).toEqual([
+      {
+        id: "rc-open",
+        author: { login: "Entire review", name: null, avatarUrl: null },
+        body: "**low** severity · 50% confidence\n\nCut the docstring to one line.",
+        createdAt: "2026-11-13T14:22:24.373Z",
+        url,
+      },
+    ]);
+    expect(entireOverviewThreads(discussions, url).map((t) => [t.id, t.comments[0]?.body])).toEqual(
+      [
+        ["finding-unlocated", "Add a changelog entry."],
+        ["talk", "Ship it?"],
+      ],
+    );
   });
 
   it("reads a discussion as one thread and an approval as a review", () => {

@@ -42,6 +42,8 @@ import {
   orderPullRequestComments,
   pullRequestCheckoutCommand,
   checkoutFailureDescription,
+  failingCiChecks,
+  commentsToFix,
   readPullRequestDetailSnapshot,
   resolveDisplayedPullRequestDetail,
   resolvePullRequestReferenceHost,
@@ -1920,5 +1922,122 @@ describe("readableFailure", () => {
     expect(readableFailure(new Error("Branch is protected."), "Try again.")).toBe(
       "Branch is protected.",
     );
+  });
+});
+
+describe("CI failures the Checks tab hands to an agent", () => {
+  it("collects failing checks, failed jobs or builds, and failed CI gates once each", () => {
+    const failing = failingCiChecks({
+      checks: [
+        { name: "lint", status: "failure", description: null, url: "https://ci/lint" },
+        { name: "build", status: "success", description: null, url: null },
+        { name: "org/pipeline", status: "failure", description: null, url: "https://ci/1" },
+      ],
+      pipeline: {
+        headSha: "abc1234",
+        buildsDetail: null,
+        gates: [
+          {
+            key: "base_checks",
+            state: "failed",
+            blocking: true,
+            detail: "main is red",
+            stale: false,
+          },
+          { key: "approvals", state: "failed", blocking: true, detail: null, stale: false },
+          { key: "findings", state: "failed", blocking: true, detail: null, stale: false },
+          { key: "buildkite", state: "failed", blocking: true, detail: "CI failed", stale: false },
+          { key: "checks", state: "passed", blocking: true, detail: null, stale: false },
+        ],
+        builds: [
+          {
+            system: "Buildkite",
+            name: "org/pipeline",
+            status: "failure",
+            url: "https://ci/1",
+            durationMs: null,
+            commit: "unverified",
+            jobsSource: "ci",
+            jobsDetail: null,
+            jobs: [
+              { id: "1", name: "test", status: "failure", durationMs: null, url: "https://ci/1#t" },
+              { id: "2", name: "rust", status: "success", durationMs: null, url: null },
+            ],
+          },
+          {
+            system: "Buildkite",
+            name: "org/other",
+            status: "cancelled",
+            url: "https://ci/2",
+            durationMs: null,
+            commit: "unverified",
+            jobsSource: "none",
+            jobsDetail: null,
+            jobs: [],
+          },
+        ],
+      },
+    });
+    expect(failing.map((check) => [check.name, check.status, check.url])).toEqual([
+      ["lint", "failure", "https://ci/lint"],
+      ["org/pipeline", "failure", "https://ci/1"],
+      ["org/pipeline › test", "failure", "https://ci/1#t"],
+      ["org/other", "cancelled", "https://ci/2"],
+      ["Base checks", "failure", null],
+      ["Buildkite", "failure", null],
+    ]);
+    expect(failing.find((check) => check.name === "Base checks")?.description).toBe("main is red");
+    expect(failingCiChecks({ checks: [] })).toEqual([]);
+  });
+});
+
+describe("review comments that Fix comments hands to an agent", () => {
+  const comment = (id: string, body: string) => ({
+    id,
+    author: null,
+    body,
+    createdAt: "2026-11-13T00:00:00.000Z",
+    url: null,
+  });
+  const thread = (id: string, isResolved: boolean, body: string, path: string | null) => ({
+    id,
+    path,
+    line: null,
+    side: "right" as const,
+    isResolved,
+    isOutdated: false,
+    comments: [comment(`${id}-c`, body)],
+  });
+
+  it("keeps unresolved threads and review comments, and turns change-wide threads into comments", () => {
+    const fixable = commentsToFix({
+      reviewThreads: [
+        thread("on-file", false, "Rename x.", "a.ts"),
+        thread("done", true, "Old.", "b.ts"),
+      ] as never,
+      overviewThreads: [
+        thread("whole", false, "Add a changelog.", null),
+        thread("closed", true, "No.", null),
+      ] as never,
+      comments: [
+        { ...comment("review", "Looks risky."), kind: "review", path: null, reviewState: null },
+        { ...comment("chat", "Thanks!"), kind: "comment", path: null, reviewState: null },
+      ] as never,
+    });
+    expect(fixable.reviewThreads.map((t) => t.id)).toEqual(["on-file"]);
+    expect(fixable.comments.map((c) => [c.id, c.kind, c.body])).toEqual([
+      ["review", "review", "Looks risky."],
+      ["whole-c", "review-comment", "Add a changelog."],
+    ]);
+  });
+
+  it("is empty when every comment is resolved or plain conversation", () => {
+    const fixable = commentsToFix({
+      reviewThreads: [thread("done", true, "Old.", "b.ts")] as never,
+      comments: [
+        { ...comment("chat", "Thanks!"), kind: "comment", path: null, reviewState: null },
+      ] as never,
+    });
+    expect(fixable.reviewThreads.length + fixable.comments.length).toBe(0);
   });
 });

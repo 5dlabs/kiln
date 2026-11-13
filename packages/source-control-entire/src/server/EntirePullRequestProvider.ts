@@ -32,6 +32,7 @@ import {
   type EntireGates,
   EntireGatesSchema,
   entireOverviewThreads,
+  entireReviewThreads,
   entirePipeline,
   entireReviewers,
   entireState,
@@ -432,13 +433,17 @@ export const make = Effect.gen(function* () {
         const url = entireChangeUrl(target.repository, input.number);
         const comments = entireApprovalComments(approvals, url);
         const overviewThreads = entireOverviewThreads(discussions, url);
+        const reviewThreads = entireReviewThreads(discussions, url);
         return {
           comments,
           commentCount:
             comments.length +
-            overviewThreads.reduce((count, thread) => count + thread.comments.length, 0),
+            [...overviewThreads, ...reviewThreads].reduce(
+              (count, thread) => count + thread.comments.length,
+              0,
+            ),
           commentsTruncated: Boolean(discussions.next_cursor),
-          reviewThreads: [],
+          reviewThreads,
           overviewThreads,
           commits: entireCommits(timeline),
         };

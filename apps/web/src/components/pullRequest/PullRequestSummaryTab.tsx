@@ -27,6 +27,7 @@ import {
   MessageSquarePlusIcon,
   TagIcon,
   UsersIcon,
+  WrenchIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
@@ -541,7 +542,15 @@ export function PullRequestSummaryTab({
   onRefresh,
   onRefreshChecks = onRefresh,
   onSelectPullRequest,
+  view = "summary",
+  onFixComments,
+  fixCommentsLabel = "Fix comments",
 }: {
+  /** "comments" shows only the conversation, as the Comments tab. */
+  view?: "summary" | "comments";
+  /** Hands every unresolved review comment to an agent; absent when there is none. */
+  onFixComments?: (() => void) | undefined;
+  fixCommentsLabel?: string;
   /** Opens another change request, as one of the parent's other changes. */
   onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
   /** A clicked link to scroll to, until onRevealSettled reports it shown. */
@@ -920,229 +929,246 @@ export function PullRequestSummaryTab({
       className="h-full overflow-y-auto"
       data-pull-request-summary-scroll
     >
-      <section className="px-4 pt-2.5 pb-1">
-        <div className="space-y-2">
-          {detail.parent ? (
-            <ParentRows
-              parent={detail.parent}
-              reference={reference}
-              threadRef={threadRef}
-              onSelect={onSelectPullRequest}
-            />
-          ) : null}
-          <MetaRow icon={<UsersIcon className="size-3.5" />} label="Reviewers">
-            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {reviewerEntries.length === 0 ? (
-                <span className="text-muted-foreground">None</span>
-              ) : (
-                <span className="flex items-center -space-x-1">
-                  {reviewerEntries.map((entry) => {
-                    const login = entry.actor?.login ?? "ghost";
-                    const named =
-                      entry.actor?.name && entry.actor.name !== login
-                        ? `${entry.actor.name} (@${login})`
-                        : login;
-                    return (
-                      <Tooltip key={entry.key}>
-                        <TooltipTrigger
-                          render={
-                            <span
-                              className={cn(
-                                "relative rounded-full hover:z-10",
-                                entry.outcome
-                                  ? pullRequestReviewOutcomeRingClassName(
-                                      entry.outcome,
-                                      entry.stale,
-                                    )
-                                  : undefined,
-                              )}
-                            />
-                          }
-                        >
-                          <PullRequestActorLabel
-                            actor={entry.actor}
-                            tooltip={false}
-                            variant="avatar"
-                          />
-                          {entry.outcome ? (
-                            <>
-                              <PullRequestReviewOutcomeAvatarBadge
-                                outcome={entry.outcome}
-                                stale={entry.stale}
-                              />
-                              <span className="sr-only">
-                                {entry.stale
-                                  ? pullRequestReviewOutcomeStaleLabel(entry.outcome)
-                                  : pullRequestReviewOutcomeLabel(entry.outcome)}
-                              </span>
-                            </>
-                          ) : null}
-                        </TooltipTrigger>
-                        <TooltipPopup side="bottom">
-                          {entry.outcome
-                            ? `${named}: ${
-                                entry.stale
-                                  ? pullRequestReviewOutcomeStaleLabel(entry.outcome)
-                                  : pullRequestReviewOutcomeLabel(entry.outcome)
-                              }`
-                            : named}
-                        </TooltipPopup>
-                      </Tooltip>
-                    );
-                  })}
-                </span>
-              )}
-              {/* Azure DevOps accepts reviewers but cannot list candidates. */}
-              {detail.capabilities.reviewers.request &&
-              detail.capabilities.reviewers.listCandidates ? (
-                <PullRequestReviewerPicker
-                  searchable={detail.capabilities.reviewers.searchCandidates === true}
-                  environmentId={environmentId}
+      {view === "summary" ? (
+        <>
+          <section className="px-4 pt-2.5 pb-1">
+            <div className="space-y-2">
+              {detail.parent ? (
+                <ParentRows
+                  parent={detail.parent}
                   reference={reference}
-                  allowed={detail.viewerPermissions.requestReviewers}
+                  threadRef={threadRef}
+                  onSelect={onSelectPullRequest}
                 />
               ) : null}
-            </span>
-          </MetaRow>
-          {detail.labels.length > 0 || detail.capabilities.labels === true ? (
-            <MetaRow icon={<TagIcon className="size-3.5" />} label="Labels">
-              <span className="flex min-w-0 flex-wrap items-center gap-1">
-                {detail.labels.length === 0 ? (
-                  <span className="text-muted-foreground">None</span>
-                ) : (
-                  detail.labels.map((label) => (
-                    <PullRequestLabelChip
-                      key={label.name}
-                      label={label}
-                      size="default"
-                      className="max-w-48"
-                      focusable
+              <MetaRow icon={<UsersIcon className="size-3.5" />} label="Reviewers">
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {reviewerEntries.length === 0 ? (
+                    <span className="text-muted-foreground">None</span>
+                  ) : (
+                    <span className="flex items-center -space-x-1">
+                      {reviewerEntries.map((entry) => {
+                        const login = entry.actor?.login ?? "ghost";
+                        const named =
+                          entry.actor?.name && entry.actor.name !== login
+                            ? `${entry.actor.name} (@${login})`
+                            : login;
+                        return (
+                          <Tooltip key={entry.key}>
+                            <TooltipTrigger
+                              render={
+                                <span
+                                  className={cn(
+                                    "relative rounded-full hover:z-10",
+                                    entry.outcome
+                                      ? pullRequestReviewOutcomeRingClassName(
+                                          entry.outcome,
+                                          entry.stale,
+                                        )
+                                      : undefined,
+                                  )}
+                                />
+                              }
+                            >
+                              <PullRequestActorLabel
+                                actor={entry.actor}
+                                tooltip={false}
+                                variant="avatar"
+                              />
+                              {entry.outcome ? (
+                                <>
+                                  <PullRequestReviewOutcomeAvatarBadge
+                                    outcome={entry.outcome}
+                                    stale={entry.stale}
+                                  />
+                                  <span className="sr-only">
+                                    {entry.stale
+                                      ? pullRequestReviewOutcomeStaleLabel(entry.outcome)
+                                      : pullRequestReviewOutcomeLabel(entry.outcome)}
+                                  </span>
+                                </>
+                              ) : null}
+                            </TooltipTrigger>
+                            <TooltipPopup side="bottom">
+                              {entry.outcome
+                                ? `${named}: ${
+                                    entry.stale
+                                      ? pullRequestReviewOutcomeStaleLabel(entry.outcome)
+                                      : pullRequestReviewOutcomeLabel(entry.outcome)
+                                  }`
+                                : named}
+                            </TooltipPopup>
+                          </Tooltip>
+                        );
+                      })}
+                    </span>
+                  )}
+                  {/* Azure DevOps accepts reviewers but cannot list candidates. */}
+                  {detail.capabilities.reviewers.request &&
+                  detail.capabilities.reviewers.listCandidates ? (
+                    <PullRequestReviewerPicker
+                      searchable={detail.capabilities.reviewers.searchCandidates === true}
+                      environmentId={environmentId}
+                      reference={reference}
+                      allowed={detail.viewerPermissions.requestReviewers}
                     />
-                  ))
-                )}
-                {detail.capabilities.labels === true ? (
-                  <PullRequestLabelPicker
-                    environmentId={environmentId}
-                    reference={reference}
-                    allowed={detail.viewerPermissions.labels !== false}
-                  />
-                ) : null}
-              </span>
-            </MetaRow>
-          ) : null}
-        </div>
-      </section>
-
-      <Section
-        key={`description:${detail.url}`}
-        title="Description"
-        keepMounted
-        revealCount={descriptionReveals}
-      >
-        <div className="group">
-          {editingDescription ? (
-            <PullRequestMarkdownEditor
-              allowEmpty
-              value={bodyScope.body}
-              cwd={detail.workspaceRoot}
-              environmentId={environmentId}
-              completionScope={completionScope}
-              threadRef={threadRef}
-              label={`${capitalizeTerm(terminology.singular)} description`}
-              placeholder={`Describe this ${terminology.singular}`}
-              saving={descriptionSaving}
-              onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
-            />
-          ) : (
-            <div className="flex items-start gap-1" data-pr-description>
-              <PullRequestMarkdown
-                className="min-w-0 flex-1"
-                text={description.trim().length > 0 ? description : "_No description provided._"}
-                cwd={detail.workspaceRoot}
-                environmentId={environmentId}
-                threadRef={threadRef}
-                onTaskListChange={canEditDescription ? toggleTask : undefined}
-              />
-              {canEditDescription ? (
-                <PullRequestEditButton
-                  aria-label="Edit description"
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
-                />
+                  ) : null}
+                </span>
+              </MetaRow>
+              {detail.labels.length > 0 || detail.capabilities.labels === true ? (
+                <MetaRow icon={<TagIcon className="size-3.5" />} label="Labels">
+                  <span className="flex min-w-0 flex-wrap items-center gap-1">
+                    {detail.labels.length === 0 ? (
+                      <span className="text-muted-foreground">None</span>
+                    ) : (
+                      detail.labels.map((label) => (
+                        <PullRequestLabelChip
+                          key={label.name}
+                          label={label}
+                          size="default"
+                          className="max-w-48"
+                          focusable
+                        />
+                      ))
+                    )}
+                    {detail.capabilities.labels === true ? (
+                      <PullRequestLabelPicker
+                        environmentId={environmentId}
+                        reference={reference}
+                        allowed={detail.viewerPermissions.labels !== false}
+                      />
+                    ) : null}
+                  </span>
+                </MetaRow>
               ) : null}
             </div>
-          )}
-        </div>
-      </Section>
+          </section>
 
-      <Section
-        key={`checks:${detail.url}`}
-        title="Checks"
-        defaultOpen={false}
-        revealCount={checksReveals}
-      >
-        {checksStale ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>Check details are out of date.</span>
-            <Button size="xs" variant="ghost" onClick={onRefreshChecks}>
-              Refresh
-            </Button>
-          </div>
-        ) : detail.checks.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No checks reported.</p>
-        ) : (
-          detail.checks.map(
-            (
-              check,
-              index,
-            ) => /* oxlint-disable react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state. */ {
-                const finding = { kind: "check", check } as const;
-                const failing = check.status === "failure" || check.status === "cancelled";
-                return (
-                  <div
-                    key={`${index}:${check.name}:${check.url ?? ""}`}
-                    className="group flex items-center gap-2 rounded-md pr-1 hover:bg-accent/60"
-                  >
-                    <button
-                      type="button"
-                      disabled={!check.url}
-                      onClick={() => check.url && openCheck(check.url)}
-                      className={cn(
-                        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
-                        check.url ? "cursor-pointer" : "cursor-default",
-                      )}
-                    >
-                      <PullRequestCheckStatusIcon status={check.status} />
-                      <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {pullRequestCheckStatusLabel(check)}
-                      </span>
-                    </button>
-                    {onFixFinding && failing ? (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        className="shrink-0"
-                        disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
+          <Section
+            key={`description:${detail.url}`}
+            title="Description"
+            keepMounted
+            revealCount={descriptionReveals}
+          >
+            <div className="group">
+              {editingDescription ? (
+                <PullRequestMarkdownEditor
+                  allowEmpty
+                  value={bodyScope.body}
+                  cwd={detail.workspaceRoot}
+                  environmentId={environmentId}
+                  completionScope={completionScope}
+                  threadRef={threadRef}
+                  label={`${capitalizeTerm(terminology.singular)} description`}
+                  placeholder={`Describe this ${terminology.singular}`}
+                  saving={descriptionSaving}
+                  onSave={(body) => void saveBody(body)}
+                  onCancel={() => setBodyScope(null)}
+                />
+              ) : (
+                <div className="flex items-start gap-1" data-pr-description>
+                  <PullRequestMarkdown
+                    className="min-w-0 flex-1"
+                    text={
+                      description.trim().length > 0 ? description : "_No description provided._"
+                    }
+                    cwd={detail.workspaceRoot}
+                    environmentId={environmentId}
+                    threadRef={threadRef}
+                    onTaskListChange={canEditDescription ? toggleTask : undefined}
+                  />
+                  {canEditDescription ? (
+                    <PullRequestEditButton
+                      aria-label="Edit description"
+                      onClick={() => setBodyScope({ url: detail.url, body: description })}
+                    />
+                  ) : null}
+                </div>
+              )}
+            </div>
+          </Section>
+
+          <Section
+            key={`checks:${detail.url}`}
+            title="Checks"
+            defaultOpen={false}
+            revealCount={checksReveals}
+          >
+            {checksStale ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span>Check details are out of date.</span>
+                <Button size="xs" variant="ghost" onClick={onRefreshChecks}>
+                  Refresh
+                </Button>
+              </div>
+            ) : detail.checks.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No checks reported.</p>
+            ) : (
+              detail.checks.map(
+                (
+                  check,
+                  index,
+                ) => /* oxlint-disable react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state. */ {
+                    const finding = { kind: "check", check } as const;
+                    const failing = check.status === "failure" || check.status === "cancelled";
+                    return (
+                      <div
+                        key={`${index}:${check.name}:${check.url ?? ""}`}
+                        className="group flex items-center gap-2 rounded-md pr-1 hover:bg-accent/60"
                       >
-                        <HammerIcon className="size-3" />
-                        {pendingFinding === pullRequestFindingKey(finding)
-                          ? "Preparing..."
-                          : fixCheckLabel}
-                      </Button>
-                    ) : null}
-                  </div>
-                );
-              } /* oxlint-enable react/no-array-index-key */,
-          )
-        )}
-      </Section>
+                        <button
+                          type="button"
+                          disabled={!check.url}
+                          onClick={() => check.url && openCheck(check.url)}
+                          className={cn(
+                            "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
+                            check.url ? "cursor-pointer" : "cursor-default",
+                          )}
+                        >
+                          <PullRequestCheckStatusIcon status={check.status} />
+                          <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
+                          <span className="shrink-0 text-muted-foreground">
+                            {pullRequestCheckStatusLabel(check)}
+                          </span>
+                        </button>
+                        {onFixFinding && failing ? (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            className="shrink-0"
+                            disabled={pendingFinding !== null && pendingFinding !== undefined}
+                            onClick={() => onFixFinding(finding)}
+                          >
+                            <HammerIcon className="size-3" />
+                            {pendingFinding === pullRequestFindingKey(finding)
+                              ? "Preparing..."
+                              : fixCheckLabel}
+                          </Button>
+                        ) : null}
+                      </div>
+                    );
+                  } /* oxlint-enable react/no-array-index-key */,
+              )
+            )}
+          </Section>
+        </>
+      ) : null}
 
       <Section
         title={`Comments (${detail.commentCount})`}
         actions={
           <div className="flex shrink-0 items-center gap-1">
+            {view === "comments" && onFixComments ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={pendingFinding === "comments"}
+                onClick={onFixComments}
+              >
+                <WrenchIcon aria-hidden className="size-3" />
+                {pendingFinding === "comments" ? "Preparing..." : fixCommentsLabel}
+              </Button>
+            ) : null}
             <Menu>
               <MenuTrigger
                 render={<Button size="xs" variant="ghost-muted" />}

@@ -25,7 +25,13 @@ const RIGHT_PANEL_KINDS = [
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
-export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code" | "checks";
+export type PullRequestDetailTab =
+  | "summary"
+  | "guide"
+  | "timeline"
+  | "comments"
+  | "code"
+  | "checks";
 
 export interface DeviceTabTarget {
   hostId: string;
