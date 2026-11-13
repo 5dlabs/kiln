@@ -29,6 +29,7 @@ import {
   type PullRequestContextMetadata,
   type PullRequestDetailView,
   type PullRequestMergeability,
+  type PullRequestPipeline,
   type PullRequestReaction,
   type PullRequestMergeMethod,
   type PullRequestRef,
@@ -255,11 +256,13 @@ export function pullRequestHandoffLabels(inThisThread: boolean) {
         fixFinding: "Fix",
         fixCheck: "Fix in this thread",
         fixFindings: "Fix findings in this thread",
+        fixComments: "Fix comments in this thread",
       }
     : {
         fixFinding: "Fix in a thread",
         fixCheck: "Fix",
         fixFindings: "Fix findings in a thread",
+        fixComments: "Fix comments in a thread",
       };
 }
 
@@ -328,6 +331,58 @@ export function classifyPullRequestChecks(
     return "pending";
   }
   return "passing";
+}
+
+const FAILED_CHECK_STATUSES: ReadonlySet<PullRequestCheck["status"]> = new Set([
+  "failure",
+  "cancelled",
+]);
+
+// Gates about review rather than CI; every other gate is a CI result, whatever the host names it.
+const NON_CI_GATES: ReadonlySet<string> = new Set(["approvals", "findings", "up_to_date"]);
+
+/**
+ * The CI failures the Checks tab can hand to an agent: failing checks, the failed jobs of failed
+ * builds (or the build when it lists none), and failed CI gates such as the base branch's checks.
+ */
+export function failingCiChecks(detail: {
+  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly pipeline?: PullRequestPipeline | undefined;
+}): ReadonlyArray<PullRequestCheck> {
+  const found = new Map<string, PullRequestCheck>();
+  const add = (check: PullRequestCheck) => {
+    if (!found.has(check.name)) found.set(check.name, check);
+  };
+  for (const check of detail.checks) {
+    if (FAILED_CHECK_STATUSES.has(check.status)) add(check);
+  }
+  for (const build of detail.pipeline?.builds ?? []) {
+    if (!FAILED_CHECK_STATUSES.has(build.status)) continue;
+    const jobs = build.jobs.filter((job) => FAILED_CHECK_STATUSES.has(job.status));
+    if (jobs.length === 0) {
+      add({ name: build.name, status: build.status, description: build.system, url: build.url });
+      continue;
+    }
+    for (const job of jobs) {
+      add({
+        name: `${build.name} › ${job.name}`,
+        status: job.status,
+        description: build.system,
+        url: job.url ?? build.url,
+      });
+    }
+  }
+  for (const gate of detail.pipeline?.gates ?? []) {
+    if (gate.state !== "failed" || NON_CI_GATES.has(gate.key)) continue;
+    const words = gate.key.replaceAll("_", " ").trim();
+    add({
+      name: words.charAt(0).toUpperCase() + words.slice(1),
+      status: "failure",
+      description: gate.detail,
+      url: null,
+    });
+  }
+  return [...found.values()];
 }
 
 export function describePullRequestChecks(checks: ReadonlyArray<PullRequestCheck>): string {
@@ -1008,6 +1063,46 @@ export function appendHandoff(
       ...(incoming.reviewComments ?? []).filter((comment) => !existingIds.has(comment.id)),
     ],
   };
+}
+
+/**
+ * The review comments "Fix comments" hands to an agent: unresolved threads on a file, review
+ * comments, and unresolved threads on the whole change (as review comments, since they name no
+ * file). Empty when there is nothing to fix, so the button can hide.
+ */
+export function commentsToFix(detail: {
+  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+  readonly overviewThreads?: ReadonlyArray<PullRequestConversationThread> | undefined;
+  readonly comments: ReadonlyArray<PullRequestComment>;
+}): {
+  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+  readonly comments: ReadonlyArray<PullRequestComment>;
+} {
+  const hasText = (thread: PullRequestConversationThread) =>
+    !thread.isResolved && thread.comments.some((comment) => comment.body.trim().length > 0);
+  const reviewThreads = detail.reviewThreads.filter(hasText);
+  const overview = (detail.overviewThreads ?? []).filter(hasText).flatMap((thread) => {
+    const [first] = thread.comments;
+    if (first === undefined) return [];
+    return [
+      {
+        id: first.id,
+        kind: "review-comment" as const,
+        author: first.author,
+        body: thread.comments.map((comment) => comment.body).join("\n\n"),
+        createdAt: first.createdAt,
+        url: first.url,
+        path: null,
+        reviewState: null,
+      },
+    ];
+  });
+  const reviewComments = detail.comments.filter(
+    (comment) =>
+      (comment.kind === "review" || comment.kind === "review-comment") &&
+      comment.body.trim().length > 0,
+  );
+  return { reviewThreads, comments: [...reviewComments, ...overview] };
 }
 
 /** Review bodies and check output are attacker-controlled on public repositories. */
