@@ -38,12 +38,11 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
 import { toastManager } from "../ui/toast";
-import { offHeadPullRequestCheckoutToast } from "./pullRequestCheckoutToast";
 import {
-  checkoutFailureDescription,
-  appendHandoff,
-  readableFailure,
-} from "./pullRequestDetail.logic";
+  offHeadPullRequestCheckoutToast,
+  pullRequestCheckoutFailureToast,
+} from "./pullRequestCheckoutToast";
+import { appendHandoff, readableFailure } from "./pullRequestDetail.logic";
 import { pullRequestEntryKey, type EnvironmentPullRequestEntry } from "./pullRequestList.logic";
 
 export function usePullRequestDefaultMergeMethodResolver(
@@ -374,13 +373,21 @@ export function usePullRequestHandoffs({
     }
     if (prepared._tag === "Failure") {
       setHandoff(null);
-      toastManager.update(toastId, {
-        type: "error",
-        title: `Could not prepare the ${terminology.singular} checkout`,
-        description: checkoutFailureDescription(
+      let retried = false;
+      const workInProjectFolder = () => {
+        if (retried) return;
+        retried = true;
+        toastManager.close(toastId);
+        void startHandoff(kind, task, "local");
+      };
+      toastManager.update(
+        toastId,
+        pullRequestCheckoutFailureToast(
           isAtomCommandInterrupted(prepared) ? undefined : squashAtomCommandFailure(prepared),
+          terminology,
+          mode === "worktree" ? workInProjectFolder : null,
         ),
-      });
+      );
       return;
     }
     const pointed = await newThread(projectRef, {

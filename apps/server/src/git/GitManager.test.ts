@@ -6096,16 +6096,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         },
       });
 
-      const errorMessage = yield* preparePullRequestThread(manager, {
+      const error = yield* preparePullRequestThread(manager, {
         cwd: repoDir,
         reference: "79",
         mode: "worktree",
-      }).pipe(
-        Effect.flip,
-        Effect.map((error) => error.message),
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "GitManagerError",
+        reason: "head_branch_in_project_checkout",
+      });
+      expect(error.message).toContain(
+        "`feature/pr-root-only` is already checked out in the project folder",
       );
 
-      expect(errorMessage).toContain("already checked out in the main repo");
+      // The way out the client offers: work in the project folder, which is already on the branch.
+      const local = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "79",
+        mode: "local",
+      });
+      expect(local).toMatchObject({ branch: "feature/pr-root-only", worktreePath: null });
     }),
   );
 

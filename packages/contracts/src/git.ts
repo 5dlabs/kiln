@@ -406,10 +406,15 @@ export class TextGenerationError extends Schema.TaggedError<TextGenerationError>
   }
 }
 
+// A failure a client can offer a way around. Unknown reasons decode as absent.
+export const GitManagerFailureReason = Schema.Literals(["head_branch_in_project_checkout"]);
+export type GitManagerFailureReason = typeof GitManagerFailureReason.Type;
+
 export class GitManagerError extends Schema.TaggedError<GitManagerError>()("GitManagerError", {
   operation: Schema.String,
   cwd: Schema.String,
   detail: Schema.String,
+  reason: ForwardCompatibleOptional(GitManagerFailureReason),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
