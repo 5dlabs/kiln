@@ -1,0 +1,17 @@
+/egm-draft concepts_brief.md
+
+Execution guidance (standing, from Simon):
+- SPEED IS THE TOP PRIORITY, above cost. Prefer faster choices, more parallelism and quicker iteration even if it uses more tokens. Don't over-polish.
+- Be VERY liberal with subagents: spawn as many as needed without hesitation and parallelize aggressively across the whole workflow (e.g. one subagent per design section, plus subagents researching common CRD fields in kagent, Coder workspaces, Kubeflow Notebooks, Daytona, E2B, OpenHands, LangGraph Platform, Argo and standard operator conventions). Use dynamic workflows.
+- Effort: medium.
+- Goal of the whole effort: a working smoke test on our own Kubernetes cluster on servers.com.
+
+Inputs: read ./concepts_brief.md in full (it is the brainstorm output; brainstorm is done). Use ./agent_operator_survey_page.tsx.txt as the detailed operator reference and ./effect_ui_references_manifest.md for the UI mockup references. The T3 Code fork is the repo you are in (/Users/edge/t3code); inspect its code to ground the desktop-app sections.
+
+CRD scope rule: Section 6a of the brief lists DECIDED main-CRD fields; include every one with its one-line justification, none optional. Also apply the principle: any setting common across similar agent platforms or desktop-app/Kubernetes deployments goes in the MAIN parameter set; add each common pattern you find (env/envFrom, extra volumes, sidecars, initContainers, annotations, hostAliases/DNS, proxy settings, CA bundles, timezone/locale, autoscaling, backups, multi-cluster, finalizers/webhooks, conversion, etc.) with a one-line justification and a note on which systems commonly have it.
+
+Registry rule: the customer-facing CRD uses a generic, customer-configured image registry and provenance setting (customers bring JFrog/JCR, Docker Hub, Harbor, ECR/GCR/ACR, Quay or any OCI registry). Mention Zot ONLY for our internal operator distribution and our own smoke test on servers.com.
+
+THIS RUN IS NON-INTERACTIVE. Do not pause at section approval gates and do not ask questions. Draft every section to ./design_draft.md (in this directory) in one pass. Where the skill says to present options for the author to choose, write the up-to-three options with mechanism, trade-offs and failure conditions into the doc, do not pick, and record them as open decisions. End design_draft.md with a section "Open Decision Points for Simon" as a numbered list, and also print that numbered list as your final chat message.
+
+Hard rules: do not run egm-review, do not implement code, do not touch any cluster, do not git commit or push, do not run op signin, never read /Users/edge/.t3/userdata/secrets or touch ~/.t3/userdata, never print secret values, tokens, kubeconfig or default.toml. No AWS.

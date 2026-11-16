@@ -1,0 +1,1461 @@
+<cursor_untrusted_data_1337 source="ReadCanvas">
+
+Canvas "agent-operator sandbox options: isolation, egress, CRD knobs" (https://cursor.com/canvas/store-1e245cde-2426-4fe3-8d8c-519aa3a0f636/18120c56-cb92-43ac-b422-594bee882a3a):
+
+import {
+  Page,
+  Section,
+  Text,
+  Table,
+  TableOfContents,
+  Callout,
+  CodeBlock,
+  NumberedList,
+  Steps,
+  LinkCards,
+  Properties,
+  Status,
+  Segmented,
+  Select,
+  Toggle,
+  Input,
+  Button,
+  BackToTop,
+  useState,
+  useMemo,
+} from "grok/canvas";
+
+type ColView = "overview" | "isolation" | "egress" | "knobs";
+type KernelFilter = "all" | "own" | "not-own";
+type PlaceFilter = "all" | "selfhost" | "hosted" | "in-cluster";
+type SortKey = "name" | "kernel" | "maturity" | "fit";
+type KernelKind = "own" | "shared" | "userspace" | "depends" | "na";
+type Maturity = "mature" | "ga-new" | "early" | "dead";
+type Fit = "default" | "consider" | "later" | "no" | "not-yet" | "building-block";
+type Place = "in-cluster" | "hosted" | "self-host" | "orchestrator" | "vmm" | "dropped";
+
+type Option = {
+  id: string;
+  name: string;
+  place: Place;
+  placeLabel: string;
+  kernel: KernelKind;
+  kernelLabel: string;
+  vmm: string;
+  model: string;
+  caveats: string;
+  fit: Fit;
+  fitLabel: string;
+  selfHost: string;
+  goApi: string;
+  maturity: Maturity;
+  maturityLabel: string;
+  egressDefault: string;
+  domainSni: string;
+  cidr: string;
+  denyAll: string;
+  secretProxy: string;
+  k8sNet: string;
+  runtime: string;
+  netFields: string;
+  resources: string;
+  lifecycle: string;
+  gpu: string;
+  secrets: string;
+  note: string;
+  href: string;
+};
+
+const OPTIONS: Option[] = [
+  {
+    id: "kata",
+    name: "Kata Containers",
+    place: "in-cluster",
+    placeLabel: "In-cluster runtime",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "QEMU, Cloud Hypervisor, Firecracker, Dragonball, or StratoVirt",
+    model: "Hardware virtualization; one lightweight VM and guest kernel per pod",
+    caveats: "Needs KVM or nested virt / bare metal. Firecracker path needs devmapper. Cilium works at L3/L4; watch MTU on encapsulated networks.",
+    fit: "default",
+    fitLabel: "Default",
+    selfHost: "Yes, Apache-2.0, kata-deploy",
+    goApi: "Kubernetes API; no vendor SDK",
+    maturity: "mature",
+    maturityLabel: "Mature (CNCF)",
+    egressDefault: "Cluster default (usually open)",
+    domainSni: "Not in Kata; use Cilium DNS or an egress proxy",
+    cidr: "NetworkPolicy / Cilium L3/L4",
+    denyAll: "Yes, via default-deny NetworkPolicy",
+    secretProxy: "Not built in; add a proxy or CSI/external secret broker",
+    k8sNet: "Yes; Cilium supported, with an MTU caveat",
+    runtime: "runtimeClassName (kata, kata-clh, kata-fc, kata-qemu, …)",
+    netFields: "Pod NetworkPolicy / CiliumNetworkPolicy; no Kata-native allowlist",
+    resources: "Standard pod CPU, memory, ephemeral-storage; GPU best on QEMU",
+    lifecycle: "Pod lifecycle; pause/snapshot come from agent-sandbox, not Kata itself",
+    gpu: "QEMU + NVIDIA is the documented path; not Firecracker",
+    secrets: "Normal pod secret refs; prefer not to mount agent tool credentials",
+    note: "This is the portable own-kernel default already in agent-operator (EKS + kata-deploy, including bare-metal nodes). Pick the VMM in configuration.toml or via separate RuntimeClasses: QEMU for GPU and confidential computing, Cloud Hypervisor for virtio-fs and hotplug, Firecracker for a minimal microVM, Dragonball for an in-process VMM. Kata does not itself offer a domain allowlist or secret-injecting egress proxy, so the operator should always emit a default-deny NetworkPolicy and, on this cluster, a Cilium DNS policy. Official hypervisor docs: https://kata-containers.github.io/kata-containers/hypervisors/ Cilium notes: https://docs.cilium.io/en/stable/network/kubernetes/kata/",
+    href: "https://kata-containers.github.io/kata-containers/hypervisors/",
+  },
+  {
+    id: "agent-sandbox",
+    name: "kubernetes-sigs/agent-sandbox",
+    place: "orchestrator",
+    placeLabel: "Orchestrator (not an isolator)",
+    kernel: "depends",
+    kernelLabel: "Depends on RuntimeClass",
+    vmm: "Whatever the RuntimeClass uses (Kata, Nitro, Edera, gVisor, …)",
+    model: "Sandbox CRD and controller; isolation is delegated",
+    caveats: "A Sandbox pod with the default runtime shares the host kernel. Always set runtimeClassName.",
+    fit: "default",
+    fitLabel: "Default control plane",
+    selfHost: "Yes, Apache-2.0, in-cluster",
+    goApi: "Official Go client: sigs.k8s.io/agent-sandbox/clients/go/sandbox",
+    maturity: "mature",
+    maturityLabel: "v1.0.11 (12 Nov 2026)",
+    egressDefault: "Cluster default",
+    domainSni: "Not built in; use Cilium or a provider policy",
+    cidr: "Via pod template NetworkPolicy",
+    denyAll: "Via cluster policy on the Sandbox pod",
+    secretProxy: "Not built in",
+    k8sNet: "Yes; it is a Kubernetes API",
+    runtime: "spec.podTemplate.spec.runtimeClassName; SandboxWarmPool",
+    netFields: "podTemplate plus cluster NetworkPolicy",
+    resources: "podTemplate resources and volume claim templates",
+    lifecycle: "Create, pause/resume, scheduled delete, warm pool, stable identity",
+    gpu: "If the RuntimeClass and node support it",
+    secrets: "Normal pod secret refs",
+    note: "Use this as the in-cluster control plane, not as a sandbox by itself. It adds the lifecycle agent-operator wants (stable identity, pause, warm pools) and leaves isolation to a RuntimeClass. v1.0.11 (12 Nov 2026, America/Cambridge_Bay) added Nitro-on-EKS examples. Docs: https://agent-sandbox.sigs.k8s.io/ Release: https://github.com/kubernetes-sigs/agent-sandbox/releases",
+    href: "https://github.com/kubernetes-sigs/agent-sandbox/",
+  },
+  {
+    id: "nitro",
+    name: "AWS Nitro Sandboxes",
+    place: "in-cluster",
+    placeLabel: "In-cluster runtime (EKS/ECS/EC2)",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker under the Nitro hypervisor",
+    model: "Hardware-isolated microVM per pod or task; optional confidential mode with attestation",
+    caveats: "Requires Kubernetes 1.36+ on EKS. Parent instances cannot be .metal types. No pause, snapshot, live migration, or GPU passthrough. Four days old as of this survey.",
+    fit: "consider",
+    fitLabel: "Consider on non-metal EKS",
+    selfHost: "On your EC2; not portable off AWS. No extra charge.",
+    goApi: "Kubernetes API; runtimeClassName only",
+    maturity: "ga-new",
+    maturityLabel: "GA 9 Nov 2026",
+    egressDefault: "Normal pod networking",
+    domainSni: "EKS ApplicationNetworkPolicy can match hostnames; standard NetworkPolicy cannot",
+    cidr: "Security groups, NetworkPolicy, Cilium",
+    denyAll: "Yes; sandbox.amazonaws.com/network-isolated: true removes the NIC",
+    secretProxy: "No proxy. Confidential mode can gate KMS on attestation PCRs",
+    k8sNet: "Yes, native VPC CNI, EBS, EFS, CloudWatch, Pod Identity",
+    runtime: "isolated-sandbox or confidential-sandbox; Cedar policy annotation",
+    netFields: "network-isolated annotation; cluster NetworkPolicy; Cedar",
+    resources: "Taken from the parent instance pool; oversubscribe up to 5× vCPU, max 896 per parent",
+    lifecycle: "Pod lifecycle only; sandboxes die with the parent instance",
+    gpu: "No passthrough today; GPU instances run CPU work only in the sandbox",
+    secrets: "KMS + attestation in confidential mode; avoid IMDS from the guest",
+    note: "This is the Amazon product announced 9 Nov 2026 (America/Cambridge_Bay): a one-line RuntimeClass on EKS, hardware isolation, no extra charge, all commercial regions. It does not replace Kata on bare-metal node groups, because official supported-instance lists exclude .metal types. Treat it as another RuntimeClass behind agent-sandbox once you have a Nitro (non-metal) node group and Kubernetes 1.36+. Launch: https://aws.amazon.com/about-aws/whats-new/2026/11/nitro-sandboxes-eks-ecs-ec2/ EKS guide: https://docs.aws.amazon.com/eks/latest/userguide/sandboxing.html EC2 limits: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html",
+    href: "https://aws.amazon.com/about-aws/whats-new/2026/11/nitro-sandboxes-eks-ecs-ec2/",
+  },
+  {
+    id: "lambda-microvms",
+    name: "AWS Lambda MicroVMs",
+    place: "hosted",
+    placeLabel: "Managed AWS API",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker",
+    model: "Managed snapshot-boot microVM with suspend/resume of memory and disk",
+    caveats: "Eight-hour total runtime cap. Domain allowlists are not a first-class API; use VPC, security groups, and NACLs. Confirm current regions and x86 vs Arm before committing.",
+    fit: "consider",
+    fitLabel: "Consider as managed AWS",
+    selfHost: "No",
+    goApi: "Official: github.com/aws/aws-sdk-go-v2/service/lambdamicrovms",
+    maturity: "mature",
+    maturityLabel: "GA 22 Jun 2026",
+    egressDefault: "Public unless you attach a VPC egress connector",
+    domainSni: "Not a first-class knob (unverified if added later)",
+    cidr: "VPC subnets, security groups, NACLs",
+    denyAll: "Omit an egress connector, per AWS docs",
+    secretProxy: "No. Use IAM execution roles and short-lived tokens",
+    k8sNet: "No; this is off-cluster",
+    runtime: "MicroVM image ARN; run-microvm",
+    netFields: "egress Network Connector ARN; VPC config; idle policy",
+    resources: "Baseline plus 4× burst, up to 16 vCPU, 32 GiB RAM, 32 GiB disk",
+    lifecycle: "Snapshot launch, suspend/resume, auto-idle, 8 hour max",
+    gpu: "No",
+    secrets: "IAM role on the MicroVM; no long-lived keys in the image",
+    note: "Announced 22 Jun 2026 as a Lambda primitive for untrusted, stateful sessions. Good when agent-operator should not run the sandbox nodes. Official Go SDK exists. Pricing (us-east-1, Graviton, Lambda pricing page): $0.0000276944 per vCPU-second and $0.0000036667 per GB-second; snapshot write $0.0038/GB, read $0.00155/GB, storage $0.08/GB-month; suspended VMs have no compute charge. News: https://aws.amazon.com/blogs/aws/run-isolated-sandboxes-with-full-lifecycle-control-aws-lambda-introduces-microvms/ Networking: https://docs.aws.amazon.com/lambda/latest/dg/microvms-networking.html Pricing: https://aws.amazon.com/lambda/pricing/",
+    href: "https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html",
+  },
+  {
+    id: "e2b-cloud",
+    name: "E2B Cloud",
+    place: "hosted",
+    placeLabel: "Hosted specialist",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker",
+    model: "Every sandbox is a microVM; pause keeps filesystem and memory",
+    caveats: "Default egress is open. Official SDKs are Python and JS/TS only. Pro plan is $150/month plus usage. No GPUs.",
+    fit: "consider",
+    fitLabel: "Consider",
+    selfHost: "Not the cloud itself; see E2B Embed",
+    goApi: "No official Go SDK; use the REST/OpenAPI API",
+    maturity: "mature",
+    maturityLabel: "Mature specialist",
+    egressDefault: "Open",
+    domainSni: "Yes; HTTP Host and TLS SNI (ports 80/443). Other ports are CIDR-only",
+    cidr: "Yes, allow and deny lists",
+    denyAll: "allowInternetAccess: false, or deny 0.0.0.0/0",
+    secretProxy: "Yes, per-host header transforms and Secret.fill (public beta)",
+    k8sNet: "No",
+    runtime: "template ID; Sandbox.create",
+    netFields: "allowInternetAccess, allowOut, denyOut, dnsServers, network.rules",
+    resources: "1–8 vCPU and 1–8 GiB on standard plans; disk included",
+    lifecycle: "Pause/resume (memory optional), snapshots, auto-pause on timeout, 1h Hobby / 24h Pro continuous",
+    gpu: "No",
+    secrets: "Egress-proxy injection; do not put API keys in the guest",
+    note: "Strongest independent hosted Firecracker option in 2026 comparisons. Set onTimeout to pause, and start from deny-all egress. Pause takes about 4 seconds per GiB of RAM and resume about 1 second (official docs). Pricing: $0.000014 per vCPU-second and $0.0000045 per GiB-second. Docs: https://docs.e2b.dev/sandbox/persistence https://docs.e2b.dev/sandbox/internet-access https://e2b.dev/pricing",
+    href: "https://docs.e2b.dev/sandbox/internet-access",
+  },
+  {
+    id: "e2b-embed",
+    name: "E2B Embed / runtime",
+    place: "self-host",
+    placeLabel: "Self-host (same API as E2B)",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker",
+    model: "Apache-2.0 runtime; same sandbox API as E2B Cloud, on a machine you operate",
+    caveats: "Needs a KVM host. Kubernetes install wants 1.29+, a labeled KVM node, 12 GiB RAM, 20 GiB disk, and 2 MiB hugepages. Embed is a single-machine product; multi-node is BYOC (Enterprise).",
+    fit: "consider",
+    fitLabel: "Consider for in-account Firecracker",
+    selfHost: "Yes, Apache-2.0. Compose, or kubectl apply -k on the Embed manifest. BYOC is Enterprise.",
+    goApi: "Same REST API; no official Go SDK",
+    maturity: "mature",
+    maturityLabel: "Open runtime, production cloud-proven",
+    egressDefault: "Same API as E2B Cloud (confirm on your Embed version)",
+    domainSni: "Same API family as Cloud; confirm Embed parity before relying on network.rules",
+    cidr: "Same API family; confirm parity",
+    denyAll: "Same API family; confirm parity",
+    secretProxy: "Same API family; confirm parity",
+    k8sNet: "Can run on a Kubernetes node; this is not a RuntimeClass",
+    runtime: "Same create/pause/kill API; ADMIN_TOKEN on the node",
+    netFields: "E2B network fields, subject to Embed version parity (unverified in full)",
+    resources: "Bounded by the host",
+    lifecycle: "Pause/resume and snapshots, as in the E2B API",
+    gpu: "No",
+    secrets: "Provider token on the host; guest secrets via the egress proxy if enabled",
+    note: "This is the open-source path Simon already flagged: github.com/e2b-dev/runtime, Apache-2.0, including a Kubernetes manifest for single-node Embed. Use it when Firecracker sandboxes must stay in your account without waiting on E2B BYOC. Overview: https://e2b.dev/resources/introducing-e2b-embed Kubernetes notes: https://github.com/e2b-dev/runtime/blob/main/embed/kubernetes/README.md BYOC vs Embed: https://docs.e2b.dev/byoc",
+    href: "https://github.com/e2b-dev/runtime",
+  },
+  {
+    id: "daytona-vm",
+    name: "Daytona (VM class)",
+    place: "hosted",
+    placeLabel: "Hosted specialist",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Full VM (Linux or Windows); VMM not independently documented here",
+    model: "Hardware virtualization; pause, fork, and hot snapshots are VM-only",
+    caveats: "Production code went closed-source on 11 Jun 2026. The default class is container, not VM — the operator must pin the VM class. BYOC is Enterprise with Daytona's control plane.",
+    fit: "consider",
+    fitLabel: "Consider if pinned to VM",
+    selfHost: "No maintained self-host. Old public repo is unmaintained. BYOC is Enterprise.",
+    goApi: "Official: github.com/daytona/clients/sdk-go",
+    maturity: "mature",
+    maturityLabel: "Mature product, closed core",
+    egressDefault: "Restricted on lower tiers; open on tiers 3+",
+    domainSni: "Yes, domain allow list",
+    cidr: "Yes, or block-all",
+    denyAll: "networkBlockAll",
+    secretProxy: "Yes; placeholder in the guest, substituted for allowed hosts",
+    k8sNet: "No",
+    runtime: "Snapshot name such as daytona-vm-small; class = VM",
+    netFields: "networkBlockAll, domainAllowList, networkAllowList",
+    resources: "vCPU, memory, disk; Windows priced separately",
+    lifecycle: "Stop/start keeps disk; auto-pause default 60 minutes; fork; hot snapshot via API",
+    gpu: "Separate GPU class, and that class is ephemeral",
+    secrets: "Egress proxy; organization-scoped keys",
+    note: "Worth a backend because of the official Go SDK, live fork, and Windows. Only the VM class meets an own-kernel policy. Closed-source announcement: https://www.daytona.io/dotfiles/updates/daytona-is-going-closed-source Isolation: https://www.daytona.io/docs/en/isolation Persistence: https://www.daytona.io/docs/en/persistence Pricing: https://www.daytona.io/pricing",
+    href: "https://www.daytona.io/docs/en/isolation",
+  },
+  {
+    id: "daytona-ctr",
+    name: "Daytona (container class)",
+    place: "hosted",
+    placeLabel: "Hosted specialist",
+    kernel: "shared",
+    kernelLabel: "Shared host kernel",
+    vmm: "None; container namespaces",
+    model: "Isolated container with resource limits; not a guest kernel",
+    caveats: "Fails an own-kernel policy. No pause or memory snapshot. Auto-stop after 15 minutes idle by default.",
+    fit: "no",
+    fitLabel: "Reject under own-kernel policy",
+    selfHost: "No",
+    goApi: "Same official Go SDK",
+    maturity: "mature",
+    maturityLabel: "Mature product, weaker isolation",
+    egressDefault: "Same firewall as the VM class",
+    domainSni: "Yes",
+    cidr: "Yes",
+    denyAll: "Yes",
+    secretProxy: "Yes",
+    k8sNet: "No",
+    runtime: "Default class if you forget to pin VM",
+    netFields: "Same as VM class",
+    resources: "vCPU, memory, disk on the runner",
+    lifecycle: "Filesystem across stop/start; archive after 7 days stopped; no pause",
+    gpu: "GPU class is a different, ephemeral container path",
+    secrets: "Same proxy",
+    note: "Do not select this class in agent-operator if requireOwnKernel is true. The network and secrets story is fine; the kernel is not. https://www.daytona.io/docs/en/isolation",
+    href: "https://www.daytona.io/docs/en/isolation",
+  },
+  {
+    id: "modal",
+    name: "Modal Sandboxes",
+    place: "hosted",
+    placeLabel: "Hosted (serverless / GPU)",
+    kernel: "depends",
+    kernelLabel: "gVisor default; VM on request",
+    vmm: "gVisor userspace kernel, or a VM runtime when requested",
+    model: "Software isolation by default; hardware VM is opt-in",
+    caveats: "An own-kernel policy must force the VM runtime. 24-hour max lifetime. Memory snapshots expire in 7 days (vendor docs, mid-2026 reviews).",
+    fit: "later",
+    fitLabel: "Later (GPU)",
+    selfHost: "No",
+    goApi: "Official Go SDK (Go 1.25+)",
+    maturity: "mature",
+    maturityLabel: "Mature platform",
+    egressDefault: "Open unless blocked",
+    domainSni: "outbound_domain_allowlist (TLS / port 443)",
+    cidr: "outbound_cidr_allowlist",
+    denyAll: "block_network=true (cannot combine with allowlists)",
+    secretProxy: "Not documented as a proxy; treat secrets as visible if passed as env (unverified beyond earlier reviews)",
+    k8sNet: "No",
+    runtime: "Sandbox.create; Runtime gVisor or VM",
+    netFields: "block_network, outbound_cidr_allowlist, outbound_domain_allowlist",
+    resources: "CPU and memory; full GPU rate card",
+    lifecycle: "Default short lifetime; filesystem and memory snapshots",
+    gpu: "Yes, T4 through B300 on the rate card",
+    secrets: "Prefer not to inject plaintext env; no first-class proxy found in the networking guide",
+    note: "Best when a bot needs a GPU inside the sandbox. For Simon's kernel policy, require the VM runtime, not gVisor. Networking: https://modal.com/docs/guide/sandbox-networking.md Go SDK: https://modal.com/docs/sdk/go/latest",
+    href: "https://modal.com/docs/guide/sandbox-networking.md",
+  },
+  {
+    id: "prime",
+    name: "Prime Intellect Sandboxes",
+    place: "hosted",
+    placeLabel: "Hosted (agents / RL)",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Hardware-isolated microVMs (OCI root filesystem)",
+    model: "Disposable Linux microVMs with checkpoints and fork",
+    caveats: "Python SDK and CLI; no official Go SDK found. GPU is documented as coming soon. Self-host was not found in the overview. Promo rates run through 22 Dec 2026.",
+    fit: "later",
+    fitLabel: "Later (Prime Agent)",
+    selfHost: "Not documented as self-host in the overview",
+    goApi: "No official Go SDK found",
+    maturity: "ga-new",
+    maturityLabel: "Public product, still new",
+    egressDefault: "Configurable; allow or deny by domain or CIDR, live-updatable",
+    domainSni: "Yes, domain or CIDR",
+    cidr: "Yes",
+    denyAll: "Yes, by policy",
+    secretProxy: "Yes, header injection outside the sandbox",
+    k8sNet: "No",
+    runtime: "CLI or Python SDK; docker image, timeout, idle timeout",
+    netFields: "Domain/CIDR allow or deny; private networks; public ports",
+    resources: "1–16 vCPU, up to 64 GiB RAM, 2–128 GiB disk",
+    lifecycle: "Timeout or unlimited; idle timeout; pause/resume; checkpoints; fork; volumes",
+    gpu: "Coming soon; --gpu-count errors until granted",
+    secrets: "Encrypted secrets that never appear in API responses, plus header injection",
+    note: "Natural pairing if Prime Agent becomes an engine, because that agent expects an external sandbox. Overview and promo rates: https://docs.primeintellect.ai/sandboxes/overview",
+    href: "https://docs.primeintellect.ai/sandboxes/overview",
+  },
+  {
+    id: "cloudflare",
+    name: "Cloudflare Sandbox SDK",
+    place: "hosted",
+    placeLabel: "Hosted (Workers)",
+    kernel: "own",
+    kernelLabel: "Container in its own VM",
+    vmm: "Cloudflare Containers (each instance in a VM)",
+    model: "Workers Durable Object drives a container isolated in a VM",
+    caveats: "TypeScript / Workers first, not Go. interceptHttps defaults to false, so allowlists apply only to HTTP unless you turn interception on. Weak Kubernetes fit.",
+    fit: "later",
+    fitLabel: "Later (if already on Workers)",
+    selfHost: "No",
+    goApi: "No; TypeScript SDK",
+    maturity: "mature",
+    maturityLabel: "GA on Workers",
+    egressDefault: "Open unless enableInternet is false",
+    domainSni: "allowedHosts / deniedHosts; HTTPS only if interceptHttps is true",
+    cidr: "Host or IP lists; non-80/443 traffic follows enableInternet",
+    denyAll: "enableInternet = false",
+    secretProxy: "Yes; outbound handlers in the Worker inject headers",
+    k8sNet: "No",
+    runtime: "Sandbox class on a Durable Object",
+    netFields: "enableInternet, allowedHosts, deniedHosts, interceptHttps, outbound handlers",
+    resources: "Platform container limits (see Cloudflare limits page)",
+    lifecycle: "Sleep after idle; mounted object storage can persist; container disk may reset on sleep",
+    gpu: "Not in the limits page reviewed",
+    secrets: "Keep tokens in the Worker, never in the container",
+    note: "Excellent programmable egress, but only if agent-operator is willing to drive a Workers sidecar. You must enable HTTPS interception or an allowlist will not cover TLS. Docs: https://developers.cloudflare.com/sandbox/network/ https://developers.cloudflare.com/sandbox/sdk/guides/outbound-traffic/",
+    href: "https://developers.cloudflare.com/sandbox/network/",
+  },
+  {
+    id: "vercel",
+    name: "Vercel Sandbox",
+    place: "hosted",
+    placeLabel: "Hosted (Vercel)",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker",
+    model: "Privileged microVM; firewall enforced on the host, outside the guest",
+    caveats: "Default policy is allow-all. JS/REST SDK; no official Go SDK found. Session caps: 45 minutes Hobby, 24 hours Pro. No self-host.",
+    fit: "later",
+    fitLabel: "Later",
+    selfHost: "No",
+    goApi: "No official Go SDK found; REST API exists",
+    maturity: "mature",
+    maturityLabel: "GA",
+    egressDefault: "allow-all",
+    domainSni: "Yes, SNI for TLS; plain HTTP must use CIDR",
+    cidr: "allowedCIDRs and deniedCIDRs",
+    denyAll: "networkPolicy: deny-all (includes DNS)",
+    secretProxy: "Yes, transform rules / credential brokering on allowed domains",
+    k8sNet: "No",
+    runtime: "SDK or REST create; networkPolicy on create or live update",
+    netFields: "allow-all | deny-all | custom allow domains and CIDRs",
+    resources: "Plan limits; fixed memory-to-CPU ratio in published reviews",
+    lifecycle: "Stop snapshots the filesystem (30-day expiry in mid-2026 docs); 5-minute idle default",
+    gpu: "Not in plan limits reviewed",
+    secrets: "Broker at the firewall; do not put tokens in the guest",
+    note: "Strong firewall model, including live policy updates, but a poor fit as a Kubernetes operator backend. Start from deny-all, not the default. Security: https://vercel.com/docs/sandbox/concepts/security Firewall: https://vercel.com/docs/sandbox/concepts/firewall",
+    href: "https://vercel.com/docs/sandbox/concepts/firewall",
+  },
+  {
+    id: "fly",
+    name: "Fly.io Sprites",
+    place: "hosted",
+    placeLabel: "Hosted persistent computer",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker",
+    model: "Persistent microVM with a large disk; pauses when idle",
+    caveats: "Default egress is unrestricted. Policy is DNS-based, not SNI inspection. Official Go SDK not confirmed. No session cap, which is the point of a Sprite.",
+    fit: "later",
+    fitLabel: "Later (long-lived workspace)",
+    selfHost: "No",
+    goApi: "HTTP API; official Go SDK not confirmed",
+    maturity: "mature",
+    maturityLabel: "GA on Fly.io",
+    egressDefault: "Unrestricted",
+    domainSni: "DNS allow/deny; not SNI. Raw IPs blocked once a policy is on",
+    cidr: "No general CIDR allowlist in the networking doc; private IPs always blocked",
+    denyAll: "You can write a deny-heavy policy; empty rules means unrestricted",
+    secretProxy: "Connectors broker tokens outside the Sprite",
+    k8sNet: "No",
+    runtime: "Sprites API; network policy set from outside, read-only inside",
+    netFields: "rules: include defaults, domain allow/deny, wildcard",
+    resources: "Fly machine sizes; 100 GiB disk in the mid-2026 overview",
+    lifecycle: "Pauses after about 30 seconds idle; no session cap; warm wake keeps processes",
+    gpu: "No on Sprites; use Fly GPU Machines separately",
+    secrets: "Connectors; policy is not rewriteable from inside",
+    note: "A persistent computer, not a burst code runner. Useful if a bot should keep a workspace for days. Always attach a policy; the default is open. https://docs.fly.io/sprites/concepts/networking https://docs.fly.io/sprites",
+    href: "https://docs.fly.io/sprites/concepts/networking",
+  },
+  {
+    id: "northflank",
+    name: "Northflank",
+    place: "hosted",
+    placeLabel: "Hosted or BYOC platform",
+    kernel: "depends",
+    kernelLabel: "Cloud Hypervisor microVM; gVisor for GPUs",
+    vmm: "Cloud Hypervisor, or gVisor on GPU sandboxes",
+    model: "Own guest kernel on CPU sandboxes; userspace kernel on GPU",
+    caveats: "October 2026 control-plane breach involved customer AI API keys. Northflank said running workloads were unaffected. Confirm the post-mortem before production. GPU path is gVisor, so it fails a strict own-kernel policy.",
+    fit: "later",
+    fitLabel: "Later (after security review)",
+    selfHost: "BYOC in your cloud account; not a drop-in RuntimeClass",
+    goApi: "HTTP API; official Go SDK not confirmed",
+    maturity: "mature",
+    maturityLabel: "Mature platform, recent incident",
+    egressDefault: "Private by default",
+    domainSni: "Policies by FQDN, IP range, port, protocol",
+    cidr: "Yes",
+    denyAll: "Yes",
+    secretProxy: "Yes, inject at egress",
+    k8sNet: "On BYOC you are in your VPC; not a kube RuntimeClass",
+    runtime: "Service deployment API; microVM or gVisor",
+    netFields: "FQDN and IP policies, mTLS mesh, Tailscale, public endpoints",
+    resources: "Vendor claims up to 288 vCPU / 2 TiB; treat large figures as marketing until tested",
+    lifecycle: "Per-second billing, no time limit, pause/resume, volumes, S3 FUSE",
+    gpu: "L4 to B200, isolated with gVisor",
+    secrets: "Env, files, egress injection, short-lived workload identity",
+    note: "Competitive price, FQDN egress, and BYOC. Do not skip the Oct 2026 incident: https://www.bleepingcomputer.com/news/security/northflank-security-breach-leads-to-abuse-of-customers-ai-api-keys/ Product: https://northflank.com/product/sandboxes Networking design: https://northflank.com/blog/how-to-design-networking-for-secure-ai-agent-sandboxes",
+    href: "https://northflank.com/product/sandboxes",
+  },
+  {
+    id: "gvisor",
+    name: "gVisor",
+    place: "in-cluster",
+    placeLabel: "In-cluster runtime",
+    kernel: "userspace",
+    kernelLabel: "Userspace kernel (shared host, intercepted syscalls)",
+    vmm: "None (runsc)",
+    model: "Software isolation: a userspace kernel answers guest syscalls",
+    caveats: "Not a hardware boundary. Some syscalls are incomplete. Fine as an optional RuntimeClass, not as the default under an own-kernel policy.",
+    fit: "no",
+    fitLabel: "Reject as default",
+    selfHost: "Yes, Apache-2.0",
+    goApi: "Kubernetes RuntimeClass; gVisor is Go",
+    maturity: "mature",
+    maturityLabel: "Mature (Google)",
+    egressDefault: "Normal pod networking",
+    domainSni: "Not built in",
+    cidr: "NetworkPolicy / Cilium",
+    denyAll: "runsc network=none, or a default-deny NetworkPolicy",
+    secretProxy: "Not built in",
+    k8sNet: "Yes",
+    runtime: "runtimeClassName: gvisor or a runsc-nonet class",
+    netFields: "runsc network config; cluster NetworkPolicy",
+    resources: "Standard pod resources",
+    lifecycle: "Pod lifecycle; agent-sandbox can wrap it",
+    gpu: "Limited; not a general GPU story",
+    secrets: "Normal pod secret refs",
+    note: "Useful as a fallback RuntimeClass where KVM is unavailable, but it does not meet Simon's own-kernel bar. Networking guide: https://gvisor.dev/docs/user_guide/networking/",
+    href: "https://gvisor.dev/docs/user_guide/networking/",
+  },
+  {
+    id: "edera",
+    name: "Edera",
+    place: "in-cluster",
+    placeLabel: "In-cluster hypervisor runtime",
+    kernel: "own",
+    kernelLabel: "Own kernel (zone)",
+    vmm: "Edera type-1 hypervisor; Xen is production, KVM is early access",
+    model: "Each pod runs in a zone: a microVM with a dedicated guest kernel, as a RuntimeClass",
+    caveats: "Commercial runtime. KVM backend is early access and not for production, per Edera. No Multus or multi-link CNI. License terms were not fully reviewed here.",
+    fit: "consider",
+    fitLabel: "Consider (no bare metal required)",
+    selfHost: "Yes, on your nodes, via installer or Helm. Commercial product.",
+    goApi: "Kubernetes API; RuntimeClass edera",
+    maturity: "mature",
+    maturityLabel: "Product, with a KVM early-access path",
+    egressDefault: "Whatever the cluster CNI provides",
+    domainSni: "Not built in; use Cilium DNS policies",
+    cidr: "NetworkPolicy / Cilium",
+    denyAll: "Via cluster NetworkPolicy",
+    secretProxy: "Not built in",
+    k8sNet: "Yes. Tested with Cilium (set socketLB.hostNamespaceOnly=true), Flannel, AWS VPC-CNI, ipvlan",
+    runtime: "runtimeClassName: edera; nodes labeled runtime=edera",
+    netFields: "Standard NetworkPolicy; no Edera-native allowlist",
+    resources: "Standard pod requests/limits (Edera docs warn to set a memory limit)",
+    lifecycle: "Pod lifecycle; works under agent-sandbox",
+    gpu: "Not reviewed in depth here",
+    secrets: "Normal pod secret refs",
+    note: "Closest in-cluster alternative to Kata when you do not want bare metal or nested virt. Edera's own comparison says a zone has a dedicated kernel and does not require bare metal; they published a walkthrough on a stock t3.2xlarge. Pair it with agent-sandbox the same way as Kata. Zones: https://docs.edera.dev/technical-overview/concepts/zone/ Networking: https://docs.edera.dev/technical-overview/kubernetes-networking/ Agent Sandbox guide: https://docs.edera.dev/guides/deployment/agent-sandbox/",
+    href: "https://docs.edera.dev/guides/deployment/agent-sandbox/",
+  },
+  {
+    id: "opensandbox",
+    name: "OpenSandbox",
+    place: "self-host",
+    placeLabel: "Self-host platform (no official hosted cloud found)",
+    kernel: "depends",
+    kernelLabel: "Depends on path: runc, Kata, or Firecracker",
+    vmm: "None (runc); Kata QEMU or Firecracker via RuntimeClass; or Firecracker inside Fast Sandbox Fastlets",
+    model: "Lifecycle API in front of two Kubernetes data planes: container pods (BatchSandbox or kubernetes-sigs/agent-sandbox, optional Kata RuntimeClass) and optional template-backed Firecracker microVMs",
+    caveats: "Docker/runc and gVisor are not own-kernel. Fast Sandbox needs the separate fast-sandbox platform, privileged Fastlets with /dev/kvm, cgroup v2, kernel ≥ 5.10, and XFS reflink, and packs many VMs per pod so cluster NetworkPolicy is at Fastlet granularity. Credential Vault and volume mounts are rejected or unavailable on the template path. No official hosted SaaS found. Firecracker jailer use is not documented on the Firecracker architecture page (unverified).",
+    fit: "consider",
+    fitLabel: "Consider (Go SDK + self-host)",
+    selfHost: "Yes, Apache-2.0. In-repo Helm charts (base, controller, server, ingress, optional fast-sandbox). Docker for local use.",
+    goApi: "Official SDK github.com/alibaba/OpenSandbox/sdks/sandbox/go v1.2.1 (module path kept after the Alibaba redirect)",
+    maturity: "ga-new",
+    maturityLabel: "1.2.1, Nov 2026; ~17k stars",
+    egressDefault: "Open unless create includes networkPolicy; sidecar attaches only then. Set defaultAction deny and dns+nft.",
+    domainSni: "FQDN and wildcard allow/deny at the DNS layer; dns+nft packet deny. TLS intercept is documented as experimental but production-usable. This is not SNI-only filtering.",
+    cidr: "Yes; IP and CIDR rules, optionally TCP-port-scoped, in dns+nft mode",
+    denyAll: "defaultAction: deny; sidecar startup is fail-closed",
+    secretProxy: "Credential Vault on the container sidecar path (dns+nft plus TLS intercept; values are write-only). Official docs and the Go SDK say vault / credentialProxy are unavailable or rejected on the Fast Sandbox template path.",
+    k8sNet: "Does not emit NetworkPolicy or Cilium objects (OSEP-0001). Mesh sidecars in the same pod are unsupported. Cilium can still wrap BatchSandbox or Kata pods as defense in depth; it is not per-VM on a shared Fastlet.",
+    runtime: "POST /v1/sandboxes with image or snapshotId (container path) or templateId (Fast Sandbox, IDs fsb-*). workload_provider: batchsandbox or agent-sandbox. secure_runtime + k8s_runtime_class (kata, kata-fc, gvisor).",
+    netFields: "networkPolicy.defaultAction and egress rules (FQDN, IP/CIDR, TCP ports). Container path patches sidecar /policy; Fast Sandbox uses /sandboxes/{id}/networkpolicy. Platform deny.always / allow.always and reachable.ports.cap.",
+    resources: "resourceLimits for CPU, memory, GPU (Kubernetes extended resources on the container path), and writable-layer disk. Fast Sandbox rejects volume mounts.",
+    lifecycle: "Create, get, delete, pause, resume, renew-expiration, endpoints, snapshots, templates. timeout on create is optional except for templates. Idle auto-pause is Fast Sandbox only. Server defaults to one replica.",
+    gpu: "resourceLimits.gpu on the Kubernetes container path; Fast Sandbox GPU support was not independently verified here",
+    secrets: "Control plane uses OPEN-SANDBOX-API-KEY (SDK env OPEN_SANDBOX_API_KEY). Execd uses X-EXECD-ACCESS-TOKEN. Ingress can mint secureAccess tokens or signed URLs. Keep tool credentials in Credential Vault, not guest env. Store the server API key in a 1Password-backed Secret.",
+    note: "Canonical repo is https://github.com/opensandbox-group/OpenSandbox/ (Apache-2.0). github.com/alibaba/OpenSandbox redirects there; github.com/containers/OpenSandbox returns 404 and does not redirect. Latest platform tag is release-1.2.1; Go SDK v1.2.1 is dated 12 Nov 2026, 5:33 PM America/Cambridge_Bay (module timestamp 2026-11-13T00:33:12Z). Approximate GitHub stats checked 13 Nov 2026, America/Cambridge_Bay: 17,277 stars from the repository page JSON, ~17k / 1.6k forks / 175 contributors from shields.io. Plug this in as a SandboxProvider over the lifecycle API, not as a new RuntimeClass. For own-kernel plus Cilium, use the Kubernetes container path with kata or kata-fc, default-deny networkPolicy, dns+nft, and Credential Vault. Fast Sandbox is the closer E2B analogue but adds a second control plane and is weaker on per-sandbox Cilium and secret injection. See the OpenSandbox in depth section. Docs: https://open-sandbox.ai/architecture/ https://open-sandbox.ai/deployment/ https://open-sandbox.ai/sdks/go",
+    href: "https://github.com/opensandbox-group/OpenSandbox/",
+  },
+  {
+    id: "microsandbox",
+    name: "Microsandbox",
+    place: "self-host",
+    placeLabel: "Embeddable library / CLI",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "libkrun",
+    model: "Library that boots an OCI image as a microVM in-process; no long-running daemon required",
+    caveats: "Still beta; the project warns of breaking changes. This is a library, not a Kubernetes operator. Default egress is open to the public internet, with private, host, loopback, link-local, and metadata blocked.",
+    fit: "later",
+    fitLabel: "Later (library / beta)",
+    selfHost: "Yes, Apache-2.0, on Linux KVM, Apple Silicon, or Windows WHP",
+    goApi: "Official Go SDK",
+    maturity: "early",
+    maturityLabel: "Beta",
+    egressDefault: "Public internet allowed; private/host/metadata blocked",
+    domainSni: "Yes; strict hostname mode needs TLS intercept for HTTPS",
+    cidr: "Yes, plus groups public/private/host",
+    denyAll: "Network.none() / --no-net / defaultDeny",
+    secretProxy: "Secrets can be bound to an allowed host and kept out of the VM (project docs / README)",
+    k8sNet: "No native RuntimeClass",
+    runtime: "SDK or msb CLI; deploymentProfile single- or multi-tenant",
+    netFields: "NetworkPolicy rules, interceptTls, rate limits (local), published ports",
+    resources: "Host-controlled; connection caps in multi-tenant mode",
+    lifecycle: "Local create/destroy; not a fleet controller",
+    gpu: "Not documented in the networking overview",
+    secrets: "Host-bound; never enter the VM when configured that way",
+    note: "Same libkrun family as PeerSpan, but further along as a general SDK (TS, Rust, Python, Go, Ruby) with a real domain allowlist and TLS intercept. Still beta. Networking: https://docs.microsandbox.dev/networking/overview",
+    href: "https://docs.microsandbox.dev/networking/overview",
+  },
+  {
+    id: "flintlock",
+    name: "Flintlock",
+    place: "self-host",
+    placeLabel: "MicroVM manager (building block)",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "Firecracker or Cloud Hypervisor, chosen per VM",
+    model: "gRPC API that boots microVMs from OCI kernel and root images via containerd",
+    caveats: "You still have to write egress policy, an agent API, and Kubernetes glue. Devmapper is required for Firecracker. License should be confirmed in the repo (open source, actively released).",
+    fit: "building-block",
+    fitLabel: "Building block",
+    selfHost: "Yes; v0.16.0 on 3 Oct 2026, still active in Nov 2026",
+    goApi: "Go client and gRPC/HTTP gateway",
+    maturity: "early",
+    maturityLabel: "Maintained, not a full sandbox product",
+    egressDefault: "Whatever you attach (TAP, bridge, macvtap)",
+    domainSni: "None; add nftables, a proxy, or Cilium yourself",
+    cidr: "None built in",
+    denyAll: "Only if you build it",
+    secretProxy: "No",
+    k8sNet: "Not a RuntimeClass; could sit under a custom controller",
+    runtime: "Create/list/delete over gRPC; CPU features, virtiofs on Cloud Hypervisor",
+    netFields: "TAP/bridge/macvtap, DHCP or static IP",
+    resources: "Per-VM CPU, memory, volumes",
+    lifecycle: "Create and delete; not a documented pause/snapshot product surface",
+    gpu: "Not a first-class agent-sandbox GPU story",
+    secrets: "None built in",
+    note: "A maintained Firecracker/Cloud Hypervisor supervisor, not a complete agent sandbox. Prefer Kata, E2B Embed, or OpenSandbox unless you want to own this layer. https://flintlock.liquidmetal.dev/ https://github.com/liquidmetal-dev/flintlock",
+    href: "https://flintlock.liquidmetal.dev/",
+  },
+  {
+    id: "unikraft",
+    name: "Unikraft Cloud / Kraftlet",
+    place: "hosted",
+    placeLabel: "Hosted, with a Kubernetes path",
+    kernel: "own",
+    kernelLabel: "Own kernel (microVM or unikernel)",
+    vmm: "Firecracker-based platform microVMs; unikernel images also exist",
+    model: "Workload microVM plus a separate network-shield microVM that starts closed",
+    caveats: "Shield TLS intercept needs a CA the sandbox trusts. Some APIs require a net_manager permission. Millisecond boot and million-sleep demos are vendor figures, not independently measured here.",
+    fit: "consider",
+    fitLabel: "Consider (egress shield)",
+    selfHost: "Kraftlet can run a shield as a pod sidecar; Unikraft Cloud is the managed path",
+    goApi: "REST API (unikraft api); official Go SDK not confirmed",
+    maturity: "ga-new",
+    maturityLabel: "Commercial platform",
+    egressDefault: "Shield starts closed and stays closed if policy fails to apply",
+    domainSni: "Yes; hosts (wildcards), networks, ports, protocols; HTTPS handler intercepts TLS",
+    cidr: "Networks in the shield policy",
+    denyAll: "Default of the official shield",
+    secretProxy: "Yes; injects secrets into outgoing headers; sandbox can send a placeholder",
+    k8sNet: "Kraftlet: shield sidecar, plugin API via a pod annotation",
+    runtime: "Instance image, memory, network_interfaces.relay, netshield policies",
+    netFields: "PUT policies on the netshield plugin; relay_dns",
+    resources: "memory_mb and image; shield needs more RAM than a default instance (docs use 1024 MB)",
+    lifecycle: "Scale to zero, snapshots, branching (platform features)",
+    gpu: "Not reviewed in depth",
+    secrets: "Injected at the shield; CA key must never enter the sandbox image",
+    note: "The isolation-plus-egress shape is unusually close to what agent-operator wants: an own-kernel guest and a fail-closed proxy VM in front. Sandboxes: https://unikraft.com/docs/use-cases/sandboxes Shield: https://unikraft.com/docs/features/network-shield Kubernetes: https://unikraft.com/docs/integrations/kubernetes/",
+    href: "https://unikraft.com/docs/features/network-shield",
+  },
+  {
+    id: "peerspan",
+    name: "PeerSpan runtime",
+    place: "self-host",
+    placeLabel: "Self-host runtime (early)",
+    kernel: "own",
+    kernelLabel: "Own kernel",
+    vmm: "libkrun (thin fork peerspan/libkrun)",
+    model: "Lightweight VMs with passt per-guest networking and jailer-style confinement",
+    caveats: "The project says it is early development and not usable yet. Linux x86_64 KVM as root; macOS is planned. Network levels are only none, internet, or internet+lan — no domain allowlist.",
+    fit: "not-yet",
+    fitLabel: "Not yet",
+    selfHost: "Yes, Apache-2.0, Rust; not ready",
+    goApi: "Not documented in the README facts reviewed; Rust/CLI surface",
+    maturity: "early",
+    maturityLabel: "Early; not usable yet",
+    egressDefault: "Chosen level: none, internet, or internet+lan",
+    domainSni: "No domain allowlist",
+    cidr: "No per-domain or general CIDR allowlist; levels only",
+    denyAll: "--network none",
+    secretProxy: "No proxy. --secret mounts in-memory files at /run/secrets (up to 16 × 64 KiB)",
+    k8sNet: "No",
+    runtime: "--cpus, --memory-mib, --io-mibps, --io-iops, --timeout-seconds, --network, --secret, --image, serve-mode --max-*",
+    netFields: "--network none|internet|internet+lan; always blocks host, loopback, link-local including 169.254.169.254, and multicast. passt + nftables per-cgroup, fail-closed",
+    resources: "--cpus, --memory-mib, --io-mibps, --io-iops",
+    lifecycle: "--timeout-seconds; no documented pause/snapshot/fork in the README facts",
+    gpu: "Not in the README facts",
+    secrets: "In-memory /run/secrets; this is in-guest, not proxy injection",
+    note: "Include as a watch item, not a v1 backend. Isolation looks serious (libkrun, passt, fail-closed nftables, Firecracker-jailer-style namespaces, pivot_root, per-run user, tight seccomp), but egress is only three coarse levels and the authors say it is not usable yet. Repo (link resolves): https://github.com/peerspan/runtime Site: https://peerspan.dev Facts above are from the README as verified for this page; do not assume a Kubernetes or Go operator surface.",
+    href: "https://github.com/peerspan/runtime",
+  },
+  {
+    id: "runloop",
+    name: "Runloop",
+    place: "dropped",
+    placeLabel: "Dropped",
+    kernel: "na",
+    kernelLabel: "n/a",
+    vmm: "n/a",
+    model: "Former hosted coding-agent sandbox",
+    caveats: "Shutting down. Do not integrate.",
+    fit: "no",
+    fitLabel: "Do not use",
+    selfHost: "n/a",
+    goApi: "n/a",
+    maturity: "dead",
+    maturityLabel: "Shutting down",
+    egressDefault: "n/a",
+    domainSni: "n/a",
+    cidr: "n/a",
+    denyAll: "n/a",
+    secretProxy: "n/a",
+    k8sNet: "n/a",
+    runtime: "n/a",
+    netFields: "n/a",
+    resources: "n/a",
+    lifecycle: "n/a",
+    gpu: "n/a",
+    secrets: "n/a",
+    note: "Transition support for existing customers ends 13 Nov 2026, 11:59 PM Pacific (12:59 AM on 14 Nov, America/Cambridge_Bay). Do not add a provider. https://docs.runloop.ai/docs/transitions/overview",
+    href: "https://docs.runloop.ai/docs/transitions/overview",
+  },
+  {
+    id: "fc-containerd",
+    name: "firecracker-containerd",
+    place: "dropped",
+    placeLabel: "Dropped",
+    kernel: "own",
+    kernelLabel: "Own kernel (historical)",
+    vmm: "Firecracker",
+    model: "containerd integration for Firecracker microVMs",
+    caveats: "Repository archived and unmaintained as of Nov 2026. Use Kata with Firecracker, Nitro, or E2B Embed instead.",
+    fit: "no",
+    fitLabel: "Do not use",
+    selfHost: "Archived",
+    goApi: "Historical Go project",
+    maturity: "dead",
+    maturityLabel: "Archived",
+    egressDefault: "n/a",
+    domainSni: "n/a",
+    cidr: "n/a",
+    denyAll: "n/a",
+    secretProxy: "n/a",
+    k8sNet: "n/a",
+    runtime: "n/a",
+    netFields: "n/a",
+    resources: "n/a",
+    lifecycle: "n/a",
+    gpu: "n/a",
+    secrets: "n/a",
+    note: "Do not build on firecracker-containerd. The upstream repo is archived. https://github.com/firecracker-microvm/firecracker-containerd/",
+    href: "https://github.com/firecracker-microvm/firecracker-containerd/",
+  },
+];
+
+function kernelTone(k: KernelKind): "success" | "warning" | "danger" | "neutral" {
+  if (k === "own") return "success";
+  if (k === "dead" as KernelKind) return "danger";
+  if (k === "shared" || k === "userspace") return "warning";
+  if (k === "na") return "danger";
+  return "neutral";
+}
+
+function maturityTone(m: Maturity): "success" | "warning" | "danger" | "neutral" {
+  if (m === "mature") return "success";
+  if (m === "dead") return "danger";
+  if (m === "ga-new" || m === "early") return "warning";
+  return "neutral";
+}
+
+function fitTone(f: Fit): "success" | "warning" | "danger" | "neutral" {
+  if (f === "default") return "success";
+  if (f === "no") return "danger";
+  if (f === "not-yet" || f === "later" || f === "building-block") return "warning";
+  return "neutral";
+}
+
+function fitRank(f: Fit): number {
+  if (f === "default") return 0;
+  if (f === "consider") return 1;
+  if (f === "later") return 2;
+  if (f === "building-block") return 3;
+  if (f === "not-yet") return 4;
+  return 5;
+}
+
+function kernelRank(k: KernelKind): number {
+  if (k === "own") return 0;
+  if (k === "depends") return 1;
+  if (k === "userspace") return 2;
+  if (k === "shared") return 3;
+  return 4;
+}
+
+function maturityRank(m: Maturity): number {
+  if (m === "mature") return 0;
+  if (m === "ga-new") return 1;
+  if (m === "early") return 2;
+  return 3;
+}
+
+export default function App() {
+  const [colView, setColView] = useState<ColView>("overview");
+  const [kernelFilter, setKernelFilter] = useState<KernelFilter>("all");
+  const [placeFilter, setPlaceFilter] = useState<PlaceFilter>("all");
+  const [showDropped, setShowDropped] = useState(false);
+  const [ownKernelOnly, setOwnKernelOnly] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("fit");
+  const [noteId, setNoteId] = useState("kata");
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = OPTIONS.filter((o) => {
+      if (!showDropped && o.place === "dropped") return false;
+      if (ownKernelOnly && o.kernel !== "own" && o.kernel !== "depends") return false;
+      if (kernelFilter === "own" && o.kernel !== "own") return false;
+      if (kernelFilter === "not-own" && o.kernel === "own") return false;
+      if (placeFilter === "selfhost" && o.place !== "self-host" && o.selfHost.toLowerCase().startsWith("no")) {
+        if (o.place !== "in-cluster" && o.place !== "orchestrator" && o.place !== "vmm") return false;
+      }
+      if (placeFilter === "selfhost") {
+        const s = o.selfHost.toLowerCase();
+        const ok =
+          o.place === "self-host" ||
+          o.place === "in-cluster" ||
+          o.place === "orchestrator" ||
+          s.includes("yes") ||
+          s.includes("byoc") ||
+          s.includes("embed") ||
+          s.includes("kata-deploy") ||
+          s.includes("on your");
+        if (!ok) return false;
+      }
+      if (placeFilter === "hosted" && o.place !== "hosted") return false;
+      if (placeFilter === "in-cluster" && o.place !== "in-cluster" && o.place !== "orchestrator") return false;
+      if (q && !`${o.name} ${o.vmm} ${o.placeLabel} ${o.note}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    rows.sort((a, b) => {
+      let cmp = 0;
+      if (sortKey === "name") cmp = a.name.localeCompare(b.name);
+      else if (sortKey === "kernel") cmp = kernelRank(a.kernel) - kernelRank(b.kernel) || a.name.localeCompare(b.name);
+      else if (sortKey === "maturity") cmp = maturityRank(a.maturity) - maturityRank(b.maturity) || a.name.localeCompare(b.name);
+      else cmp = fitRank(a.fit) - fitRank(b.fit) || a.name.localeCompare(b.name);
+      return cmp;
+    });
+    return rows;
+  }, [colView, kernelFilter, placeFilter, showDropped, ownKernelOnly, query, sortKey]);
+
+  const noteOptions = OPTIONS.map((o) => ({ value: o.id, label: o.name }));
+  const selectedNote = OPTIONS.find((o) => o.id === noteId) ?? OPTIONS[0];
+
+  const columns =
+    colView === "overview"
+      ? ["Option", "Type", "Kernel", "Fit", "Self-host", "Go API", "Maturity"]
+      : colView === "isolation"
+        ? ["Option", "Kernel", "VMM", "Model", "Caveats"]
+        : colView === "egress"
+          ? ["Option", "Default", "Domain / SNI", "CIDR", "Deny-all", "Secret proxy", "k8s / Cilium"]
+          : ["Option", "Runtime / class", "Network knobs", "Resources", "Lifecycle", "GPU", "Secrets"];
+
+  const tableRows = filtered.map((o) => {
+    if (colView === "overview") {
+      return [
+        o.name,
+        o.placeLabel,
+        <Status tone={kernelTone(o.kernel)}>{o.kernelLabel}</Status>,
+        <Status tone={fitTone(o.fit)}>{o.fitLabel}</Status>,
+        o.selfHost,
+        o.goApi,
+        <Status tone={maturityTone(o.maturity)}>{o.maturityLabel}</Status>,
+      ];
+    }
+    if (colView === "isolation") {
+      return [
+        o.name,
+        <Status tone={kernelTone(o.kernel)}>{o.kernelLabel}</Status>,
+        o.vmm,
+        o.model,
+        o.caveats,
+      ];
+    }
+    if (colView === "egress") {
+      return [o.name, o.egressDefault, o.domainSni, o.cidr, o.denyAll, o.secretProxy, o.k8sNet];
+    }
+    return [o.name, o.runtime, o.netFields, o.resources, o.lifecycle, o.gpu, o.secrets];
+  });
+
+  return (
+    <Page
+      title="agent-operator sandbox options: isolation, egress, CRD knobs"
+      summary="A survey as of 13 Nov 2026 (America/Cambridge_Bay) of sandbox backends for agent-operator, scored on own-kernel isolation, egress control, and the knobs a CRD can actually expose. The recommended policy is own-kernel only and default-deny egress. The formal in-scope list was recorded on the same date."
+      width="wide"
+      sources={[
+        "https://kata-containers.github.io/kata-containers/hypervisors/",
+        "https://github.com/kubernetes-sigs/agent-sandbox/",
+        "https://aws.amazon.com/about-aws/whats-new/2026/11/nitro-sandboxes-eks-ecs-ec2/",
+        "https://docs.aws.amazon.com/eks/latest/userguide/sandboxing.html",
+        "https://docs.e2b.dev/sandbox/internet-access",
+        "https://github.com/e2b-dev/runtime",
+        "https://www.daytona.io/docs/en/isolation",
+        "https://github.com/peerspan/runtime",
+        "https://github.com/peerspan/peerfs",
+        "https://peerspan.dev",
+        "https://github.com/opensandbox-group/OpenSandbox/",
+        "https://github.com/opensandbox-group/fast-sandbox",
+        "https://open-sandbox.ai/architecture/",
+        "https://open-sandbox.ai/deployment/",
+        "https://open-sandbox.ai/sdks/go",
+      ]}
+    >
+      <TableOfContents
+        items={[
+          { label: "In scope", id: "in-scope" },
+          { label: "Design decisions", id: "design-decisions" },
+          { label: "Roadmap and tracked items", id: "roadmap" },
+          { label: "Bitwarden Secrets Manager", id: "bitwarden" },
+          { label: "Recommendation", id: "recommendation" },
+          { label: "Comparison table", id: "comparison" },
+          { label: "Default-deny policy", id: "policy" },
+          { label: "Draft CRD sandbox spec", id: "crd" },
+          { label: "Notes by option", id: "notes" },
+          { label: "OpenSandbox in depth", id: "opensandbox-depth" },
+          { label: "VMMs and libkrun", id: "vmms" },
+          { label: "Adjacent: peerfs and state", id: "adjacent" },
+          { label: "Dropped", id: "dropped" },
+          { label: "Sources", id: "sources" },
+        ]}
+      />
+
+      <Section
+        heading="In scope"
+        id="in-scope"
+        caption="Formal in-scope list for agent-operator, recorded 13 Nov 2026, America/Cambridge_Bay. The comparison table still surveys a wider field; only the items below are in scope to implement."
+      >
+        <Callout tone="info" lead="In-scope backends, recorded 13 Nov 2026.">
+          This is the formal list for agent-operator. Everything else on this page is survey context, not a commitment to ship.
+        </Callout>
+        <NumberedList
+          items={[
+            {
+              text: "Sandbox runtimes: E2B (Firecracker; hosted + Embed self-host; API key E2B_API_KEY), OpenSandbox (Apache-2.0, opensandbox-group/OpenSandbox, Go SDK, pin Kata/kata-fc; Fast Sandbox later).",
+            },
+            {
+              text: "Supporting services: Firecrawl (AGPL core, Go SDK, Helm; self-host Playwright renders only, no actions/screenshots/Interact, those need Fire-engine/Cloud; Alexandria is Cloud-only), browser-use (MIT library, no self-host REST API/Helm/Go client; run in Kata worker, disable default cloud browser).",
+            },
+            {
+              text: "Secrets backends: 1Password Connect + official 1Password Kubernetes Operator (recommended primary: Connect in-cluster, operator supports Connect and service accounts since v1.9.0, 600s poll, AUTO_RESTART; Secrets readable only by controller/gateway namespace; never mounted into Kata pods; service accounts are fallback only: account-wide daily cap (1k Individual, 5k Teams, 50k Business), can't be edited; External Secrets Operator Connect provider is deprecated, don't use). Bitwarden Secrets Manager (in scope as alternative).",
+            },
+          ]}
+        />
+      </Section>
+
+      <Section
+        heading="Design decisions"
+        id="design-decisions"
+        caption="Recorded 13 Nov 2026, America/Cambridge_Bay. These are formal decisions for agent-operator, not survey notes."
+      >
+        <Callout tone="info" lead="Design decisions, 13 Nov 2026.">
+          Bots default to StatefulSets, not ephemeral pods, for now. Ephemeral task-based bots are a later toggle, to be discussed. Storage class is a CRD input: bots are stateful, so each bot gets a PVC (via volumeClaimTemplates) bound to the storageClassName the user passes in.
+        </Callout>
+        <Text>Sketch only — not a committed API.</Text>
+        <CodeBlock>
+          {`# Sketch only — not a committed API
+spec:
+  workload:
+    mode: stateful          # future: ephemeral (task-based bots; later toggle, to be discussed)
+  storage:
+    storageClassName: ""    # user-supplied; each bot PVC is bound to this class
+    size: 20Gi
+    accessModes:
+      - ReadWriteOnce`}
+        </CodeBlock>
+        <Text>
+          Open notes: Kata pods mount PVCs through the guest (virtio-fs or block), so check that the chosen storage class works with the Kata runtime; behavior when no storage class is given (cluster default versus required) is TBD.
+        </Text>
+      </Section>
+
+      <Section
+        heading="Roadmap and tracked items"
+        id="roadmap"
+        caption="Recorded 13 Nov 2026, America/Cambridge_Bay. Tracked work, not committed ship dates."
+      >
+        <Table
+          columns={["Item", "Status", "Reason / notes"]}
+          rows={[
+            [
+              "Self-hosted Claude managed agents support",
+              "Deferred to V2",
+              "Currently private beta, no stable API to target yet. Revisit when a public or stable API ships.",
+            ],
+            [
+              "Ephemeral task-based bots alongside the default StatefulSet mode",
+              "Later toggle, to discuss",
+              "Bots default to StatefulSets for now. This remains an open toggle, not a current implementation target.",
+            ],
+            [
+              "Cursor Agent as an additional agent engine type",
+              "Planned / under research",
+              "Distinct from Grok. Being evaluated as an EngineAdapter option (in-pod CLI vs remote Cloud Agents).",
+            ],
+            [
+              "Platform capability profiles",
+              "Planned",
+              "All platform and CNI options stay in the CRD. Options a platform cannot support are disabled, for example FQDN egress on EKS without Auto Mode or self-installed Cilium.",
+            ],
+          ]}
+        />
+      </Section>
+
+      <Section
+        heading="Bitwarden Secrets Manager"
+        id="bitwarden"
+        caption="In-scope alternative secrets backend. Facts recorded 13 Nov 2026, America/Cambridge_Bay."
+      >
+        <Properties
+          items={[
+            {
+              label: "Auth",
+              value:
+                'Machine accounts (renamed from service accounts in release 2024.4.1) issue access tokens (BWS_ACCESS_TOKEN); scope via projects with read-only ("Can read") for the cluster; no separate API key; token shown once, not stored by Bitwarden; license file is server-side only (enables SM on a self-hosted server), clients just point at the server URL (bwApiUrlOverride / bwIdentityUrlOverride for sm-operator).',
+            },
+            {
+              label: "Rotation",
+              value:
+                "No automatic token rotation; revoke blocks new auth immediately but already-authenticated sessions can keep working up to one hour; default expiry is Never, so set real expiries (e.g. 90-180 days) and rotate by create-new, update, revoke-old.",
+            },
+            {
+              label: "Kubernetes",
+              value:
+                "Official sm-operator v2.1.0 (BitwardenSecret CRD k8s.bitwarden.com/v1 -> native Secret, global refresh default 300s min 180s, no auto-restart so add Reloader); ESO provider needs bitwarden-sdk-server with TLS; no official CSI yet.",
+            },
+            {
+              label: "Cost",
+              value:
+                'Free tier 2 users, 3 projects, 3 machine accounts; Teams $6/user/month with 20 machine accounts; Enterprise $12/user/month with 50 machine accounts and self-hosting via a license file from a cloud-billed org (standard server >= 2023.10.0, not Lite; plans table still says "coming soon", FAQ says available); $1 per extra machine account on paid plans.',
+            },
+            {
+              label: "Gotchas",
+              value:
+                "Undocumented rate limits; SDK under restrictive Bitwarden SDK License; operator LICENSE.txt reads as non-production, needs legal check.",
+            },
+          ]}
+        />
+        <Callout tone="warning" lead="Verdict.">
+          Stay on 1Password Connect + official operator. Bitwarden cloud Teams + sm-operator is the fallback alternative. Self-host Enterprise only with a separate reason.
+        </Callout>
+      </Section>
+
+      <Section heading="Recommendation" id="recommendation">
+        <Callout tone="info" lead="Own kernel, fail-closed network.">
+          Keep Kata (via kubernetes-sigs/agent-sandbox) as the portable default, including bare-metal EKS nodes. Add Nitro Sandboxes as a RuntimeClass only on non-metal Nitro node groups running Kubernetes 1.36+. For remote or in-account Firecracker APIs, prefer E2B (Cloud or Embed) or Lambda MicroVMs. OpenSandbox is the strongest self-host Go API alternative: use it as a lifecycle-API provider on top of Kata or kata-fc, not as a replacement RuntimeClass, and treat Fast Sandbox Firecracker as a later option. Reject shared-kernel defaults such as Daytona containers, gVisor, and OpenSandbox Docker/runc mode. Every provider, in-cluster or remote, should start at deny-all egress with an explicit allowlist, and should inject tool credentials at a proxy whenever the provider can.
+        </Callout>
+        <Text>
+          Simon's two hard constraints change the ranking: kernel isolation and network isolation are now first-class, and network policies have to be part of the design, not a later add-on. Several popular hosted products default to open egress. Several others are own-kernel only if you pin a VM class or a VM runtime. The table below is built so you can filter to own-kernel options and inspect egress knobs before reading the draft CRD.
+        </Text>
+      </Section>
+
+      <Section
+        heading="Comparison table"
+        id="comparison"
+        caption="Research as of 13 Nov 2026, America/Cambridge_Bay. Filters change only what is shown; they are not saved. Vendor cold-start figures are marked as such."
+      >
+        <Segmented<ColView>
+          value={colView}
+          onChange={setColView}
+          options={[
+            { value: "overview", label: "Overview" },
+            { value: "isolation", label: "Isolation" },
+            { value: "egress", label: "Egress" },
+            { value: "knobs", label: "CRD knobs" },
+          ]}
+        />
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
+          <Select<KernelFilter>
+            label="Kernel"
+            value={kernelFilter}
+            onChange={setKernelFilter}
+            options={[
+              { value: "all", label: "All kernels" },
+              { value: "own", label: "Own kernel only" },
+              { value: "not-own", label: "Shared or userspace" },
+            ]}
+          />
+          <Select<PlaceFilter>
+            label="Where it runs"
+            value={placeFilter}
+            onChange={setPlaceFilter}
+            options={[
+              { value: "all", label: "All places" },
+              { value: "in-cluster", label: "In-cluster" },
+              { value: "selfhost", label: "Self-host or on your nodes" },
+              { value: "hosted", label: "Hosted API" },
+            ]}
+          />
+          <Select<SortKey>
+            label="Sort"
+            value={sortKey}
+            onChange={setSortKey}
+            options={[
+              { value: "fit", label: "Fit for agent-operator" },
+              { value: "name", label: "Name" },
+              { value: "kernel", label: "Kernel" },
+              { value: "maturity", label: "Maturity" },
+            ]}
+          />
+          <Input label="Search" value={query} onChange={setQuery} placeholder="Name, VMM, or note" />
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 16, alignItems: "center" }}>
+          <Toggle label="Own-kernel and depends only" value={ownKernelOnly} onChange={setOwnKernelOnly} />
+          <Toggle label="Show dropped options" value={showDropped} onChange={setShowDropped} />
+          <Button
+            label="Reset filters"
+            onClick={() => {
+              setColView("overview");
+              setKernelFilter("all");
+              setPlaceFilter("all");
+              setShowDropped(false);
+              setOwnKernelOnly(false);
+              setQuery("");
+              setSortKey("fit");
+            }}
+          />
+        </div>
+        {filtered.length > 0 ? (
+          <Table columns={columns} rows={tableRows} align={["start", "start", "start", "start", "start", "start", "start"]} />
+        ) : null}
+        {filtered.length === 0 ? (
+          <Text>Nothing matches these filters. Reset them to see the full set again.</Text>
+        ) : null}
+      </Section>
+
+      <Section heading="Default-deny policy" id="policy">
+        <Text>
+          Enforce these rules in the controller, not as documentation. A Bot or Architecture that asks for a disallowed combination should fail admission.
+        </Text>
+        <NumberedList
+          items={[
+            {
+              text: "requireOwnKernel: true. Accept only providers that give the workload its own guest kernel: Kata (any supported VMM), Nitro, Lambda MicroVMs, E2B Cloud or Embed, Daytona VM class, Vercel, Fly Sprites, Unikraft, OpenSandbox's Firecracker runtime, Microsandbox, Flintlock, Edera, PeerSpan (once it is usable), and Northflank CPU microVMs. Reject Daytona container class, gVisor as the isolation boundary, Modal gVisor unless the VM runtime is set, Northflank GPU/gVisor, and OpenSandbox's local Docker mode.",
+            },
+            {
+              text: "defaultEgress: deny-all. No provider may come up with open internet. In-cluster, emit a default-deny NetworkPolicy and a Cilium policy that allows only DNS plus an explicit domain or CIDR allowlist. Remote APIs must be created with deny-all or the equivalent (E2B allowInternetAccess false, Vercel deny-all, Daytona networkBlockAll, Modal block_network, Unikraft shield with no policy, Lambda without an egress connector or a locked-down VPC, PeerSpan --network none until a level is chosen).",
+            },
+            {
+              text: "Allowlists are explicit and prefer domain or SNI where the provider can do it, plus CIDR for everything else. Remember the caveats: Vercel domain rules are SNI-only, Cloudflare allowlists ignore HTTPS until interceptHttps is on, E2B domain filters are for ports 80 and 443, Fly policies are DNS-based and block raw IPs once enabled, and PeerSpan has no domain allowlist at all.",
+            },
+            {
+              text: "Secrets for tools never land in the guest when the provider can inject them at a proxy (E2B, Daytona, Vercel, Cloudflare, Fly Connectors, Unikraft shield, OpenSandbox vault, Northflank egress, Prime headers, Microsandbox host-bound secrets). Provider API keys and AWS roles come only from 1Password-backed secret refs. Nitro confidential mode can additionally gate KMS on attestation.",
+            },
+            {
+              text: "In-cluster remains first. agent-sandbox is the lifecycle control plane. Kata stays the default RuntimeClass so bare-metal nodes keep working. Nitro is an additional RuntimeClass, not a replacement, until those node groups exist. Edera is the interesting non-AWS, no-bare-metal own-kernel alternative.",
+            },
+          ]}
+        />
+      </Section>
+
+      <Section heading="Draft CRD sandbox spec" id="crd" caption="Union of knobs. Comments note which providers honor each field. This is a draft for review, not a committed API.">
+        <Text>
+          Put this on Architecture, with Bot-level overrides. It sits beside EngineAdapter rather than inside it: the engine decides what runs, the sandbox provider decides where untrusted code is isolated.
+        </Text>
+        <CodeBlock maxHeight={640}>
+          {`# Draft only — agents.kaseonedge.dev/v1alpha1 Architecture or Bot
+spec:
+  sandbox:
+    # Controller policy (admission), not a vendor flag
+    requireOwnKernel: true
+    defaultEgress: deny-all          # deny-all | allowlist | allow-all (allow-all should fail admission)
+
+    # Provider identity
+    provider: kata                   # kata | nitro | lambda-microvms | e2b | e2b-embed
+                                     # | daytona | modal | prime | cloudflare | vercel
+                                     # | fly-sprites | northflank | edera | opensandbox
+                                     # | microsandbox | unikraft | flintlock | peerspan
+                                     # gvisor is allowed only if requireOwnKernel is false
+
+    isolation:
+      runtimeClassName: kata         # kata | kata-clh | kata-fc | kata-qemu
+                                     # | isolated-sandbox | confidential-sandbox | edera | gvisor
+      vmm: cloud-hypervisor          # qemu | cloud-hypervisor | firecracker | dragonball | libkrun | xen
+                                     # Honor: Kata, Flintlock (fc|clh), PeerSpan/Microsandbox (libkrun),
+                                     # Edera (xen|kvm), Nitro/Lambda/E2B (firecracker, fixed)
+      mode: isolated                 # isolated | confidential   (Nitro only)
+      class: vm                      # vm | container            (Daytona: must be vm)
+      modalRuntime: vm               # gvisor | vm               (Modal: must be vm if requireOwnKernel)
+
+    network:
+      egress: deny-all               # deny-all | allowlist | allow-all
+      allowDomains:                  # E2B, Daytona, Modal, Vercel (SNI), Cloudflare,
+        - github.com                 #   Cilium FQDN, Unikraft shield, OpenSandbox, Microsandbox,
+        - "*.npmjs.org"              #   Prime, Northflank, Fly (DNS)
+      allowCIDRs: []                 # E2B, Daytona, Modal, Vercel, NetworkPolicy, Unikraft, Microsandbox
+      denyCIDRs:                     # Vercel deniedCIDRs; always include link-local/metadata where needed
+        - 169.254.169.254/32
+      interceptTLS: true             # Cloudflare, Microsandbox, Unikraft, E2B transforms
+      secretInjection: true          # honor or fail if the provider cannot and a secret is required
+      # In-cluster: controller also emits NetworkPolicy + CiliumNetworkPolicy
+      # PeerSpan maps only to: none | internet | internet+lan (no domain list)
+      # Nitro may also set: sandbox.amazonaws.com/network-isolated: "true"
+      # Lambda maps deny-all to no egress connector, allowlist to a locked-down VPC connector
+
+    resources:
+      cpu: "2"
+      memory: 4Gi
+      disk: 20Gi
+      gpu: "0"                       # Modal, Daytona GPU class, Northflank (gVisor), Prime (not yet)
+      ioMibps: null                  # PeerSpan --io-mibps
+      ioIops: null                   # PeerSpan --io-iops
+
+    lifecycle:
+      timeoutSeconds: 3600           # almost all hosted APIs; PeerSpan --timeout-seconds
+      idleSeconds: 900
+      onIdle: pause                  # pause | stop | delete   (not Nitro, not all containers)
+      snapshot: false                # E2B, Daytona, Lambda, Modal, Vercel, Unikraft, OpenSandbox (Docker/BatchSandbox; Fast Path checkpoints)
+      fork: false                    # Daytona VM, Prime, Unikraft where offered (OpenSandbox fork API not found)
+
+    credentialsRef:                  # 1Password-backed Secret; never inline values
+      secretName: sandbox-provider
+      key: api-key                   # E2B_API_KEY, DAYTONA_API_KEY, or AWS IRSA role annotation instead`}
+        </CodeBlock>
+        <Text>
+          Mapping rule: if a provider cannot honor requireOwnKernel or defaultEgress, the reconcile should error rather than silently open the network or fall back to a shared kernel. PeerSpan can be admitted only for egress: deny-all or the coarse internet / internet+lan levels, and only after the project is actually usable.
+        </Text>
+      </Section>
+
+      <Section heading="Notes by option" id="notes">
+        <Select
+          label="Option"
+          value={noteId}
+          onChange={setNoteId}
+          options={noteOptions}
+        />
+        <Properties
+          items={[
+            { label: "Type", value: selectedNote.placeLabel },
+            {
+              label: "Kernel",
+              value: <Status tone={kernelTone(selectedNote.kernel)}>{selectedNote.kernelLabel}</Status>,
+            },
+            {
+              label: "Fit",
+              value: <Status tone={fitTone(selectedNote.fit)}>{selectedNote.fitLabel}</Status>,
+            },
+            {
+              label: "Maturity",
+              value: <Status tone={maturityTone(selectedNote.maturity)}>{selectedNote.maturityLabel}</Status>,
+            },
+            { label: "Source", value: selectedNote.href },
+          ]}
+        />
+        <Text>{selectedNote.note}</Text>
+      </Section>
+
+      <Section
+        heading="OpenSandbox in depth"
+        id="opensandbox-depth"
+        caption="Primary-source review, 13 Nov 2026, America/Cambridge_Bay. Canonical repo is opensandbox-group/OpenSandbox (Apache-2.0). github.com/alibaba/OpenSandbox redirects there. github.com/containers/OpenSandbox returns 404 and does not redirect."
+      >
+        <Callout tone="info" lead="Plug in as a lifecycle API, not as a new RuntimeClass.">
+          The fit for agent-operator is a SandboxProvider that talks to the official Go SDK. Isolation still comes from Kata (or from Fast Sandbox Firecracker). Do not treat the platform as a drop-in replacement for runtimeClassName.
+        </Callout>
+        <Text>
+          OpenSandbox is a self-host sandbox platform: client SDKs and an osb CLI, OpenAPI contracts under specs/, a FastAPI lifecycle server authenticated with OPEN-SANDBOX-API-KEY, Docker or Kubernetes backends, an in-sandbox execd daemon, and an egress plus credential plane. No official hosted cloud product was found in the docs reviewed. Latest platform tag is release-1.2.1. The Go SDK is v1.2.1 at module github.com/alibaba/OpenSandbox/sdks/sandbox/go (the import path was kept after the org move), timestamped 12 Nov 2026, 5:33 PM America/Cambridge_Bay (2026-11-13T00:33:12Z). Approximate GitHub stats on the check date: 17,277 stars from the repository page JSON, and ~17k stars, 1.6k forks, and 175 contributors from shields.io. Helm charts live in-repo under manifests/charts (base CRDs, controller, server, required ingress-gateway, optional fast-sandbox and node-agent). The server chart defaults to one replica; general multi-replica HA is not supported yet. The security policy uses private GitHub advisories, supports only the latest release and main, and signs releases with Sigstore and cosign attestations.
+        </Text>
+        <Text>
+          Kubernetes has two data planes behind runtime.type = kubernetes. Requests with image or snapshotId go to KubernetesSandboxService, which uses workload_provider batchsandbox (the default: BatchSandbox, Pool, and SandboxSnapshot CRDs in sandbox.opensandbox.io) or agent-sandbox (kubernetes-sigs/agent-sandbox). This path can set a RuntimeClass through [secure_runtime]: kata (QEMU, the documented default), firecracker (Kata with k8s_runtime_class kata-fc), or gvisor. Official docs say Firecracker is not a CRI and should be used via kata-fc, not firecracker-containerd. Requests with templateId go to FastSandboxService (sandbox IDs prefixed fsb-), which talks gRPC FastPath v2 to the separate Apache-2.0 repository opensandbox-group/fast-sandbox (sandbox.fast.io CRDs, Fastlets, and a runtime-agent DaemonSet). That path boots Firecracker microVMs, with default assets at Firecracker v1.16.1, inside privileged Fastlet pods that receive /dev/kvm. Node gates include kernel 5.10 or newer, cgroup v2, /dev/net/tun, XFS reflink on the state root, and about 10 GiB free disk plus 2 GiB free memory. The Firecracker architecture page does not mention Firecracker's jailer, so jailer use is unverified. Warm capacity is Pool pods on the container path, or pre-warmed Fastlets plus DART peer-to-peer artifact delivery on the Fast path. The current server adapter rejects volume mounts and the credentialProxy.enabled create flag on Fast Sandbox.
+        </Text>
+        <Text>
+          Lifecycle endpoints include create, get, list, delete, pause, resume, renew-expiration, port endpoints, snapshots, and templates. timeout on create is optional and may be omitted to disable automatic expiry; template creates require a timeout. Command, file, PTY, and Jupyter traffic goes to execd after endpoint resolution, not through the lifecycle server. Pause means different things by backend: Docker pauses the container; BatchSandbox commits a rootfs image, or QEMU vmstate, and can release the pod; Fast Sandbox delegates checkpoints to FastPath. Idle auto-pause and wake-on-access are Fast Sandbox only. Egress is attached only when the create request includes networkPolicy. Enforcement is a sidecar, or one shared egress process per Fastlet: DNS filtering, optional dns+nft default-deny with leased resolved IPs, FQDN and wildcard rules, CIDR and IP rules, optional TCP port rules, and platform deny.always or allow.always overlays. Sidecar startup is fail-closed. Credential Vault needs dns+nft plus TLS intercept so secrets stay out of the guest. OpenSandbox does not generate Kubernetes NetworkPolicy or Cilium objects (OSEP-0001 rejected that approach). Service-mesh sidecars in the same pod are unsupported. gVisor cannot run the egress sidecar because it lacks an iptables nat table. Cluster Cilium policy can still wrap BatchSandbox or Kata pods as defense in depth; it cannot be per-VM when many microVMs share one Fastlet pod.
+        </Text>
+        <Text>
+          Recommended integration: keep Kata plus agent-sandbox as the default isolator, and add provider opensandbox as an API backend. For own-kernel isolation plus Cilium, create sandboxes on the Kubernetes container path with runtimeClassName kata or kata-fc, networkPolicy.defaultAction deny, dns+nft, and credentialProxy enabled. Store the server API key in a 1Password-backed Secret and never inline vault values in the CRD. Fast Sandbox is the closer E2B analogue — Firecracker, templates, snapshots, and density — but it is a second control plane, runs privileged Fastlets, and is weaker on per-sandbox Cilium and on secret injection; treat it as a later option unless those gaps close. Compared with E2B Cloud or Embed: both can use Firecracker, but E2B is always a microVM and has a hosted product, while OpenSandbox is self-host only and is own-kernel only if you pin Kata or Fast Sandbox. OpenSandbox has the official Go SDK that E2B still lacks. Compared with Kata alone: OpenSandbox adds the lifecycle API, execd, egress, vault, pools, and snapshots; it does not replace the RuntimeClass.
+        </Text>
+        <LinkCards
+          links={[
+            { title: "OpenSandbox repository", href: "https://github.com/opensandbox-group/OpenSandbox/", site: "github.com" },
+            { title: "Architecture overview", href: "https://open-sandbox.ai/architecture/", site: "open-sandbox.ai" },
+            { title: "Fast Sandbox Firecracker", href: "https://open-sandbox.ai/architecture/fast-sandbox/firecracker", site: "open-sandbox.ai" },
+            { title: "Kubernetes controller", href: "https://open-sandbox.ai/architecture/control-plane/operator", site: "open-sandbox.ai" },
+            { title: "Kubernetes deployment / Helm", href: "https://open-sandbox.ai/deployment/", site: "open-sandbox.ai" },
+            { title: "Go SDK", href: "https://open-sandbox.ai/sdks/go", site: "open-sandbox.ai" },
+            { title: "fast-sandbox runtime repo", href: "https://github.com/opensandbox-group/fast-sandbox", site: "github.com" },
+            { title: "SECURITY.md", href: "https://github.com/opensandbox-group/OpenSandbox/blob/main/SECURITY.md", site: "github.com" },
+          ]}
+        />
+      </Section>
+
+      <Section heading="VMMs and libkrun" id="vmms">
+        <Text>
+          These are isolation engines, not complete agent-operator backends, except where a product already wraps them. Kata can select among several. Microsandbox and PeerSpan sit on libkrun rather than Firecracker.
+        </Text>
+        <Table
+          columns={["VMM", "Used by", "Own kernel", "Notes"]}
+          rows={[
+            [
+              "QEMU",
+              "Kata (GPU, TDX, SEV-SNP)",
+              <Status tone="success">Yes</Status>,
+              "Broadest device and confidential-computing support in Kata docs",
+            ],
+            [
+              "Cloud Hypervisor",
+              "Kata, Flintlock, Northflank CPU sandboxes",
+              <Status tone="success">Yes</Status>,
+              "Rust VMM; virtio-fs, VFIO, hotplug, live migration in the upstream project",
+            ],
+            [
+              "Firecracker",
+              "Kata, Nitro, Lambda MicroVMs, E2B, Vercel, Fly, OpenSandbox (k8s), Unikraft",
+              <Status tone="success">Yes</Status>,
+              "Minimal microVM. Kata needs devmapper. firecracker-containerd is archived; do not use it.",
+            ],
+            [
+              "Dragonball",
+              "Kata",
+              <Status tone="success">Yes</Status>,
+              "In-process VMM in the Kata shim, so no separate hypervisor process",
+            ],
+            [
+              "StratoVirt",
+              "Kata",
+              <Status tone="success">Yes</Status>,
+              "Listed in official Kata hypervisor docs; not evaluated in depth here",
+            ],
+            [
+              "libkrun",
+              "Microsandbox; PeerSpan (thin fork peerspan/libkrun)",
+              <Status tone="success">Yes</Status>,
+              "KVM (and other HV) library that boots a guest kernel next to the host process. Not a sandbox product by itself. Pair with a policy layer (Microsandbox) or, later, PeerSpan.",
+            ],
+            [
+              "Nitro hypervisor",
+              "AWS Nitro Sandboxes",
+              <Status tone="success">Yes</Status>,
+              "Firecracker is the only supported VMM today; parent must have Nitro Enclaves enabled",
+            ],
+            [
+              "Edera (Xen, KVM EA)",
+              "Edera zones",
+              <Status tone="success">Yes</Status>,
+              "Type-1 hypervisor; Xen is the production backend",
+            ],
+          ]}
+        />
+      </Section>
+
+      <Section heading="Adjacent: peerfs and state" id="adjacent">
+        <Text>
+          Some pieces are not sandbox providers. They still matter to the same design, because a Bot needs a workspace and a lifecycle, not only a kernel.
+        </Text>
+        <Properties
+          items={[
+            { label: "peerfs", value: "https://github.com/peerspan/peerfs" },
+            { label: "License", value: "Apache-2.0, Rust" },
+            { label: "Role", value: "Forkable agent workspace / state layer, not a sandbox" },
+            { label: "Status", value: <Status tone="warning">Early, single-host</Status> },
+          ]}
+        />
+        <NumberedList
+          items={[
+            "Content-addressed with BLAKE3 and FastCDC. Per-tool-call snapshots, branches, three-way merge, and P2P push/pull.",
+            "Path classes are source, derived, and secret. Secrets are never committed or replicated.",
+            "Served with vhost-user-fs into libkrun, QEMU, Cloud Hypervisor, and crosvm. Not Firecracker yet, so it does not plug straight into Nitro, E2B, or Kata-on-Firecracker today.",
+            "Includes a Claude Code PostToolUse hook. Facts are from the README as verified for this page.",
+            "Site: https://peerspan.dev",
+          ]}
+        />
+        <Text>
+          kubernetes-sigs/agent-sandbox belongs in the comparison table as the in-cluster orchestrator, but the same idea applies: it does not isolate by itself. Docker Sandboxes (local microVMs with an sbx CLI) and Amazon Bedrock AgentCore Code Interpreter (a narrower Python/JS/TS interpreter, not a general engine sandbox) were looked at and left out of the provider list. AgentCore docs: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/code-interpreter-tool.html
+        </Text>
+      </Section>
+
+      <Section heading="Dropped" id="dropped">
+        <Text>
+          Two projects should not be wired into agent-operator.
+        </Text>
+        <NumberedList
+          items={[
+            "Runloop: transition support ends 13 Nov 2026, 11:59 PM Pacific (12:59 AM on 14 Nov, America/Cambridge_Bay). https://docs.runloop.ai/docs/transitions/overview",
+            "firecracker-containerd: archived and unmaintained as of Nov 2026. https://github.com/firecracker-microvm/firecracker-containerd/",
+          ]}
+        />
+      </Section>
+
+      <Section heading="Sources" id="sources">
+        <Text>
+          Official or primary pages used for this survey. Secondary comparison articles informed the shortlist but were not treated as authority for knobs or limits.
+        </Text>
+        <LinkCards
+          links={[
+            { title: "Kata hypervisors", href: "https://kata-containers.github.io/kata-containers/hypervisors/", site: "kata-containers.github.io" },
+            { title: "Cilium and Kata", href: "https://docs.cilium.io/en/stable/network/kubernetes/kata/", site: "docs.cilium.io" },
+            { title: "kubernetes-sigs/agent-sandbox", href: "https://github.com/kubernetes-sigs/agent-sandbox/", site: "github.com" },
+            { title: "Nitro Sandboxes launch", href: "https://aws.amazon.com/about-aws/whats-new/2026/11/nitro-sandboxes-eks-ecs-ec2/", site: "aws.amazon.com", date: "9 Nov 2026" },
+            { title: "EKS isolated and confidential pods", href: "https://docs.aws.amazon.com/eks/latest/userguide/sandboxing.html", site: "docs.aws.amazon.com" },
+            { title: "Nitro Sandboxes limits", href: "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html", site: "docs.aws.amazon.com" },
+            { title: "Lambda MicroVMs announcement", href: "https://aws.amazon.com/blogs/aws/run-isolated-sandboxes-with-full-lifecycle-control-aws-lambda-introduces-microvms/", site: "aws.amazon.com", date: "22 Jun 2026" },
+            { title: "Lambda MicroVMs networking", href: "https://docs.aws.amazon.com/lambda/latest/dg/microvms-networking.html", site: "docs.aws.amazon.com" },
+            { title: "E2B internet access", href: "https://docs.e2b.dev/sandbox/internet-access", site: "docs.e2b.dev" },
+            { title: "E2B runtime / Embed", href: "https://github.com/e2b-dev/runtime", site: "github.com" },
+            { title: "Daytona isolation", href: "https://www.daytona.io/docs/en/isolation", site: "daytona.io" },
+            { title: "Modal sandbox networking", href: "https://modal.com/docs/guide/sandbox-networking.md", site: "modal.com" },
+            { title: "Prime Intellect sandboxes", href: "https://docs.primeintellect.ai/sandboxes/overview", site: "docs.primeintellect.ai" },
+            { title: "Cloudflare sandbox network", href: "https://developers.cloudflare.com/sandbox/network/", site: "developers.cloudflare.com" },
+            { title: "Vercel sandbox firewall", href: "https://vercel.com/docs/sandbox/concepts/firewall", site: "vercel.com" },
+            { title: "Fly Sprite networking", href: "https://docs.fly.io/sprites/concepts/networking", site: "docs.fly.io" },
+            { title: "Northflank sandboxes", href: "https://northflank.com/product/sandboxes", site: "northflank.com" },
+            { title: "gVisor networking", href: "https://gvisor.dev/docs/user_guide/networking/", site: "gvisor.dev" },
+            { title: "Edera + Agent Sandbox", href: "https://docs.edera.dev/guides/deployment/agent-sandbox/", site: "docs.edera.dev" },
+            { title: "OpenSandbox", href: "https://github.com/opensandbox-group/OpenSandbox/", site: "github.com" },
+            { title: "OpenSandbox architecture", href: "https://open-sandbox.ai/architecture/", site: "open-sandbox.ai" },
+            { title: "OpenSandbox Go SDK", href: "https://open-sandbox.ai/sdks/go", site: "open-sandbox.ai" },
+            { title: "OpenSandbox Kubernetes deploy", href: "https://open-sandbox.ai/deployment/", site: "open-sandbox.ai" },
+            { title: "fast-sandbox", href: "https://github.com/opensandbox-group/fast-sandbox", site: "github.com" },
+            { title: "Microsandbox networking", href: "https://docs.microsandbox.dev/networking/overview", site: "docs.microsandbox.dev" },
+            { title: "Flintlock", href: "https://flintlock.liquidmetal.dev/", site: "flintlock.liquidmetal.dev" },
+            { title: "Unikraft network shield", href: "https://unikraft.com/docs/features/network-shield", site: "unikraft.com" },
+            { title: "PeerSpan runtime", href: "https://github.com/peerspan/runtime", site: "github.com" },
+            { title: "peerfs", href: "https://github.com/peerspan/peerfs", site: "github.com" },
+            { title: "peerspan.dev", href: "https://peerspan.dev", site: "peerspan.dev" },
+            { title: "Runloop transition", href: "https://docs.runloop.ai/docs/transitions/overview", site: "docs.runloop.ai" },
+          ]}
+        />
+      </Section>
+      <BackToTop />
+    </Page>
+  );
+}
+
+
+</cursor_untrusted_data_1337>
