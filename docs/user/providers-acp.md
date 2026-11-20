@@ -76,6 +76,20 @@ If an agent cannot complete its advertised flow remotely, its CLI remains availa
 server. For example, Codex supports `codex login --device-auth`, and Grok Build supports
 `grok login --device-auth`.
 
+## OpenClaw Gateway credentials
+
+On a macOS environment, open **Settings → Providers → OpenClaw → Gateway credentials**.
+For OpenRouter or Baseten, check Keychain status, then enter a key or choose a configured
+1Password source to import it once. After import, the credential lives in the environment's
+macOS Keychain. The Gateway resolves the staged reference under the environment’s macOS account.
+
+**Not configured in T3** means there is no staged credential for that provider. The Gateway
+can have its own Baseten configuration while this field is empty.
+
+The reference ID identifies a staged credential. Gateway configuration and provider
+verification require a separate cutover. Keep any existing Gateway reference during that
+cutover so you can restore it if the staged reference fails.
+
 ## Models and options
 
 The model picker lists the models the agent reports. If the agent reports none, or hides some, add

@@ -19,6 +19,7 @@ import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
 import {
   isProviderDriverKind,
+  isOpenClawProviderInstance,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
@@ -44,6 +45,7 @@ import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
+import { OpenClawCredentialsSection } from "./OpenClawCredentialsSection";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -1359,6 +1361,15 @@ export function ProviderInstanceCard({
         >
           {runtimeFields}
         </SettingsSection>
+      ) : null}
+
+      {environmentId !== undefined && isOpenClawProviderInstance(instanceId, instance) ? (
+        <OpenClawCredentialsSection
+          environmentId={environmentId}
+          instanceId={instanceId}
+          secretSources={secretSources}
+          readOnly={readOnly || instanceLocks?.wholeEnvironment === true}
+        />
       ) : null}
 
       <SettingsSection
