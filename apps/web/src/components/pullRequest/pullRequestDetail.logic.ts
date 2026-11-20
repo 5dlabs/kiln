@@ -29,6 +29,7 @@ import {
   type PullRequestContextMetadata,
   type PullRequestDetailView,
   type PullRequestMergeability,
+  type PullRequestPipeline,
   type PullRequestReaction,
   type PullRequestMergeMethod,
   type PullRequestRef,
@@ -255,11 +256,13 @@ export function pullRequestHandoffLabels(inThisThread: boolean) {
         fixFinding: "Fix",
         fixCheck: "Fix in this thread",
         fixFindings: "Fix findings in this thread",
+        fixComments: "Fix comments in this thread",
       }
     : {
         fixFinding: "Fix in a thread",
         fixCheck: "Fix",
         fixFindings: "Fix findings in a thread",
+        fixComments: "Fix comments in a thread",
       };
 }
 
@@ -328,6 +331,58 @@ export function classifyPullRequestChecks(
     return "pending";
   }
   return "passing";
+}
+
+const FAILED_CHECK_STATUSES: ReadonlySet<PullRequestCheck["status"]> = new Set([
+  "failure",
+  "cancelled",
+]);
+
+// Gates about review rather than CI; every other gate is a CI result, whatever the host names it.
+const NON_CI_GATES: ReadonlySet<string> = new Set(["approvals", "findings", "up_to_date"]);
+
+/**
+ * The CI failures the Checks tab can hand to an agent: failing checks, the failed jobs of failed
+ * builds (or the build when it lists none), and failed CI gates such as the base branch's checks.
+ */
+export function failingCiChecks(detail: {
+  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly pipeline?: PullRequestPipeline | undefined;
+}): ReadonlyArray<PullRequestCheck> {
+  const found = new Map<string, PullRequestCheck>();
+  const add = (check: PullRequestCheck) => {
+    if (!found.has(check.name)) found.set(check.name, check);
+  };
+  for (const check of detail.checks) {
+    if (FAILED_CHECK_STATUSES.has(check.status)) add(check);
+  }
+  for (const build of detail.pipeline?.builds ?? []) {
+    if (!FAILED_CHECK_STATUSES.has(build.status)) continue;
+    const jobs = build.jobs.filter((job) => FAILED_CHECK_STATUSES.has(job.status));
+    if (jobs.length === 0) {
+      add({ name: build.name, status: build.status, description: build.system, url: build.url });
+      continue;
+    }
+    for (const job of jobs) {
+      add({
+        name: `${build.name} › ${job.name}`,
+        status: job.status,
+        description: build.system,
+        url: job.url ?? build.url,
+      });
+    }
+  }
+  for (const gate of detail.pipeline?.gates ?? []) {
+    if (gate.state !== "failed" || NON_CI_GATES.has(gate.key)) continue;
+    const words = gate.key.replaceAll("_", " ").trim();
+    add({
+      name: words.charAt(0).toUpperCase() + words.slice(1),
+      status: "failure",
+      description: gate.detail,
+      url: null,
+    });
+  }
+  return [...found.values()];
 }
 
 export function describePullRequestChecks(checks: ReadonlyArray<PullRequestCheck>): string {
@@ -1010,6 +1065,61 @@ export function appendHandoff(
   };
 }
 
+/**
+ * The review comments "Fix comments" hands to an agent: unresolved threads on a file, review
+ * comments, and unresolved threads on the whole change (as review comments, since they name no
+ * file). Empty when there is nothing to fix, so the button can hide.
+ */
+export function commentsToFix(detail: {
+  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+  readonly overviewThreads?: ReadonlyArray<PullRequestConversationThread> | undefined;
+  readonly comments: ReadonlyArray<PullRequestComment>;
+}): {
+  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+  readonly comments: ReadonlyArray<PullRequestComment>;
+} {
+  const hasText = (thread: PullRequestConversationThread) =>
+    !thread.isResolved && thread.comments.some((comment) => comment.body.trim().length > 0);
+  const reviewThreads = detail.reviewThreads.filter(hasText);
+  const overview = (detail.overviewThreads ?? []).filter(hasText).flatMap((thread) => {
+    const [first] = thread.comments;
+    if (first === undefined) return [];
+    return [
+      {
+        id: first.id,
+        kind: "review-comment" as const,
+        author: first.author,
+        body: thread.comments.map((comment) => comment.body).join("\n\n"),
+        createdAt: first.createdAt,
+        url: first.url,
+        path: null,
+        reviewState: null,
+      },
+    ];
+  });
+  const reviewComments = detail.comments.filter(
+    (comment) =>
+      (comment.kind === "review" || comment.kind === "review-comment") &&
+      comment.body.trim().length > 0,
+  );
+  return { reviewThreads, comments: [...reviewComments, ...overview] };
+}
+
+/** A change with failing checks, conflicts or open review comments, which its row flags. */
+export function pullRequestNeedsAttention(entry: {
+  readonly state: PullRequestState;
+  readonly checksState?: ContractPullRequestChecksState | undefined;
+  readonly mergeability: PullRequestMergeability;
+  readonly unresolvedCommentCount?: number | undefined;
+}): boolean {
+  return (
+    entry.state === "open" &&
+    (entry.checksState === "failing" ||
+      entry.mergeability === "conflicting" ||
+      (entry.unresolvedCommentCount ?? 0) > 0)
+  );
+}
+
 /** Review bodies and check output are attacker-controlled on public repositories. */
 export function buildFixFindingsHandoff(input: {
   readonly number: number;
@@ -1617,4 +1727,52 @@ export function resolveDisplayedPullRequestDetail(input: {
   return link !== undefined && (link.authority ?? link.host) === input.reference.host.toLowerCase()
     ? input.cached
     : null;
+}
+
+/**
+ * One task for everything a change needs: its conflicts first, since checks and comments are
+ * judged on the merged result, then failing CI and every unresolved review comment.
+ */
+export function buildFixAllHandoff(
+  detail: Pick<
+    PullRequestDetailView,
+    | "number"
+    | "title"
+    | "url"
+    | "headBranch"
+    | "baseBranch"
+    | "state"
+    | "isDraft"
+    | "mergeability"
+    | "commentsTruncated"
+    | "reviewThreads"
+    | "overviewThreads"
+    | "comments"
+    | "checks"
+    | "pipeline"
+  >,
+  inThisThread: boolean,
+): FixFindingsHandoff {
+  const findings = buildFixFindingsHandoff({
+    number: detail.number,
+    title: detail.title,
+    url: detail.url,
+    headBranch: detail.headBranch,
+    baseBranch: detail.baseBranch,
+    state: detail.state,
+    isDraft: detail.isDraft,
+    ...commentsToFix(detail),
+    checks: failingCiChecks(detail),
+    commentsTruncated: detail.commentsTruncated,
+    inThisThread,
+  });
+  if (detail.mergeability !== "conflicting") return findings;
+  const conflicts = buildResolveConflictsPrompt({
+    number: detail.number,
+    url: detail.url,
+    headBranch: detail.headBranch,
+    baseBranch: detail.baseBranch,
+    inThisThread,
+  });
+  return { ...findings, prompt: `${conflicts}\n\nThen:\n\n${findings.prompt}` };
 }

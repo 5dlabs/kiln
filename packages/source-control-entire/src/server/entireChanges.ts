@@ -13,6 +13,7 @@ import {
   type PullRequestComment,
   type PullRequestCommit,
   type PullRequestOverviewThread,
+  type PullRequestReviewThread,
   type PullRequestPipeline,
   type PullRequestState,
   type PullRequestViewerPermissions,
@@ -266,12 +267,33 @@ const MessageFields = {
   identity: optional(IdentitySchema),
 };
 
+/** An agent review finding: its recommendation, how sure the agent is, and where it applies. */
+const ReviewCommentSchema = Schema.Struct({
+  id: optional(Schema.String),
+  body: optional(Schema.String),
+  severity: optional(Schema.String),
+  confidence: optional(Schema.Number),
+  status: optional(Schema.String),
+  stale_outcome: optional(Schema.String),
+  actor_display_name: optional(Schema.String),
+  created_at: optional(Schema.String),
+  location: optional(
+    Schema.Struct({
+      file_path: optional(Schema.String),
+      start_line: optional(Schema.Number),
+      end_line: optional(Schema.Number),
+    }),
+  ),
+});
+
 /** `TrailDiscussionsListResponseBody`, read with its messages. */
 export const EntireDiscussionListSchema = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({
       id: Schema.String,
       resolved: Schema.Boolean,
+      created_at: optional(Schema.String),
+      review_comment: optional(Schema.NullOr(ReviewCommentSchema)),
       message_count: optional(Schema.Number),
       messages: optional(
         Schema.Array(
@@ -705,13 +727,58 @@ export function entireCommits(
     .toSorted((left, right) => left.committedDate.localeCompare(right.committedDate));
 }
 
-/** A discussion is a thread on the whole change: its opening message, then every reply. */
-export function entireOverviewThreads(
-  discussions: typeof EntireDiscussionListSchema.Type,
-  changeUrl: string,
-): ReadonlyArray<PullRequestOverviewThread> {
-  return discussions.items.flatMap((discussion): ReadonlyArray<PullRequestOverviewThread> => {
-    const comments = (discussion.messages ?? []).flatMap((message) =>
+type EntireDiscussion = (typeof EntireDiscussionListSchema.Type)["items"][number];
+
+// Sorts a comment with no date first instead of leaving its order undefined.
+const EPOCH = "1970-01-01T00:00:00.000Z";
+
+// Statuses Entire's agent review uses to close a finding. Any other status, including one this
+// list does not know yet, leaves it open so it is shown and can be fixed.
+const FINDING_CLOSED: ReadonlySet<string> = new Set([
+  "resolved",
+  "dismissed",
+  "fixed",
+  "no_longer_applies",
+  "decided_by_person",
+]);
+
+/** A finding's recommendation, led by its severity and confidence so a reader can weigh it. */
+function findingBody(finding: NonNullable<EntireDiscussion["review_comment"]>): string {
+  const severity = finding.severity?.trim();
+  const confidence =
+    typeof finding.confidence === "number"
+      ? `${Math.round(finding.confidence * 100)}% confidence`
+      : null;
+  const lead = [severity ? `**${severity}** severity` : null, confidence]
+    .filter((part) => part !== null)
+    .join(" · ");
+  const body = finding.body ?? "";
+  return lead.length === 0 ? body : `${lead}\n\n${body}`;
+}
+
+/** The finding that opens a discussion, if any, then every message and reply. */
+function discussionComments(discussion: EntireDiscussion, changeUrl: string) {
+  const finding = discussion.review_comment;
+  const opening =
+    finding && finding.body?.trim()
+      ? [
+          {
+            id: finding.id?.trim() || `${discussion.id}:finding`,
+            // Not flagged as a bot: findings are the review itself, which the bot filter would hide.
+            author: {
+              login: finding.actor_display_name?.trim() || "Entire review",
+              name: null,
+              avatarUrl: null,
+            },
+            body: findingBody(finding),
+            createdAt: finding.created_at ?? discussion.created_at ?? EPOCH,
+            url: changeUrl,
+          },
+        ]
+      : [];
+  return [
+    ...opening,
+    ...(discussion.messages ?? []).flatMap((message) =>
       [message, ...(message.replies ?? [])].map((entry) => {
         const login = entry.author?.trim();
         return {
@@ -722,7 +789,53 @@ export function entireOverviewThreads(
           url: changeUrl,
         };
       }),
-    );
+    ),
+  ];
+}
+
+function findingClosed(discussion: EntireDiscussion): boolean {
+  const status = discussion.review_comment?.status?.trim();
+  return status !== undefined && FINDING_CLOSED.has(status);
+}
+
+/** A finding the agent closed counts as resolved, as does a resolved discussion. */
+function discussionResolved(discussion: EntireDiscussion): boolean {
+  return discussion.resolved || findingClosed(discussion);
+}
+
+function findingPath(discussion: EntireDiscussion): string | null {
+  return discussion.review_comment?.location?.file_path?.trim() || null;
+}
+
+/** The first `limit` open changes of a listing, which are read again for checks and comments. */
+export function entireAttentionTargets(
+  changes: ReadonlyArray<{ readonly number: number; readonly status: string }>,
+  limit: number,
+): ReadonlySet<number> {
+  return new Set(
+    changes
+      .filter((change) => entireState(change.status) === "open")
+      .slice(0, limit)
+      .map((change) => change.number),
+  );
+}
+
+/** Discussions and findings still open, counted as the Comments tab shows them. */
+export function entireUnresolvedCount(discussions: typeof EntireDiscussionListSchema.Type): number {
+  return discussions.items.filter(
+    (discussion) =>
+      !discussionResolved(discussion) && discussionComments(discussion, "").length > 0,
+  ).length;
+}
+
+/** A discussion with no file of its own is a thread on the whole change. */
+export function entireOverviewThreads(
+  discussions: typeof EntireDiscussionListSchema.Type,
+  changeUrl: string,
+): ReadonlyArray<PullRequestOverviewThread> {
+  return discussions.items.flatMap((discussion): ReadonlyArray<PullRequestOverviewThread> => {
+    if (findingPath(discussion) !== null) return [];
+    const comments = discussionComments(discussion, changeUrl);
     return comments.length === 0
       ? []
       : [
@@ -731,12 +844,41 @@ export function entireOverviewThreads(
             path: null,
             line: null,
             side: "right",
-            isResolved: discussion.resolved,
+            isResolved: discussionResolved(discussion),
             isOutdated: false,
             comments,
-            canResolve: true,
+            canResolve: !findingClosed(discussion),
           },
         ];
+  });
+}
+
+/** Agent review findings on a file, as review threads on the lines they name. */
+export function entireReviewThreads(
+  discussions: typeof EntireDiscussionListSchema.Type,
+  changeUrl: string,
+): ReadonlyArray<PullRequestReviewThread> {
+  return discussions.items.flatMap((discussion): ReadonlyArray<PullRequestReviewThread> => {
+    const path = findingPath(discussion);
+    if (path === null) return [];
+    const comments = discussionComments(discussion, changeUrl);
+    if (comments.length === 0) return [];
+    const location = discussion.review_comment?.location;
+    const line = location?.end_line ?? location?.start_line;
+    const stale = discussion.review_comment?.stale_outcome?.trim();
+    return [
+      {
+        id: discussion.id,
+        path,
+        line: typeof line === "number" && Number.isInteger(line) && line > 0 ? line : null,
+        side: "right",
+        isResolved: discussionResolved(discussion),
+        isOutdated: Boolean(stale) && stale !== "current",
+        comments,
+        // Reopening a discussion does not reopen a finding Entire closed, so do not offer it.
+        canResolve: !findingClosed(discussion),
+      },
+    ];
   });
 }
 

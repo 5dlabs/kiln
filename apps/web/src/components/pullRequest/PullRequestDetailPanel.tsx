@@ -18,12 +18,15 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type PullRequestAction,
+  type PullRequestCheck,
+  type PullRequestComment,
   type PullRequestDetail,
   type PullRequestMergeMethod,
   type PullRequestListEntry,
   type PullRequestUpdateMethod,
   type PullRequestRef,
   type PullRequestReviewGuideStop,
+  type PullRequestReviewThread,
   type PullRequestSummary,
   resolveEnvironmentMachineKind,
   type ScopedThreadRef,
@@ -127,6 +130,7 @@ import {
   buildExplainPullRequestHandoff,
   buildFixFindingHandoff,
   buildFixFindingsHandoff,
+  commentsToFix,
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
@@ -212,6 +216,7 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string }> = [
   { value: "summary", label: "Summary" },
   { value: "guide", label: "Guide" },
   { value: "timeline", label: "Timeline" },
+  { value: "comments", label: "Comments" },
   { value: "code", label: "Code" },
   { value: "checks", label: "Checks" },
 ];
@@ -491,6 +496,9 @@ export function PullRequestDetailPanel({
     },
     timeline: (node: HTMLElement | null) => {
       scrollerByTab.current.timeline = node;
+    },
+    comments: (node: HTMLElement | null) => {
+      scrollerByTab.current.comments = node;
     },
     code: (node: HTMLElement | null) => {
       scrollerByTab.current.code = node;
@@ -1241,6 +1249,42 @@ export function PullRequestDetailPanel({
     );
   };
 
+  const fixHandoff = (input: {
+    readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
+    readonly comments: ReadonlyArray<PullRequestComment>;
+    readonly checks: ReadonlyArray<PullRequestCheck>;
+  }) =>
+    detail
+      ? buildFixFindingsHandoff({
+          number: detail.number,
+          title: detail.title,
+          url: detail.url,
+          headBranch: detail.headBranch,
+          baseBranch: detail.baseBranch,
+          state: detail.state,
+          isDraft: detail.isDraft,
+          ...input,
+          commentsTruncated: detail.commentsTruncated,
+          inThisThread: attachTarget !== null,
+        })
+      : null;
+
+  const startFixChecks = (checks: ReadonlyArray<PullRequestCheck>) => {
+    const task = fixHandoff({ reviewThreads: [], comments: [], checks });
+    if (task) void startHandoff("checks", task);
+  };
+
+  const fixableComments = detail ? commentsToFix(detail) : null;
+  const hasCommentsToFix =
+    fixableComments !== null &&
+    fixableComments.reviewThreads.length + fixableComments.comments.length > 0;
+
+  const startFixComments = () => {
+    if (!fixableComments) return;
+    const task = fixHandoff({ ...fixableComments, checks: [] });
+    if (task) void startHandoff("comments", task);
+  };
+
   const startResolveConflicts = () => {
     if (!handoffSummary) return;
     void startHandoff("conflicts", {
@@ -1973,12 +2017,40 @@ export function PullRequestDetailPanel({
                 )}
               </div>
             ) : null}
+            {mountedTabs.has("comments") ? (
+              <div className={cn("absolute inset-0", tab !== "comments" && "invisible")}>
+                <PullRequestSummaryTab
+                  view="comments"
+                  scrollerRef={scrollerRefs.comments}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                  reference={reference}
+                  detail={detail}
+                  activityPending={activityPending}
+                  checksStale={checksStale}
+                  activityError={activityError}
+                  pendingFinding={handoff}
+                  fixFindingLabel={handoffLabels.fixFinding}
+                  fixCheckLabel={handoffLabels.fixCheck}
+                  fixCommentsLabel={handoffLabels.fixComments}
+                  {...(canFixFindings ? { onFixFinding: startFixFinding } : {})}
+                  {...(canFixFindings && hasCommentsToFix
+                    ? { onFixComments: startFixComments }
+                    : {})}
+                  {...(attachTarget === null ? {} : { onAddToChat: addCommentToChat })}
+                  onRefresh={refreshDetail}
+                />
+              </div>
+            ) : null}
             {mountedTabs.has("checks") ? (
               <div className={cn("absolute inset-0", tab !== "checks" && "invisible")}>
                 <PullRequestChecksTab
                   detail={detail}
                   threadRef={threadRef}
                   scrollerRef={scrollerRefs.checks}
+                  fixChecksLabel={handoffLabels.fixCheck}
+                  fixChecksPending={handoff === "checks"}
+                  {...(canFixFindings && !checksStale ? { onFixChecks: startFixChecks } : {})}
                 />
               </div>
             ) : null}

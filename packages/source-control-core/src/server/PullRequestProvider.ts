@@ -106,6 +106,8 @@ export interface ProviderChangeRequest {
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
+  /** Open review threads and findings, when the listing can count them cheaply. */
+  readonly unresolvedCommentCount?: number | undefined;
 }
 
 export interface ProviderChangeRequestSummary {

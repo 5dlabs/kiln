@@ -1,5 +1,6 @@
 import {
   type PullRequestBuild,
+  type PullRequestCheck,
   type PullRequestCheckStatus,
   type PullRequestDetailView,
   type PullRequestGate,
@@ -7,12 +8,14 @@ import {
 } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
-import { ExternalLinkIcon, ShieldCheckIcon, WorkflowIcon } from "lucide-react";
+import { ExternalLinkIcon, ShieldCheckIcon, WorkflowIcon, WrenchIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { failingCiChecks } from "./pullRequestDetail.logic";
 import { PullRequestCheckStatusIcon } from "./pullRequestPresentation";
 
 type Tone = "success" | "error" | "warning" | "info" | "outline";
@@ -195,10 +198,17 @@ export function PullRequestChecksTab({
   detail,
   threadRef,
   scrollerRef,
+  onFixChecks,
+  fixChecksLabel = "Fix",
+  fixChecksPending = false,
 }: {
   detail: PullRequestDetailView;
   threadRef: ScopedThreadRef | null;
   scrollerRef: (node: HTMLDivElement | null) => void;
+  /** Hands the failing checks, jobs and CI gates to an agent. */
+  onFixChecks?: ((checks: ReadonlyArray<PullRequestCheck>) => void) | undefined;
+  fixChecksLabel?: string;
+  fixChecksPending?: boolean;
 }) {
   const openLink = useOpenLink(threadRef);
   const pipeline = detail.pipeline;
@@ -207,6 +217,7 @@ export function PullRequestChecksTab({
   const open = (url: string) => void openLink(url);
   const gates = gatesSummary(pipeline.gates);
   const inspector = pipeline.builds.find((build) => build.url !== null)?.url ?? null;
+  const failing = failingCiChecks(detail);
   return (
     <div ref={scrollerRef} className="flex h-full flex-col overflow-y-auto">
       <div className="flex-1 px-4 pt-3">
@@ -255,6 +266,17 @@ export function PullRequestChecksTab({
         </ol>
       </div>
       <div className="flex shrink-0 items-center gap-4 border-t px-4 py-2 text-xs">
+        {onFixChecks && failing.length > 0 ? (
+          <Button
+            size="xs"
+            variant="destructive-outline"
+            disabled={fixChecksPending}
+            onClick={() => onFixChecks(failing)}
+          >
+            <WrenchIcon aria-hidden className="size-3" />
+            {fixChecksPending ? "Preparing..." : fixChecksLabel}
+          </Button>
+        ) : null}
         {inspector ? (
           <button
             type="button"

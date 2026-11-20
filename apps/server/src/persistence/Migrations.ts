@@ -89,6 +89,7 @@ import Migration0083 from "./Migrations/083_Memories.ts";
 import Migration0084 from "./Migrations/084_CommandReadIndexes.ts";
 import Migration0085 from "./Migrations/085_LastExecutedRunIndex.ts";
 import Migration0086 from "./Migrations/086_TurnItemCounts.ts";
+import Migration0087 from "./Migrations/087_RepairModelSelectionOptionsEncoding.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -178,6 +179,7 @@ const migrationEntries = [
   [84, "CommandReadIndexes", Migration0084],
   [85, "LastExecutedRunIndex", Migration0085],
   [86, "TurnItemCounts", Migration0086],
+  [87, "RepairModelSelectionOptionsEncoding", Migration0087],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

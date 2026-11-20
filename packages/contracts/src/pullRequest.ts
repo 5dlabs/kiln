@@ -372,6 +372,8 @@ export const PullRequestListEntry = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
+  /** Open review threads and findings, when the host lists them. Absent when unknown. */
+  unresolvedCommentCount: Schema.optional(NonNegativeInt),
 });
 export type PullRequestListEntry = typeof PullRequestListEntry.Type;
 

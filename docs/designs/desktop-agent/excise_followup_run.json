@@ -1,0 +1,92 @@
+{
+  "duration_api_ms": 9995244,
+  "stop_reason": "end_turn",
+  "session_id": "9e79a67b-2193-44a0-a9ab-2dc0ff13bd00",
+  "total_cost_usd": 88.54473229999992,
+  "usage": {
+    "input_tokens": 16,
+    "cache_creation_input_tokens": 22298,
+    "cache_read_input_tokens": 3880749,
+    "output_tokens": 11396,
+    "output_tokens_details": { "thinking_tokens": 519 },
+    "server_tool_use": { "web_search_requests": 0, "web_fetch_requests": 0 },
+    "service_tier": "standard",
+    "cache_creation": { "ephemeral_1h_input_tokens": 22298, "ephemeral_5m_input_tokens": 0 },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 1,
+        "output_tokens": 1017,
+        "cache_read_input_tokens": 494588,
+        "cache_creation_input_tokens": 2889,
+        "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 2889 },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-fable-5-2": {
+      "inputTokens": 665,
+      "outputTokens": 850716,
+      "thinkingTokens": 175405,
+      "cacheReadInputTokens": 45501026,
+      "cacheCreationInputTokens": 3977347,
+      "cacheCreationEphemeral5mInputTokens": 3154636,
+      "cacheCreationEphemeral1hInputTokens": 822711,
+      "webSearchRequests": 0,
+      "costUSD": 87.84390119999995,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "canonicalModel": "claude-fable-5-2",
+      "provider": "firstParty",
+      "costBasis": "list"
+    },
+    "claude-haiku-5-5": {
+      "inputTokens": 2542226,
+      "outputTokens": 333217,
+      "thinkingTokens": 164997,
+      "cacheReadInputTokens": 0,
+      "cacheCreationInputTokens": 0,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 0,
+      "webSearchRequests": 28,
+      "costUSD": 0.7008310999999999,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": { "background": 0, "foreground": 0, "unset": 0 },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": { "parent": 0, "user": 0, "system": 0 },
+    "refused": { "depth_limit": 0, "concurrency_limit": 0, "budget": 0 },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 30,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "Both decisions are recorded and old Decision 15 is removed; it is no longer an open A/B/C choice anywhere in the three files. `excise_report_20261113.md` has a new \"Second pass\" section. No review, commit or cluster action was run, and I did not re-read the full draft after these edits.\n\n**Where the DECIDED entries are**\n- `design_draft.md`: two new headings where the Decision 15 block was, under \"Connecting the desktop app to a bot in the cluster\":\n  - \"DECIDED: Desktop-to-bot transport is Cloudflare Tunnel\"\n  - \"DECIDED: The bot-to-desktop API, if one is needed, will be designed in gRPC\"\n- `design_draft.md` and `open_decisions_extract.md`: item 15 of the decision list now holds both decided entries. Numbering was kept, so the lists still run 1 to 48.\n- `concepts_brief.md`: two new bullets in section 6a, after the `spec.auth` bullet.\n\n**References retargeted**\nEight passages in the draft that pointed at Decision 15 now point at the decided tunnel transport, including the `exposure` field text, smoke test step 3 and the system diagram label. The pre-flight check written for port-forward, Tailscale and Gateway paths is replaced by a marker.\n\n**Decisions affected**\n- **Decision 1** is still open with its two surviving options (ACP gateway, `kubectl exec` as the ACP command). Both assume ACP between desktop and bot, which sits badly with \"gRPC if an API is needed\" and a tunnel transport. I added a note pointing at the two decided entries and proposed no replacement. You should say whether Decision 1 still has a live question.\n- **Decision 63** still needs new options. It now carries a note pointing at the gRPC entry.\n\n**Kept, needs confirmation**\n- **Tunnel routes only webhook paths.** The brief and the draft say the tunnel \"routes ONLY the enabled webhook paths\" and that desktop access is \"a separate exposure path\". The new decision makes the tunnel the desktop transport too. I changed no tunnel fields and left a marker saying how the desktop path is carried over the tunnel needs a new decision.\n- **Purpose of `exposure`.** `exposure` (Service, Gateway or Ingress, TLS) stays as a decided field group, but what it is for is now unclear.\n- **Kind port-forward.** The Kind local smoke path still mentions `kubectl port-forward`, now labelled as a local-dev test aid only.\n- **Smoke test prerequisites.** The servers.com smoke test now assumes the tunnel, which needs a Cloudflare account, a tunnel and its credentials in 1Password; none of that is specified.\n\nLine counts are now 3657 (`design_draft.md`), 129 (`concepts_brief.md`) and 75 (`open_decisions_extract.md`); the report table is refreshed.",
+  "ttft_ms": 3736,
+  "type": "result",
+  "duration_ms": 246701,
+  "uuid": "a804fc12-4ef2-41df-957e-c2280bbdc5e5",
+  "ttft_stream_ms": 3134,
+  "time_to_request_ms": 62,
+  "first_content_frame_ms": 3135,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "credential_expires_at": "2026-12-09T23:30:17.070Z"
+}

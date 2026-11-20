@@ -3,6 +3,7 @@
  * is the change request; the trail is its parent, which supplies the title and description and
  * lists the other repositories' changes.
  */
+import * as Duration from "effect/Duration";
 import {
   type PullRequestCapabilities,
   type PullRequestListState,
@@ -32,9 +33,12 @@ import {
   type EntireGates,
   EntireGatesSchema,
   entireOverviewThreads,
+  entireReviewThreads,
   entirePipeline,
   entireReviewers,
   entireState,
+  entireAttentionTargets,
+  entireUnresolvedCount,
   EntireTimelineSchema,
   EntireTrailListSchema,
   EntireTrailSchema,
@@ -45,6 +49,10 @@ import {
 
 const KIND = SourceControlProviderKind.make("entire");
 const PAGE_SIZE = 100;
+// Open changes read again for checks and comments; more than this leaves the rest unflagged.
+const ATTENTION_LIMIT = 30;
+const ATTENTION_TTL = Duration.seconds(60);
+const ATTENTION_CACHE_LIMIT = 500;
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
@@ -161,6 +169,75 @@ export const make = Effect.gen(function* () {
           () => Effect.succeed(null),
         ),
       );
+
+  // The page lists a repository up to three times at once (all, authored, reviewing), and lists
+  // again on refresh. Sharing one read per change version for a minute keeps that to one read,
+  // while a CI result that does not touch the change still shows within the minute.
+  const attentionCache = new Map<
+    string,
+    Effect.Effect<{
+      readonly mergeability: (typeof EntireChangeSchema.Type)["mergeability"] | undefined;
+      readonly unresolved: number | undefined;
+    }>
+  >();
+  const cachedAttention = Effect.fn("EntirePullRequestProvider.cachedAttention")(function* (
+    input: { readonly cwd: string },
+    target: EntireApi.EntireTarget,
+    change: { readonly number: number; readonly updated_at: string },
+  ) {
+    const key = `${target.repoId} ${change.number} ${change.updated_at}`;
+    const known = attentionCache.get(key);
+    if (known !== undefined) return yield* known;
+    if (attentionCache.size >= ATTENTION_CACHE_LIMIT) attentionCache.clear();
+    const read = yield* Effect.cachedWithTTL(
+      readAttention(input, target, change.number),
+      ATTENTION_TTL,
+    );
+    attentionCache.set(key, read);
+    return yield* read;
+  });
+
+  /** Checks, conflicts and open comments for a listed change; null fields when unread. */
+  const readAttention = (
+    input: { readonly cwd: string },
+    target: EntireApi.EntireTarget,
+    number: number,
+  ) =>
+    Effect.all(
+      [
+        api
+          .json(
+            {
+              cwd: input.cwd,
+              operation: "readChangeAttention",
+              baseUrl: target.baseUrl,
+              path: changePath(target.repoId, number),
+            },
+            "TrailDetailResponse",
+            EntireChangeSchema,
+          )
+          .pipe(
+            Effect.map((change) => change.mergeability),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        api
+          .json(
+            {
+              cwd: input.cwd,
+              operation: "readChangeAttention",
+              baseUrl: target.baseUrl,
+              path: `${changePath(target.repoId, number)}/discussions?include_messages=true&per_page=100`,
+            },
+            "TrailDiscussionsListResponseBody",
+            EntireDiscussionListSchema,
+          )
+          .pipe(
+            Effect.map(entireUnresolvedCount),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      ],
+      { concurrency: 2 },
+    ).pipe(Effect.map(([mergeability, unresolved]) => ({ mergeability, unresolved })));
 
   /**
    * The change's own diff: against where it left its base, not the base's tip, so commits the
@@ -299,19 +376,35 @@ export const make = Effect.gen(function* () {
           { concurrency: 2 },
         );
         const titles = new Map(trails.map((trail) => [trail.id, trail.title]));
-        const items = changes.items
-          .filter(
-            (change) =>
-              input.involvement !== "reviewing" ||
-              (change.reviewers ?? []).some((reviewer) => reviewer.login === input.viewer),
-          )
-          .map((change) =>
-            toProviderChangeRequest({
-              change,
-              repository: target.repository,
-              trailTitle: change.parent ? titles.get(change.parent.id) : null,
+        const listed = changes.items.filter(
+          (change) =>
+            input.involvement !== "reviewing" ||
+            (change.reviewers ?? []).some((reviewer) => reviewer.login === input.viewer),
+        );
+        // The list carries no checks, conflicts or comments, so an open change is read once more
+        // for them. They only flag a change that needs attention: a failed read leaves it plain.
+        const enrich = entireAttentionTargets(listed, ATTENTION_LIMIT);
+        const items = yield* Effect.forEach(
+          listed,
+          (change) =>
+            Effect.gen(function* () {
+              const attention = enrich.has(change.number)
+                ? yield* cachedAttention(input, target, change)
+                : null;
+              return {
+                ...toProviderChangeRequest({
+                  change,
+                  repository: target.repository,
+                  trailTitle: change.parent ? titles.get(change.parent.id) : null,
+                  mergeability: attention?.mergeability,
+                }),
+                ...(attention?.unresolved === undefined
+                  ? {}
+                  : { unresolvedCommentCount: attention.unresolved }),
+              };
             }),
-          );
+          { concurrency: 4 },
+        );
         const next = changes.next_cursor?.trim();
         return {
           items,
@@ -432,13 +525,17 @@ export const make = Effect.gen(function* () {
         const url = entireChangeUrl(target.repository, input.number);
         const comments = entireApprovalComments(approvals, url);
         const overviewThreads = entireOverviewThreads(discussions, url);
+        const reviewThreads = entireReviewThreads(discussions, url);
         return {
           comments,
           commentCount:
             comments.length +
-            overviewThreads.reduce((count, thread) => count + thread.comments.length, 0),
+            [...overviewThreads, ...reviewThreads].reduce(
+              (count, thread) => count + thread.comments.length,
+              0,
+            ),
           commentsTruncated: Boolean(discussions.next_cursor),
-          reviewThreads: [],
+          reviewThreads,
           overviewThreads,
           commits: entireCommits(timeline),
         };
