@@ -540,6 +540,27 @@ describe("resolveDefaultProviderModelSelection", () => {
 });
 
 describe("provider icon metadata", () => {
+  it.each(["/opt/bin/openclaw", "/opt/bin/hermes", "/opt/bin/hermes-acp"])(
+    "preserves local command branding for %s",
+    (commandPath) => {
+      const instanceId = ProviderInstanceId.make("local-acp");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const entries = deriveProviderInstanceEntries([provider({ provider: driver, instanceId })]);
+      const [entry] = applyProviderInstanceSettings(
+        entries,
+        {
+          providerInstances: {
+            [instanceId]: { driver, enabled: true, config: { source: "local", commandPath } },
+          },
+          projectSettingsOverrides: {},
+        },
+        null,
+      );
+      expect(entry?.localAcpCommandPath).toBe(commandPath);
+      expect(entry?.acpRegistryIconUrl).toBeUndefined();
+      expect(entries[0]?.localAcpCommandPath).toBeUndefined();
+    },
+  );
   it("clears stale registry branding when an instance switches to a local command", () => {
     const instanceId = ProviderInstanceId.make("custom-acp");
     const driver = ProviderDriverKind.make("acpRegistry");
@@ -575,6 +596,7 @@ describe("provider icon metadata", () => {
     );
     expect(localEntry?.acpRegistryAgentId).toBeUndefined();
     expect(localEntry?.acpRegistryIconUrl).toBeUndefined();
+    expect(localEntry?.localAcpCommandPath).toBe("dsh");
     expect(localEntry?.enabled).toBe(false);
     expect(localEntry?.snapshot).toBe(snapshots[0]?.snapshot);
 
@@ -588,6 +610,7 @@ describe("provider icon metadata", () => {
     );
     expect(restoredEntry?.acpRegistryAgentId).toBe("swe-agent");
     expect(restoredEntry?.acpRegistryIconUrl).toBe(iconUrl);
+    expect(restoredEntry?.localAcpCommandPath).toBeUndefined();
     expect(restoredEntry?.enabled).toBe(true);
   });
 });

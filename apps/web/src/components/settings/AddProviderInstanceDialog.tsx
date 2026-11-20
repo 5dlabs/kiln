@@ -1,4 +1,6 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import hermesLogo from "../mcp/logos/hermes.png";
+import openClawLogo from "../mcp/logos/openclaw.png";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
@@ -69,7 +71,28 @@ const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const DRIVER_OPTIONS = providerClients.definitions.filter(
   (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
 );
-const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
+const LOCAL_ACP_PRESETS = [
+  { command: "hermes", label: "Hermes", logo: hermesLogo, accentColor: "#b8792d" },
+  { command: "openclaw", label: "OpenClaw", logo: openClawLogo, accentColor: "#e5534b" },
+] as const;
+type LocalAcpPreset = (typeof LOCAL_ACP_PRESETS)[number];
+type ProviderOption = Pick<ProviderClientDefinition, "driverKind" | "label" | "badgeLabel"> & {
+  readonly localPreset?: LocalAcpPreset;
+};
+const FEATURED_DRIVER_OPTIONS: ReadonlyArray<ProviderOption> = DRIVER_OPTIONS.filter(
+  (option) => option.featured !== false,
+).flatMap<ProviderOption>((option) =>
+  option.driverKind === "cursor"
+    ? [
+        option,
+        ...LOCAL_ACP_PRESETS.map((localPreset) => ({
+          driverKind: ACP_REGISTRY_DRIVER_KIND,
+          label: localPreset.label,
+          localPreset,
+        })),
+      ]
+    : [option],
+);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
 function validateInstanceId(id: string, existing: ReadonlySet<string>): string | null {
@@ -89,8 +112,8 @@ function ProviderOptionGrid({
   onValueChange,
   ...labelProps
 }: {
-  readonly options: ReadonlyArray<ProviderClientDefinition>;
-  readonly value: ProviderDriverKind;
+  readonly options: ReadonlyArray<ProviderOption>;
+  readonly value: string;
   readonly disabled: boolean;
   readonly onValueChange: (value: string) => void;
   readonly "aria-label"?: string;
@@ -106,15 +129,19 @@ function ProviderOptionGrid({
     >
       {options.map((option) => (
         <RadioPrimitive.Root
-          key={option.driverKind}
-          value={option.driverKind}
+          key={option.localPreset?.command ?? option.driverKind}
+          value={option.localPreset?.command ?? option.driverKind}
           className="relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15"
         >
-          <ProviderInstanceIcon
-            driverKind={option.driverKind}
-            displayName={option.label}
-            iconClassName="size-4"
-          />
+          {option.localPreset ? (
+            <img src={option.localPreset.logo} alt="" className="size-5 shrink-0 object-contain" />
+          ) : (
+            <ProviderInstanceIcon
+              driverKind={option.driverKind}
+              displayName={option.label}
+              iconClassName="size-4"
+            />
+          )}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {option.label}
           </span>
@@ -177,6 +204,7 @@ export function AddProviderInstanceDialog({
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
+  const [localPreset, setLocalPreset] = useState<LocalAcpPreset | null>(null);
   const [selectedAcp, setSelectedAcp] = useState<AcpRegistrySearchAgent | null>(null);
   const [localEnvironment, setLocalEnvironment] = useState<
     ReadonlyArray<ProviderInstanceEnvironmentVariable>
@@ -202,7 +230,7 @@ export function AddProviderInstanceDialog({
     !createdInstanceId &&
     !addingChatGptAccount &&
     wizardStep === 0 &&
-    !(isAcpRegistry && isManualAcpConfiguration);
+    !(isAcpRegistry && isManualAcpConfiguration && localPreset === null);
   // Searches while Show more is closed, so the fold opens on results.
   const registry = useAcpRegistrySearch(environmentId, showRegistrySearch);
   const isPreparingRegistryAgent = registry.preparingId !== null;
@@ -244,7 +272,9 @@ export function AddProviderInstanceDialog({
       : "Select an ACP or configure one manually.";
   const wizardStepSummaries = isAcpRegistry
     ? ([
-        isLocalAcp ? "Local ACP command" : (selectedAcp?.name ?? (manualAgentId || null)),
+        isLocalAcp
+          ? (localPreset?.label ?? "Local ACP command")
+          : (selectedAcp?.name ?? (manualAgentId || null)),
         previewLabel,
         null,
       ] as const)
@@ -261,6 +291,12 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
+    const preset = LOCAL_ACP_PRESETS.find(({ command }) => command === value);
+    if (preset !== undefined) {
+      handleLocalAcpConfiguration(preset);
+      return;
+    }
+    setLocalPreset(null);
     setDriver(ProviderDriverKind.make(value));
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
@@ -303,6 +339,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
+    setLocalPreset(null);
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     const nextLabel = agent.name;
     const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
@@ -332,6 +369,7 @@ export function AddProviderInstanceDialog({
   };
 
   const handleManualAcpConfiguration = () => {
+    setLocalPreset(null);
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
@@ -349,17 +387,24 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(false);
   };
 
-  const handleLocalAcpConfiguration = () => {
+  const handleLocalAcpConfiguration = (preset?: LocalAcpPreset) => {
+    setLocalPreset(preset ?? null);
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     setSelectedAcp(null);
     setIsManualAcpConfiguration(true);
     setConfigByDriver((existing) => ({
       ...existing,
-      [ACP_REGISTRY_DRIVER_KIND]: { source: "local", commandArgs: [] },
+      [ACP_REGISTRY_DRIVER_KIND]: {
+        source: "local",
+        ...(preset === undefined
+          ? { commandArgs: [] }
+          : { commandPath: preset.command, commandArgs: ["acp"] }),
+      },
     }));
     setIdentityByDriver((existing) =>
       updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
-        label: "Local ACP",
+        label: preset?.label ?? "Local ACP",
+        accentColor: preset?.accentColor ?? "",
         instanceIdOverride: null,
       }),
     );
@@ -423,6 +468,33 @@ export function AddProviderInstanceDialog({
     onOpenChange(false);
   };
 
+  const manualAcpForm = (
+    <>
+      <SettingsGroup variant="plain">
+        <ProviderSettingsForm
+          definition={driverOption}
+          value={configDraft}
+          idPrefix="add-provider-acpRegistry-manual"
+          variant="settings"
+          hideAcpSource={localPreset !== null}
+          onChange={setConfigDraft}
+          managed={driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }}
+          environmentId={environmentId}
+        />
+        {isLocalAcp ? (
+          <ProviderEnvironmentSection
+            environment={localEnvironment}
+            onChange={setLocalEnvironment}
+            secretSources={secretSources}
+          />
+        ) : null}
+      </SettingsGroup>
+      {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
+        <p className="text-2xs text-destructive">{acpSelectionError}</p>
+      ) : null}
+    </>
+  );
+
   if (addingChatGptAccount) {
     return (
       <AddManagedCodexAccountDialog
@@ -478,12 +550,13 @@ export function AddProviderInstanceDialog({
                 </div>
                 <ProviderOptionGrid
                   options={featuredDriverOptions}
-                  value={driver}
+                  value={localPreset?.command ?? driver}
                   disabled={isPreparingRegistryAgent}
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {isLocalAcp && localPreset ? manualAcpForm : null}
               </div>
 
               {wizardStep === 0 && (moreDriverOptions.length > 0 || acpRegistryAllowed) ? (
@@ -514,7 +587,9 @@ export function AddProviderInstanceDialog({
                           <div aria-hidden className="flex-1 border-t border-border/70" />
                         </div>
                       )}
-                      {!acpRegistryAllowed ? null : isAcpRegistry && isManualAcpConfiguration ? (
+                      {!acpRegistryAllowed ? null : isAcpRegistry &&
+                        isManualAcpConfiguration &&
+                        localPreset === null ? (
                         <div className="grid gap-4">
                           <div className="flex items-start justify-between gap-3">
                             <div>
@@ -538,26 +613,7 @@ export function AddProviderInstanceDialog({
                               Search registry
                             </Button>
                           </div>
-                          <SettingsGroup variant="plain">
-                            <ProviderSettingsForm
-                              definition={driverOption}
-                              value={configDraft}
-                              idPrefix="add-provider-acpRegistry-manual"
-                              variant="settings"
-                              onChange={setConfigDraft}
-                              environmentId={environmentId}
-                            />
-                            {isLocalAcp ? (
-                              <ProviderEnvironmentSection
-                                environment={localEnvironment}
-                                onChange={setLocalEnvironment}
-                                secretSources={secretSources}
-                              />
-                            ) : null}
-                          </SettingsGroup>
-                          {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="text-2xs text-destructive">{acpSelectionError}</p>
-                          ) : null}
+                          {manualAcpForm}
                         </div>
                       ) : (
                         <>
@@ -567,7 +623,7 @@ export function AddProviderInstanceDialog({
                             providerInstances={settings.providerInstances}
                             onPrepared={handleAcpPrepared}
                             onManualConfiguration={handleManualAcpConfiguration}
-                            onLocalConfiguration={handleLocalAcpConfiguration}
+                            onLocalConfiguration={() => handleLocalAcpConfiguration()}
                           />
                           {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
                             <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>

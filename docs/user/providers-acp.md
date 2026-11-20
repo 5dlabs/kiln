@@ -39,6 +39,28 @@ credentials and skills remain managed by the installed agent or its wrapper. Mod
 options come from ACP, including model IDs that contain JSON. T3 Code launches the executable directly
 without expanding shell expressions.
 
+### Hermes and OpenClaw
+
+Choose **Hermes** or **OpenClaw** in **Settings → Providers → Add provider**. T3 runs
+`hermes acp` or `openclaw acp` on the selected environment. The executable and its local Gateway
+must already be configured there. Use the absolute executable path if T3 cannot find it on PATH.
+Hermes also needs its ACP extra installed.
+
+Hermes receives T3's thread-scoped MCP tools through ACP. Its additional configured tools
+come from the Gateway profile's `mcp_servers`, scoped with `platform_toolsets.acp`.
+OpenClaw receives an empty session MCP list because its ACP bridge rejects injection.
+This is transport compatibility only: T3 thread-scoped tools are not yet connected to
+its Gateway. Configure other OpenClaw tools in the Gateway's `mcp.servers` and restrict
+access through the agent's tool policy. External OAuth alone does not supply T3 thread identity. Let OpenClaw allocate a session per thread. A fixed `--session` or
+`--session-label` can attach multiple threads to the same conversation. Use **Supervised**
+in T3 for the first run and review the local agent's own permissions as well.
+See [Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp),
+[OpenClaw ACP](https://docs.openclaw.ai/cli/acp), and
+[OpenClaw per-agent tool policy](https://docs.openclaw.ai/tools/multi-agent-sandbox-tools).
+
+To disconnect, disable the provider under **Settings → Providers**. Use the Gateway to
+manage its MCP settings and saved sessions.
+
 ## Where agents run
 
 Registry agents always run on the machine that hosts your T3 Code server. That stays true when you

@@ -2721,6 +2721,164 @@ describe("AcpRegistryAdapterV2", () => {
   );
 
   it.effect.each([
+    { command: "openclaw", args: ["acp"], reopenMethod: "load" },
+    { command: "openclaw", args: ["acp"], reopenMethod: "resume" },
+    { command: "openclaw", args: ["--profile", "t3-test", "acp"], reopenMethod: "load" },
+    { command: "hermes", args: ["acp"], reopenMethod: "load" },
+    { command: "hermes-acp", args: [], reopenMethod: "resume" },
+  ] as const)(
+    "preserves $command thread context and correct MCP injection on new and $reopenMethod",
+    ({ command, args, reopenMethod }) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-local-acp-" });
+        const scriptPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("local-acp-instance");
+        const threadId = ThreadId.make("local-acp-thread");
+        const nativeId = command === "openclaw" ? "agent:main:acp-bridge:test" : "hermes-session";
+        const selfInvocation = yield* resolveSelfInvocation();
+        const expectedMcpServers =
+          command === "openclaw"
+            ? []
+            : [
+                {
+                  name: "t3-code",
+                  command: selfInvocation.command,
+                  args: [...selfInvocationArgs(selfInvocation, ["acp-mcp-bridge"])],
+                  env: [
+                    { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+                    { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
+                    { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer fixture-only" },
+                  ],
+                },
+              ];
+        const settings = yield* decodeAcpRegistryAdapterSettings({
+          source: "local",
+          commandPath: `/opt/bin/${command}`,
+          commandArgs: args,
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("local-acp-test"),
+          threadId,
+          providerSessionId: "local-acp-test-session",
+          providerInstanceId: instanceId,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer fixture-only",
+          browserToolsAvailable: true,
+        });
+
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: replayDir,
+        });
+        const open = (initialNativeThreadId?: string) =>
+          Effect.gen(function* () {
+            const method = initialNativeThreadId ? `session/${reopenMethod}` : "session/new";
+            const transcript = yield* decodeAcpReplayTranscript(
+              {
+                provider: ACP_REGISTRY_PROVIDER,
+                protocol: "acp.ndjson-jsonrpc",
+                version: "1",
+                scenario: `${command}-${method.replace("/", "-")}`,
+                entries: [
+                  {
+                    type: "expect_outbound",
+                    frame: { kind: "request", method: "initialize", params: "<any>" },
+                  },
+                  {
+                    type: "emit_inbound",
+                    frame: {
+                      kind: "response",
+                      method: "initialize",
+                      result: {
+                        protocolVersion: 1,
+                        agentCapabilities:
+                          reopenMethod === "load"
+                            ? { loadSession: true }
+                            : { sessionCapabilities: { resume: {} } },
+                      },
+                    },
+                  },
+                  {
+                    type: "expect_outbound",
+                    frame: {
+                      kind: "request",
+                      method,
+                      params: {
+                        cwd: "<workspace>",
+                        mcpServers: expectedMcpServers,
+                        ...(initialNativeThreadId === undefined ? {} : { sessionId: nativeId }),
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound",
+                    frame: {
+                      kind: "response",
+                      method,
+                      result: initialNativeThreadId === undefined ? { sessionId: nativeId } : {},
+                    },
+                  },
+                ],
+              },
+              ACP_REGISTRY_PROVIDER,
+            );
+            const adapter = yield* makeAcpRegistryAdapterV2({
+              selfInvocation: yield* resolveSelfInvocation(),
+              instanceId,
+              settings,
+              environment: {},
+              makeRuntime: (input) =>
+                Effect.gen(function* () {
+                  if (command === "hermes" || command === "hermes-acp") {
+                    assert.isUndefined(input.processEnvironment);
+                  } else {
+                    assert.equal(
+                      input.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
+                      "Bearer fixture-only",
+                    );
+                    assert.equal(input.processEnvironment?.T3CODE_THREAD_ID, threadId);
+                  }
+                  assert.deepEqual(input.mcpServers, expectedMcpServers);
+                  if (command === "openclaw") {
+                    assert.deepEqual(input.acpMcpServers, []);
+                    assert.deepEqual(input.httpMcpServers, []);
+                  }
+                  return yield* makeAcpReplayRuntime({
+                    transcript,
+                    statusPath: path.join(replayDir, `${transcript.scenario}.json`),
+                    scriptPath,
+                    childProcessSpawner,
+                    fileSystem,
+                  })(input);
+                }),
+            }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+            const runtime = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("local-acp-test-session"),
+              modelSelection,
+              runtimePolicy,
+              ...(initialNativeThreadId === undefined ? {} : { initialNativeThreadId }),
+            });
+            return yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+          }).pipe(Effect.scoped);
+
+        const created = yield* open();
+        assert.equal(created.nativeThreadRef?.nativeId, nativeId);
+        assert.equal(created.appThreadId, threadId);
+        const reopened = yield* open(nativeId);
+        assert.equal(reopened.nativeThreadRef?.nativeId, nativeId);
+        assert.equal(reopened.appThreadId, threadId);
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect.each([
     {
       failure: "a lost session",
       error: {

@@ -244,6 +244,39 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it.each([
+    { label: "Hermes", command: "hermes" },
+    { label: "OpenClaw", command: "openclaw" },
+  ])("adds $label as a featured local ACP provider", async ({ label, command }) => {
+    setup();
+    await using _screen = await render(dialog());
+    const choices = [...document.querySelectorAll('[role="radio"]')].map((choice) =>
+      choice.textContent?.trim(),
+    );
+    const cursorIndex = choices.indexOf("Cursor");
+    expect(choices.slice(cursorIndex, cursorIndex + 3)).toEqual(["Cursor", "Hermes", "OpenClaw"]);
+    await act(async () => radio(label)!.click());
+
+    expect(input("#add-provider-acpRegistry-manual-commandPath").value).toBe(command);
+    expect(input('input[aria-label="Argument 1"]').value).toBe("acp");
+    await click("Next");
+    await click("Add instance");
+
+    expect(settingsHooks.useMutation).toHaveBeenCalledWith(remoteEnvironmentId);
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: `acpRegistry_${command}`,
+      instance: {
+        driver: "acpRegistry",
+        enabled: true,
+        displayName: label,
+        accentColor: expect.any(String),
+        config: { source: "local", commandPath: command, commandArgs: ["acp"] },
+      },
+    });
+    expect(signInStep()).toBeNull();
+  });
+
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());

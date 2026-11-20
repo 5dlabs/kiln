@@ -187,17 +187,19 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
   const isDevin = registryAgentId === "devin";
+  const localExecutable =
+    options.settings.source === "local" ? options.settings.commandPath.split(/[\\/]/).pop() : "";
+  // OpenClaw rejects session MCP even when global options precede `acp`.
+  // Hermes supports editor-provided MCP and must retain its thread-scoped tools.
+  const usesGatewayMcp = /^openclaw(\.exe|\.cmd)?$/i.test(localExecutable ?? "");
+  const isHermes = /^hermes(-acp)?(\.exe|\.cmd)?$/i.test(localExecutable ?? "");
   // Local installs launch the `copilot` binary directly with no registry id.
   const isCopilot =
     registryAgentId === "github-copilot-cli" ||
-    (options.settings.source === "local" &&
-      /^copilot(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
+    /^copilot(\.exe|\.cmd)?$/i.test(localExecutable ?? "");
   const isClaude =
     registryAgentId === "claude-acp" ||
-    (options.settings.source === "local" &&
-      /^claude-agent-acp(\.exe|\.cmd)?$/i.test(
-        options.settings.commandPath.split(/[\\/]/).pop() ?? "",
-      ));
+    /^claude-agent-acp(\.exe|\.cmd)?$/i.test(localExecutable ?? "");
   const runtimeOptions = isClaude
     ? {
         ...options,
@@ -218,6 +220,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           turns: { ...AcpProviderCapabilitiesV2.turns, supportsSteeringByInterruptRestart: false },
         }
       : AcpProviderCapabilitiesV2,
+    // This omits ACP injection only; Gateway T3 tool binding is a separate integration.
+    ...(usesGatewayMcp ? { disableSessionMcp: true } : {}),
+    ...(isHermes ? { sharedAgentProcess: true } : {}),
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause),
     ...(registryAgentId === "factory-droid"

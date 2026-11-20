@@ -1,3 +1,4 @@
+import { orderLocalAcpRows } from "./localAcpBrand";
 import { SettingsGroup } from "./SettingsGroup";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
@@ -774,6 +775,8 @@ export function EnvironmentProviderSettings({
       });
     }
   }
+
+  rows.splice(0, rows.length, ...orderLocalAcpRows(rows));
 
   const targetInstanceMissing =
     targetInstanceId !== undefined &&

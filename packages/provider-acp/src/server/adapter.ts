@@ -332,6 +332,10 @@ export interface AcpAdapterV2Flavor {
   readonly clientCapabilitiesMeta?: NonNullable<
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
+  /** Omit ACP server lists, retaining the local thread context for a separate bridge. */
+  readonly disableSessionMcp?: boolean;
+  /** Sessions share an agent-owned process, so its launch environment must not identify a thread. */
+  readonly sharedAgentProcess?: boolean;
   readonly mcpOverHttp?: boolean;
   /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
   readonly deferMcpTools?: boolean;
@@ -1712,13 +1716,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools))
-      : mcpSessions
-          .read(threadId)
-          .pipe(
-            Effect.map((session) =>
-              acpMcpContext(session, self, flavor.mcpOverHttp, flavor.deferMcpTools),
-            ),
-          );
+      : mcpSessions.read(threadId).pipe(
+          Effect.map((session) => {
+            const context = acpMcpContext(session, self, flavor.mcpOverHttp, flavor.deferMcpTools);
+            return flavor.disableSessionMcp === true
+              ? { ...context, servers: [], acpServers: [], httpServers: [] }
+              : context;
+          }),
+        );
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
   const postSettleContinuationEnabled =
@@ -2382,7 +2387,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
-            ...(mcpContext.processEnvironment === undefined
+            ...(mcpContext.processEnvironment === undefined || flavor.sharedAgentProcess === true
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
@@ -7957,7 +7962,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const prompt: Array<EffectAcpSchema.ContentBlock> = [];
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const mcpSession =
+            flavor.disableSessionMcp === true
+              ? undefined
+              : yield* mcpSessions.read(turnInput.threadId);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,

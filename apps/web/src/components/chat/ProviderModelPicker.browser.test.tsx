@@ -218,3 +218,49 @@ it("opens on the active provider when every favorite belongs to a disabled provi
   await screen.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("option", { name: /Codex model/ })).toBeVisible();
 });
+
+it.each(["openclaw", "hermes"])(
+  "keeps local %s branding in the composer and picker",
+  async (brand) => {
+    const instanceId = ProviderInstanceId.make(`local-${brand}`);
+    const entries = deriveProviderInstanceEntries([
+      {
+        instanceId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: brand,
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [{ slug: "default", name: "Default", isCustom: false, capabilities: {} }],
+        slashCommands: [],
+        skills: [],
+      },
+    ]).map((entry) => ({ ...entry, localAcpCommandPath: `/opt/bin/${brand}` }));
+    await using screen = await render(
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="default"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map([[instanceId, entries[0]!.models]])}
+        onInstanceModelChange={() => {}}
+      />,
+    );
+    const source = () =>
+      screen.container
+        .querySelector<HTMLImageElement>("[data-chat-provider-model-picker] img")
+        ?.getAttribute("src");
+    await vi.waitFor(() => expect(source()).toContain(`${brand}.png`));
+    await screen.getByRole("button", { name: "Default", exact: true }).click();
+    await vi.waitFor(() => {
+      const images = Array.from(document.querySelectorAll<HTMLImageElement>("[role=option] img"));
+      expect(images.some((image) => image.getAttribute("src")?.includes(`${brand}.png`))).toBe(
+        true,
+      );
+    });
+  },
+);
