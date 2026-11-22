@@ -919,6 +919,11 @@ export function ProviderInstanceCard({
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
       accentColor={accentColor}
+      localAcpCommandPath={
+        readConfigString(instance.config, "source") === "local"
+          ? (readConfigString(instance.config, "commandPath") ?? undefined)
+          : undefined
+      }
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
           ? undefined

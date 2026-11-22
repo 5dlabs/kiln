@@ -250,6 +250,32 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it.each(["hermes", "openclaw"] as const)(
+    "renders the persisted %s logo without enabling the provider",
+    async (command) => {
+      await setup();
+      const instanceId = ProviderInstanceId.make(`acpRegistry_${command}`);
+      state.settings = {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: {
+          [instanceId]: {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            enabled: false,
+            displayName: "Renamed local agent",
+            config: { source: "local", commandPath: `/opt/bin/${command}`, commandArgs: ["acp"] },
+          },
+        },
+      };
+      await using _screen = await render(panel({ targetInstanceId: instanceId }));
+      const logos = [...document.querySelectorAll("img")].filter((image) =>
+        image.src.includes(`${command}.png`),
+      );
+      expect(logos.length).toBeGreaterThan(0);
+      expect(state.updateSettings).not.toHaveBeenCalled();
+      expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    },
+  );
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);

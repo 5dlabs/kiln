@@ -1,3 +1,6 @@
+import hermesLogo from "../mcp/logos/hermes.png";
+import openClawLogo from "../mcp/logos/openclaw.png";
+import { localAcpBrand } from "../settings/localAcpBrand";
 import { type CSSProperties, memo } from "react";
 
 import {
@@ -90,6 +93,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
   accentColor?: string | undefined;
+  localAcpCommandPath?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
@@ -113,6 +117,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
+  const localBrand = isAcpRegistry ? localAcpBrand(props.localAcpCommandPath) : undefined;
+  const localLogo =
+    localBrand === "hermes" ? hermesLogo : localBrand === "openclaw" ? openClawLogo : undefined;
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
   const acpRegistryIconUrl = resolveProviderInstanceAcpRegistryIconUrl({
@@ -130,7 +137,14 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
+      {localLogo ? (
+        <img
+          src={localLogo}
+          alt=""
+          aria-hidden
+          className={cn("size-5 shrink-0 object-contain", iconClassName)}
+        />
+      ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"
