@@ -1,8 +1,11 @@
 #!/bin/bash
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
-cd /Users/edge/t3code/docs/designs/desktop-agent
-SID=$(uuidgen | tr A-Z a-z); echo $SID > .egm_session_id
-nohup claude -p --model claude-fable-5-2 --effort medium --session-id $SID --permission-mode acceptEdits \
- --allowedTools "Read Write Edit Glob Grep Task Agent WebSearch WebFetch Skill TodoWrite Bash(ls:*) Bash(cat:*) Bash(find:*) Bash(grep:*) Bash(git status:*) Bash(git log:*) Bash(wc:*) Bash(head:*)" \
- --output-format json "$(cat draft_prompt.txt)" > draft_run.json 2> draft_run.err < /dev/null &
-echo started $SID pid $!
+DIR=/Users/edge/t3code/docs/designs/desktop-agent
+cd "$DIR"
+# One-shot Hermes Agent. Model/provider come from ~/.hermes/config.yaml
+# (do not override). Approvals are auto-bypassed in -z mode.
+# Resume uses --resume latest --in DIR rather than a pre-assigned session id.
+nohup hermes -z "$(cat draft_prompt.txt)" --in "$DIR" --reasoning medium --usage-file draft_usage.json \
+  > draft_run.out 2> draft_run.err < /dev/null &
+echo $! > .egm_hermes.pid
+echo started pid $!
