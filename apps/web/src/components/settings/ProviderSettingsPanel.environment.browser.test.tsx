@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderInstanceEnvironmentVariableName,
   type ProviderAuthState,
   type ServerProvider,
   type UnifiedSettings,
@@ -308,6 +309,33 @@ describe("EnvironmentProviderSettings routing", () => {
       },
       {},
     );
+  });
+
+  it("shows Baseten in the OpenClaw editor without publishing an environment row", async () => {
+    await setup();
+    const id = ProviderInstanceId.make("acpRegistry_openclaw");
+    const openRouter = {
+      name: ProviderInstanceEnvironmentVariableName.make("OPEN_ROUTER_API_KEY"),
+      sensitive: true,
+      value: "",
+      valueRedacted: true,
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [id]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          displayName: "OpenClaw",
+          environment: [openRouter],
+        },
+      },
+    };
+    await using screen = await render(panel({ targetInstanceId: id }));
+    await expect.element(screen.getByText("Not configured in T3")).toBeVisible();
+    await expect.element(screen.getByLabelText("Baseten API key")).toBeDisabled();
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    expect(state.updateSettings).not.toHaveBeenCalled();
+    expect(state.settings.providerInstances[id]?.environment).toEqual([openRouter]);
   });
 
   it("routes explicit ACP browser authentication consent to the selected environment", async () => {

@@ -1364,6 +1364,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    manageOpenClawCredential: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-openclaw-credential",
+      tag: WS_METHODS.serverManageOpenClawCredential,
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

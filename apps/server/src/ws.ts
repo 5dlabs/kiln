@@ -1,4 +1,9 @@
-import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  isManagedDriverAllowed,
+  OrchestrationDispatchCommandError,
+  ProviderDriverKind,
+} from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
@@ -184,6 +189,7 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as OpenClawCredentials from "./provider/OpenClawCredentials.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "./serverSettings.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
@@ -1534,6 +1540,23 @@ export const layerWsRpc = (
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const memory = yield* MemoryService.MemoryService;
       const secretResolver = yield* SecretResolver.SecretResolver;
+      const hostPlatform = yield* HostProcess.Platform;
+      const openClawDriver = ProviderDriverKind.make("acpRegistry");
+      const providerPolicy = serverSettings.managedPolicy?.limits?.providers;
+      const manageOpenClawCredential = OpenClawCredentials.make({
+        stateDir: config.stateDir,
+        available: hostPlatform === "darwin",
+        writesLocked:
+          !isManagedDriverAllowed(serverSettings.managedPolicy, openClawDriver) ||
+          providerPolicy?.lockedInstanceFields?.[openClawDriver]?.includes("environment") === true,
+        getSettings: serverSettings.getSettings,
+        importSecret: (reference) =>
+          secretResolver.invalidate([reference]).pipe(
+            Effect.andThen(secretResolver.read([reference])),
+            Effect.map(([value]) => value),
+            Effect.ensuring(secretResolver.invalidate([reference])),
+          ),
+      });
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -1874,6 +1897,7 @@ export const layerWsRpc = (
           threadFindProgressive: true,
           secretProviderSettings: true,
           secretReferences: true,
+          openClawKeychainCredentials: hostPlatform === "darwin",
           secretRequestReferences: true,
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
@@ -2651,6 +2675,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.serverManageOpenClawCredential]: manageOpenClawCredential,
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({ patch, providerInstanceMutation }) {
