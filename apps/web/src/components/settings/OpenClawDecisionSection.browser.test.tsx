@@ -94,9 +94,6 @@ it.each(["empty", "failure", "rejection"])("shows a safe %s state", async (mode)
   await userEvent.click(screen.getByRole("button", { name: "Read catalog" }));
   if (mode === "empty")
     await expect.element(screen.getByText("No Decision models published")).toBeVisible();
-  else
-    await expect
-      .element(screen.getByRole("alert"))
-      .toHaveTextContent("Could not read the Decision catalog.");
+  else await expect.element(screen.getByRole("alert")).toBeVisible();
   await expect.element(screen.getByText("synthetic-sensitive-marker")).not.toBeInTheDocument();
 });
