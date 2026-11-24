@@ -112,6 +112,21 @@ The reference ID identifies a staged credential. Gateway configuration and provi
 verification require a separate cutover. Keep any existing Gateway reference during that
 cutover so you can restore it if the staged reference fails.
 
+## OpenClaw Decision catalog
+
+On web or desktop, open **Settings → Providers → OpenClaw → Decision catalog (read-only)**.
+Enter the OpenClaw profile on the selected environment (for example, `t3-subscription`) and
+choose **Read catalog**. Provider management permission is required. The panel shows the gateway's
+global `decisionModel` default and its published Decision models; individual agents may override
+or disable that default. These non-chat models do not belong in **Custom models**.
+
+This reads metadata only: it never evaluates, probes, refreshes provider inventory, or changes
+configuration. An empty catalog does not establish whether provider credentials are usable.
+The server runs the official `openclaw` CLI, which resolves gateway authentication itself.
+If `openclaw` on the server's PATH is an ACP-only wrapper, start T3 with
+`T3CODE_OPENCLAW_CLI` pointing to the official executable instead. The profile is selected
+explicitly because ACP wrappers do not expose their gateway configuration to T3.
+
 ## Models and options
 
 The model picker lists the models the agent reports. If the agent reports none, or hides some, add

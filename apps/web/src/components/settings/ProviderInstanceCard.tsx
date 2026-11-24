@@ -46,6 +46,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { OpenClawCredentialsSection } from "./OpenClawCredentialsSection";
+import { OpenClawDecisionSection } from "./OpenClawDecisionSection";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
@@ -1366,6 +1367,13 @@ export function ProviderInstanceCard({
         >
           {runtimeFields}
         </SettingsSection>
+      ) : null}
+
+      {environmentId !== undefined && isOpenClawProviderInstance(instanceId, instance) ? (
+        <OpenClawDecisionSection
+          key={`${environmentId}/${instanceId}`}
+          environmentId={environmentId}
+        />
       ) : null}
 
       {environmentId !== undefined && isOpenClawProviderInstance(instanceId, instance) ? (

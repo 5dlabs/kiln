@@ -190,6 +190,7 @@ import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as OpenClawCredentials from "./provider/OpenClawCredentials.ts";
+import * as OpenClawDecision from "./provider/OpenClawDecision.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ServerSettings from "./serverSettings.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
@@ -1543,6 +1544,9 @@ export const layerWsRpc = (
       const hostPlatform = yield* HostProcess.Platform;
       const openClawDriver = ProviderDriverKind.make("acpRegistry");
       const providerPolicy = serverSettings.managedPolicy?.limits?.providers;
+      const openClawDecision = yield* OpenClawDecision.OpenClawDecision.pipe(
+        Effect.provide(OpenClawDecision.layer),
+      );
       const manageOpenClawCredential = OpenClawCredentials.make({
         stateDir: config.stateDir,
         available: hostPlatform === "darwin",
@@ -2675,6 +2679,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.serverReadOpenClawDecision]: openClawDecision.read,
         [WS_METHODS.serverManageOpenClawCredential]: manageOpenClawCredential,
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
