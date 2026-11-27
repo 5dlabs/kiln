@@ -3271,4 +3271,119 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(spawned, restarts ? 2 : 1);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
+
+  it.effect.each([
+    {
+      name: "JSON-RPC auth required with no agent-managed auth method",
+      authMethods: [],
+      sessionNewError: { code: -32000, message: "Authentication required" },
+      requiresSignIn: true,
+    },
+    {
+      name: "JSON-RPC auth required with interactive terminal auth method",
+      authMethods: [
+        {
+          id: "hermes-setup",
+          name: "Configure Hermes provider",
+          type: "terminal",
+          args: ["--setup"],
+        },
+      ],
+      sessionNewError: { code: -32000, message: "Authentication required" },
+      requiresSignIn: true,
+    },
+    {
+      name: "unrelated internal error during session open",
+      authMethods: [],
+      sessionNewError: { code: -32603, message: "Internal error" },
+      requiresSignIn: undefined,
+    },
+  ] as const)(
+    "classifies requiresSignIn for $name during session open",
+    ({ authMethods, sessionNewError, requiresSignIn }) =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const replayDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-auth-" });
+        const scriptPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-replay-agent.ts", import.meta.url),
+        );
+        const transcript = yield* decodeAcpReplayTranscript(
+          {
+            provider: ACP_REGISTRY_PROVIDER,
+            protocol: "acp.ndjson-jsonrpc",
+            version: "1",
+            scenario: "acp-auth-classification",
+            entries: [
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "initialize", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "initialize",
+                  result: {
+                    protocolVersion: 1,
+                    authMethods,
+                    agentCapabilities: {},
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                frame: { kind: "request", method: "session/new", params: "<any>" },
+              },
+              {
+                type: "emit_inbound",
+                frame: {
+                  kind: "response",
+                  method: "session/new",
+                  error: sessionNewError,
+                },
+              },
+            ] as never,
+          },
+          ACP_REGISTRY_PROVIDER,
+        ).pipe(Effect.orDie);
+        const instanceId = ProviderInstanceId.make("acpRegistry_hermes");
+        const adapter = yield* makeAcpRegistryAdapterV2({
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId,
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            source: "local",
+            commandPath: "hermes",
+            commandArgs: ["acp"],
+            ...(authMethods.length > 0 ? { authMethodId: authMethods[0]!.id } : {}),
+          }),
+          environment: {},
+          makeRuntime: makeAcpReplayRuntime({
+            transcript,
+            statusPath: path.join(replayDir, "status.json"),
+            scriptPath,
+            childProcessSpawner,
+            fileSystem,
+          }),
+        }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+        const error = yield* adapter
+          .openSession({
+            threadId: ThreadId.make("thread-acp-auth-classification"),
+            providerSessionId: ProviderSessionId.make("session-acp-auth-classification"),
+            modelSelection: { instanceId, model: "default" },
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: replayDir,
+            }),
+          })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "ProviderAdapterOpenSessionError");
+        assert.equal(
+          error._tag === "ProviderAdapterOpenSessionError" ? error.requiresSignIn : undefined,
+          requiresSignIn,
+        );
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
 });

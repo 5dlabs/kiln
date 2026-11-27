@@ -554,4 +554,41 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
     }),
   );
+
+  it("names missing local ACP executable paths instead of reporting PATH", () => {
+    const absoluteSnapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({
+        source: "local",
+        commandPath: "/Users/edge/.openclaw-t3-subscription/bin/openclaw",
+      }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        status: "missing_runner",
+        version: null,
+        distribution: "local",
+        runner: "/Users/edge/.openclaw-t3-subscription/bin/openclaw",
+      },
+    });
+    expect(absoluteSnapshot.status).toBe("error");
+    expect(absoluteSnapshot.message).toBe(
+      "Local ACP executable '/Users/edge/.openclaw-t3-subscription/bin/openclaw' was not found or is not executable.",
+    );
+
+    const bareCommandSnapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ source: "local", commandPath: "hermes", commandArgs: ["acp"] }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        status: "missing_runner",
+        version: null,
+        distribution: "local",
+        runner: "hermes",
+      },
+    });
+    expect(bareCommandSnapshot.status).toBe("error");
+    expect(bareCommandSnapshot.message).toBe(
+      "Local ACP executable 'hermes' is not available on this environment's PATH.",
+    );
+  });
 });

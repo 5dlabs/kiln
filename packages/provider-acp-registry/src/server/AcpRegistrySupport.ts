@@ -486,6 +486,7 @@ export type AcpRegistryInspection =
       readonly status: "missing_runner";
       readonly version: null;
       readonly distribution: "local";
+      readonly runner: string;
     }
   | {
       readonly status: "unprepared";
@@ -500,6 +501,16 @@ export type AcpRegistryInspection =
       readonly distribution: AcpRegistryDistributionKind | "local";
       readonly documentationUrl?: string;
     };
+
+export function formatMissingLocalExecutableMessage(commandPath: string): string {
+  const trimmed = commandPath.trim();
+  if (trimmed.length === 0) {
+    return "Local ACP executable is not available on this environment's PATH.";
+  }
+  return /[\\/]/.test(trimmed)
+    ? `Local ACP executable '${trimmed}' was not found or is not executable.`
+    : `Local ACP executable '${trimmed}' is not available on this environment's PATH.`;
+}
 
 export class AcpRegistryCatalog extends Context.Service<
   AcpRegistryCatalog,
@@ -1747,6 +1758,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               status: "missing_runner",
               version: null,
               distribution: "local",
+              runner: command,
             } as const)
           : ({ status: "ready", agentId: command, version: null, distribution: "local" } as const);
       }
@@ -1867,7 +1879,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         if (command === undefined) {
           return yield* new AcpRegistryError({
             reason: "runner_unavailable",
-            detail: "Local ACP executable is not available on this environment's PATH.",
+            detail: formatMissingLocalExecutableMessage(executable),
           });
         }
         yield* validateLocalExecutable(command);

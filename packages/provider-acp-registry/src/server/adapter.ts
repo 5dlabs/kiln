@@ -227,6 +227,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     ...openClawInterruptions,
     ...(isHermes ? { sharedAgentProcess: true } : {}),
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+    requiresSignIn: AcpSessionRuntime.isAcpSignInRequiredError,
     promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause),
     ...(registryAgentId === "factory-droid"
       ? { extractElicitationForm: extractDroidElicitationForm }
