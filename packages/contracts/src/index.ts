@@ -74,5 +74,6 @@ export * from "./worktreeSetup.ts";
 export * from "./secretRequest.ts";
 export * from "./secretReference.ts";
 export * from "./openClawCredentials.ts";
+export * from "./openClawDecision.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";

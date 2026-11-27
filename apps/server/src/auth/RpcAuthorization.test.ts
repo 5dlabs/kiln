@@ -102,6 +102,7 @@ describe("RPC scope middleware", () => {
     WS_METHODS.serverProbe,
     WS_METHODS.serverRetryResourceTelemetry,
     WS_METHODS.serverManageOpenClawCredential,
+    WS_METHODS.serverReadOpenClawDecision,
   ] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
@@ -131,6 +132,9 @@ describe("RPC scope middleware", () => {
               group.toLayerHandler(WS_METHODS.serverManageOpenClawCredential, () =>
                 Effect.sync(() => handled.push("credential")).pipe(Effect.andThen(Effect.never)),
               ),
+              group.toLayerHandler(WS_METHODS.serverReadOpenClawDecision, () =>
+                Effect.sync(() => handled.push("decision")).pipe(Effect.andThen(Effect.never)),
+              ),
               RpcAuthorization.layer(scopes),
             ),
           ),
@@ -149,6 +153,11 @@ describe("RPC scope middleware", () => {
             provider: "openrouter",
             action: { type: "status" },
           }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* client[WS_METHODS.serverReadOpenClawDecision]({ profile: "test-profile" }).pipe(
+            Effect.flip,
+          ),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
         expect(handled).toEqual([]);
       }).pipe(Effect.scoped),
