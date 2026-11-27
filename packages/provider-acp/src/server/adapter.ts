@@ -309,7 +309,8 @@ export interface AcpAdapterV2Flavor {
   /**
    * Runs before `session/prompt`. The returned check sees a prompt the agent ended
    * without an error or cancel, and reports a failure its stop reason hid. A reported
-   * failure restarts the runtime before the next turn.
+   * failure restarts the runtime before the next turn unless
+   * `preserveRuntimeOnHiddenFailure` says the agent process is still healthy.
    */
   readonly watchPromptOutcome?: (
     sessionId: string,
@@ -318,6 +319,7 @@ export interface AcpAdapterV2Flavor {
       result: EffectAcpSchema.PromptResponse,
     ) => Effect.Effect<OrchestrationV2ProviderFailure | undefined>
   >;
+  readonly preserveRuntimeOnHiddenFailure?: boolean;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -5907,16 +5909,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       ),
                     ),
                   ),
-                  Effect.ensuring(
-                    runRuntimeCallbackAtGeneration(
-                      generation,
-                      Ref.update(pendingRuntimeRequests, (current) => {
-                        const updated = new Map(current);
-                        updated.delete(String(requestId));
-                        return updated;
-                      }),
-                    ).pipe(Effect.asVoid),
-                  ),
+                  Effect.ensuring(releasePendingRuntimeRequest(generation, String(requestId))),
                 );
               }),
             );
@@ -5930,6 +5923,46 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ),
         );
 
+        const cancelPendingRuntimeRequest = Effect.fnUntraced(function* (
+          request: PendingRuntimeRequest,
+          now: DateTime.Utc,
+        ) {
+          const cancelled = yield* request.type === "approval"
+            ? Deferred.succeed(request.decision, "cancel")
+            : Deferred.succeed(request.answers, null);
+          if (!cancelled) return;
+
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver,
+            threadId: request.node.threadId,
+            runtimeRequest: {
+              ...request.runtimeRequest,
+              status: "cancelled",
+              resolvedAt: now,
+            },
+          });
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver,
+            node: {
+              ...request.node,
+              status: "cancelled",
+              completedAt: now,
+            },
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...request.turnItem,
+              status: "cancelled",
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* () {
           const waiting = turnAttached;
           turnAttached = yield* Deferred.make<boolean>();
@@ -5941,48 +5974,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (requests.length === 0) return;
 
           const now = yield* DateTime.now;
-          yield* Effect.forEach(
-            requests,
-            (request) =>
-              Effect.gen(function* () {
-                const cancelled = yield* request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel")
-                  : Deferred.succeed(request.answers, null);
-                if (!cancelled) return;
-
-                yield* emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver,
-                  threadId: request.node.threadId,
-                  runtimeRequest: {
-                    ...request.runtimeRequest,
-                    status: "cancelled",
-                    resolvedAt: now,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver,
-                  node: {
-                    ...request.node,
-                    status: "cancelled",
-                    completedAt: now,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver,
-                  turnItem: {
-                    ...request.turnItem,
-                    status: "cancelled",
-                    completedAt: now,
-                    updatedAt: now,
-                  },
-                });
-              }),
-            { concurrency: 1, discard: true },
-          );
+          yield* Effect.forEach(requests, (request) => cancelPendingRuntimeRequest(request, now), {
+            concurrency: 1,
+            discard: true,
+          });
         });
+
+        // A handler interrupted before its answer (the agent died) still owes the
+        // client a resolution, or its card stays pending after the turn ends.
+        const releasePendingRuntimeRequest = (generation: number, requestId: string) =>
+          runRuntimeCallbackAtGeneration(
+            generation,
+            Effect.gen(function* () {
+              const request = yield* Ref.modify(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.delete(requestId);
+                return [current.get(requestId), updated] as const;
+              });
+              if (request !== undefined) {
+                yield* cancelPendingRuntimeRequest(request, yield* DateTime.now);
+              }
+            }),
+          ).pipe(Effect.asVoid);
 
         const mutateCarryoverSubagentStatus = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
@@ -6648,16 +6661,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               } = admitted.value.pending;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
-                  runRuntimeCallbackAtGeneration(
-                    handlerGeneration,
-                    Ref.update(pendingRuntimeRequests, (current) => {
-                      const updated = new Map(current);
-                      updated.delete(String(requestId));
-                      return updated;
-                    }),
-                  ).pipe(Effect.asVoid),
-                ),
+                Effect.ensuring(releasePendingRuntimeRequest(handlerGeneration, String(requestId))),
               );
               // A card that never offered "this session" (Kiro's, whose
               // allow_always saves a workspace rule) cannot be answered with
@@ -8478,7 +8482,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       result.stopReason === "cancelled"
                         ? undefined
                         : yield* checkPromptOutcome(result);
-                    if (hiddenFailure !== undefined) {
+                    if (
+                      hiddenFailure !== undefined &&
+                      flavor.preserveRuntimeOnHiddenFailure !== true
+                    ) {
                       yield* Ref.set(runtimeRestartRequired, true);
                     }
                     const failure =
@@ -8540,6 +8547,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (!interrupted && flavor.restartRuntimeAfterPromptError?.(failure) === true) {
                       yield* Ref.set(runtimeRestartRequired, true);
                     }
+                    // No agent remains to answer requests the failed prompt left open.
+                    yield* cancelPendingRuntimeRequests();
                     yield* finalizeTurn(
                       context,
                       interrupted ? "interrupted" : "failed",

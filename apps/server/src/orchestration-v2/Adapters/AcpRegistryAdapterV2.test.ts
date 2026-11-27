@@ -1389,6 +1389,24 @@ describe("AcpRegistryAdapterV2", () => {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
+      // Local wrappers are recognized by executable name: OpenClaw rejects session MCP,
+      // while Hermes keeps each thread's T3 tools.
+      assert.deepEqual(
+        yield* sessionMcpServers({
+          source: "local",
+          commandPath: "/opt/openclaw-t3/bin/openclaw",
+          commandArgs: [],
+        }),
+        { new: [], load: [] },
+      );
+      assert.deepEqual(
+        yield* sessionMcpServers({
+          source: "local",
+          commandPath: "/opt/hermes-t3/bin/hermes",
+          commandArgs: ["acp"],
+        }),
+        { new: stdio("Bearer opened-token"), load: stdio("Bearer rotated-token") },
+      );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
@@ -1468,6 +1486,213 @@ describe("AcpRegistryAdapterV2", () => {
       assert.equal(agentEnvironment?.T3CODE_THREAD_ID, "thread-acp-registry-thread-env");
       assert.equal(agentEnvironment?.T3_ACP_MCP_ENDPOINT, endpoint);
       assert.equal(agentEnvironment?.T3_ACP_MCP_AUTHORIZATION, "Bearer thread-env-token");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("fails OpenClaw's interruption notice without restarting the bridge", () =>
+    Effect.gen(function* () {
+      const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const instanceId = ProviderInstanceId.make("acp-registry-openclaw-interruption");
+      const threadId = ThreadId.make("thread-acp-registry-openclaw-interruption");
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let agentSpawns = 0;
+      const countingSpawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (command._tag === "StandardCommand" && command.command === process.execPath) {
+            agentSpawns += 1;
+          }
+        }).pipe(Effect.andThen(spawner.spawn(command))),
+      );
+      const withCountedSpawns = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, countingSpawner),
+        );
+      const adapter = yield* withCountedSpawns(
+        makeAcpRegistryAdapterV2({
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId,
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            source: "local",
+            commandPath: "/opt/openclaw-t3/bin/openclaw",
+            commandArgs: [],
+          }),
+          environment: {},
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+              resolve: () =>
+                Effect.succeed({
+                  distribution: "local" as const,
+                  spawn: {
+                    command: process.execPath,
+                    args: [mockAgentPath],
+                    env: {
+                      T3_ACP_PROMPT_RESPONSE_TEXT:
+                        "[OpenClaw interruption] Explicit auth order for openai has no usable profiles.",
+                    },
+                  },
+                }),
+            }),
+          ),
+        ),
+      );
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* withCountedSpawns(
+        adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-openclaw-interruption"),
+          modelSelection,
+          runtimePolicy,
+        }),
+      );
+      const providerThread = yield* withCountedSpawns(
+        runtime.ensureThread({ threadId, modelSelection, runtimePolicy }),
+      );
+      const runTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal,
+            }),
+          );
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          );
+          return events.at(-1);
+        }).pipe(withCountedSpawns);
+      for (const ordinal of [1, 2]) {
+        const terminal = yield* runTurn(ordinal);
+        if (terminal?.type !== "turn.terminal") return assert.fail("expected a terminal");
+        assert.equal(terminal.status, "failed");
+        assert.equal(
+          terminal.failure?.message,
+          "Explicit auth order for openai has no usable profiles.",
+        );
+      }
+      assert.equal(agentSpawns, 1, "the bridge serves the retry without a respawn");
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
+  it.effect("cancels an unanswered approval when the Hermes process dies", () =>
+    Effect.gen(function* () {
+      const mockAgentPath = yield* (yield* Path.Path).fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const instanceId = ProviderInstanceId.make("acp-registry-hermes-exit");
+      const threadId = ThreadId.make("thread-acp-registry-hermes-exit");
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const agents: Array<ChildProcessSpawner.ChildProcessHandle> = [];
+      const recordingSpawner = ChildProcessSpawner.make((command) =>
+        spawner.spawn(command).pipe(
+          Effect.tap((handle) =>
+            Effect.sync(() => {
+              if (command._tag === "StandardCommand" && command.command === process.execPath) {
+                agents.push(handle);
+              }
+            }),
+          ),
+        ),
+      );
+      const withRecordedSpawns = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner),
+        );
+      const adapter = yield* withRecordedSpawns(
+        makeAcpRegistryAdapterV2({
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId,
+          settings: yield* decodeAcpRegistryAdapterSettings({
+            source: "local",
+            commandPath: "/opt/hermes-t3/bin/hermes",
+            commandArgs: ["acp"],
+          }),
+          environment: {},
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
+              resolve: () =>
+                Effect.succeed({
+                  distribution: "local" as const,
+                  spawn: {
+                    command: process.execPath,
+                    args: [mockAgentPath],
+                    env: { T3_ACP_EMIT_TOOL_CALLS: "1" },
+                  },
+                }),
+            }),
+          ),
+        ),
+      );
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const runtime = yield* withRecordedSpawns(
+        adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-hermes-exit"),
+          modelSelection,
+          runtimePolicy,
+        }),
+      );
+      const providerThread = yield* withRecordedSpawns(
+        runtime.ensureThread({ threadId, modelSelection, runtimePolicy }),
+      );
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+        }),
+      );
+      const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+      const takeUntil = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+        Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(events);
+            seen.push(event);
+            if (predicate(event)) return event;
+          }
+        });
+      const pending = yield* takeUntil(
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+      );
+      if (pending.type !== "runtime_request.updated") return assert.fail("expected a request");
+      yield* agents[0]!.kill({ killSignal: "SIGKILL" });
+      const terminal = yield* takeUntil((event) => event.type === "turn.terminal");
+      assert.equal(terminal.type === "turn.terminal" ? terminal.status : null, "failed");
+      assert.isTrue(
+        seen.some(
+          (event) =>
+            event.type === "runtime_request.updated" &&
+            event.runtimeRequest.id === pending.runtimeRequest.id &&
+            event.runtimeRequest.status === "cancelled",
+        ),
+        "the approval card must not outlive the agent that asked",
+      );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
