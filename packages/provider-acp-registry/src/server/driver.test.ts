@@ -28,6 +28,21 @@ import {
 } from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
+it("retains large ACP catalogs and their final model", () => {
+  const availableModels = Array.from({ length: 452 }, (_, index) => ({
+    modelId: `model-${index}`,
+    name: `Model ${index}`,
+  }));
+  const result = normalizeAcpRegistryLiveConfiguration([], undefined, {
+    currentModelId: "model-451",
+    availableModels,
+  });
+  expect(result.models.map((model) => model.id)).toEqual(
+    availableModels.map((model) => model.modelId),
+  );
+  expect(result.currentModelId).toBe("model-451");
+});
+
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
   instanceId: ProviderInstanceId.make("acpRegistry_test"),
