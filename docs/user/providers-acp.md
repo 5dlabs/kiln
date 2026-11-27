@@ -46,12 +46,17 @@ Choose **Hermes** or **OpenClaw** in **Settings → Providers → Add provider**
 must already be configured there. Use the absolute executable path if T3 cannot find it on PATH.
 Hermes also needs its ACP extra installed.
 
+If you use a wrapper to select a profile or load credentials, set the executable to the wrapper's
+absolute path on that environment. Keep the `acp` argument if the wrapper forwards arguments to
+the agent CLI. Remove it if the wrapper already starts the ACP bridge.
+
 Hermes receives T3's thread-scoped MCP tools through ACP. Its additional configured tools
 come from the Gateway profile's `mcp_servers`, scoped with `platform_toolsets.acp`.
 OpenClaw receives an empty session MCP list because its ACP bridge rejects injection.
 This is transport compatibility only: T3 thread-scoped tools are not yet connected to
 its Gateway. Configure other OpenClaw tools in the Gateway's `mcp.servers` and restrict
-access through the agent's tool policy. External OAuth alone does not supply T3 thread identity. Let OpenClaw allocate a session per thread. A fixed `--session` or
+access through the agent's tool policy. External OAuth alone does not supply T3 thread identity.
+Let OpenClaw allocate a session per thread. A fixed `--session` or
 `--session-label` can attach multiple threads to the same conversation. Use **Supervised**
 in T3 for the first run and review the local agent's own permissions as well.
 See [Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/acp),
@@ -60,6 +65,11 @@ See [Hermes ACP](https://hermes-agent.nousresearch.com/docs/user-guide/features/
 
 To disconnect, disable the provider under **Settings → Providers**. Use the Gateway to
 manage its MCP settings and saved sessions.
+
+If the provider check fails, confirm that the environment can find the executable and that
+the intended Gateway is running. If a listed model fails when you send a message, check the
+upstream model account in that same profile. A successful ACP connection can list models
+before the upstream account is ready to use them.
 
 ## Where agents run
 
@@ -130,7 +140,8 @@ explicitly because ACP wrappers do not expose their gateway configuration to T3.
 ## Models and options
 
 The model picker lists the models the agent reports. If the agent reports none, or hides some, add
-your own model IDs under **Custom models** in the instance settings.
+your own model IDs under **Custom models** in the instance settings. The catalog size varies
+by agent, version, and configuration. Use **Search models** to find a model in a large catalog.
 
 Other settings the agent offers, such as reasoning effort or approval mode, appear in the
 composer's model picker, beside the model list, like they do for built-in providers. Models and options that change while an agent
