@@ -10,6 +10,8 @@ import {
   encodeVoiceSessionAudioFrame,
   VoiceConversationGrant,
   VoiceHealthReport,
+  VoiceRealtimeCommand,
+  VoiceRealtimeEvent,
   VoiceSayInput,
   VoiceWatchInput,
   VoiceSessionCommand,
@@ -21,6 +23,34 @@ const ok = (schema: Schema.Top, value: unknown) =>
   Exit.isSuccess(Schema.decodeUnknownExit(schema as never)(value));
 
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+
+it("defaults LiveKit routing to enabled and accepts LiveKit Cloud project origins, opt-out, server-stored credentials, and secret references", () => {
+  expect(decodeSettings({}).liveKitVoice).toEqual({
+    enabled: true,
+    projectUrl: "",
+    apiKey: "",
+    apiSecret: "",
+  });
+  const reference = { provider: "work", reference: "op://Work/LiveKit/key" };
+  expect(
+    ok(ServerSettingsPatch, {
+      liveKitVoice: { enabled: false, projectUrl: "wss://cto.livekit.cloud", apiKey: reference },
+    }),
+  ).toBe(true);
+  for (const field of ["apiKey", "apiSecret"] as const) {
+    expect(ok(ServerSettingsPatch, { liveKitVoice: { [field]: "inline-key" } })).toBe(true);
+  }
+  for (const projectUrl of [
+    "https://cto.livekit.cloud",
+    "wss://cto.livekit.cloud/path",
+    "wss://cto.livekit.cloud.evil.test",
+    "wss://user@cto.livekit.cloud",
+    "wss://cto.livekit.cloud?secret=value",
+    "wss://cto.livekit.cloud:443",
+  ]) {
+    expect(ok(ServerSettingsPatch, { liveKitVoice: { projectUrl } })).toBe(false);
+  }
+});
 
 describe("ElevenLabs settings", () => {
   it("defaults to no key, no voice and no voice thread on settings written before voice", () => {
@@ -116,6 +146,72 @@ describe("voice session frames", () => {
       { voiceWatchedThreadIds: Array.from({ length: 21 }, (_, i) => `t${i}`) },
       false,
     ],
+    [
+      VoiceRealtimeCommand,
+      {
+        type: "submit",
+        operationId: "op_1",
+        threadId: "t1",
+        text: "Check the status.",
+        modelSelection: {
+          instanceId: "claude-work",
+          model: "claude-sonnet-4-6",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      },
+      true,
+    ],
+    [
+      VoiceRealtimeCommand,
+      {
+        type: "submit",
+        operationId: "op_2",
+        threadId: "t1",
+        text: "Check the status.",
+        modelSelection: { instanceId: "claude-work", model: "" },
+      },
+      false,
+    ],
+    [
+      VoiceRealtimeCommand,
+      { type: "speak", resultId: "voice-result:run-1", text: "Build passed." },
+      true,
+    ],
+    [VoiceRealtimeCommand, { type: "speak", resultId: "", text: "Build passed." }, false],
+    [
+      VoiceRealtimeEvent,
+      {
+        type: "room-ready",
+        url: "wss://cto.livekit.cloud",
+        token: "jwt-token",
+        threadId: "t1",
+        inputTrack: "t3-voice-input",
+        outputTrack: "t3-voice-output",
+      },
+      true,
+    ],
+    [
+      VoiceRealtimeEvent,
+      {
+        type: "room-ready",
+        url: "wss://evil.example",
+        token: "jwt-token",
+        threadId: "t1",
+        inputTrack: "t3-voice-input",
+        outputTrack: "t3-voice-output",
+      },
+      false,
+    ],
+    [
+      VoiceRealtimeEvent,
+      {
+        type: "provider-event",
+        event: { type: "t3.playback.drained", response_id: "resp-1", confirmed: true },
+      },
+      true,
+    ],
+    [VoiceRealtimeEvent, { type: "provider-end", cause: "provider-idle-timeout" }, true],
+    [VoiceRealtimeEvent, { type: "provider-end", cause: "unknown-cause" }, false],
   ] as const)("%# decodes as expected", (schema, value, accepted) => {
     expect(ok(schema, value)).toBe(accepted);
   });

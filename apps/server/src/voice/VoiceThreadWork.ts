@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  type ModelSelection,
   type ProjectId,
   type RunId,
   type ThreadId,
@@ -48,7 +49,12 @@ export function bindVoiceThreadWork(
      * A Realtime spoken turn: the user's own message in this chat, delivered as typing it would
      * be, so the chat's model answers with its whole context. Replays return the first receipt.
      */
-    submit: Effect.fn("VoiceThreadWork.submit")(function* (operationId: string, text: string) {
+    submit: Effect.fn("VoiceThreadWork.submit")(function* (
+      operationId: string,
+      text: string,
+      modelSelection?: ModelSelection,
+      mode: "auto" | "immediate" = "auto",
+    ) {
       const receipt = yield* threads.sendToThread({
         projectId,
         threadId,
@@ -56,9 +62,10 @@ export function bindVoiceThreadWork(
         messageId: operationMessageId(operationId),
         text: `${VOICE_UTTERANCE_PREFIX}${text}`,
         attachments: [],
+        ...(modelSelection === undefined ? {} : { modelSelection }),
         createdBy: "user",
         creationSource: "web",
-        mode: "auto",
+        mode,
       });
       return {
         threadId,

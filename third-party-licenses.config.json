@@ -230,6 +230,46 @@
   ],
   "packageOverrides": [
     {
+      "name": "@livekit/rtc-ffi-bindings",
+      "version": "0.15.0",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://github.com/livekit/rust-sdks/tree/main/livekit-ffi-node-bindings",
+      "generatedNotice": {
+        "licenseId": "Apache-2.0",
+        "copyrights": [
+          "Copyright 2023 LiveKit, Inc.",
+          "Copyright 2025 LiveKit, Inc.",
+          "Copyright 2026 LiveKit, Inc."
+        ]
+      }
+    },
+    {
+      "name": "@livekit/rtc-ffi-bindings-darwin-arm64",
+      "version": "0.15.0",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://github.com/livekit/rust-sdks/tree/main/livekit-ffi-node-bindings",
+      "generatedNotice": {
+        "licenseId": "Apache-2.0",
+        "copyrights": ["Copyright 2023 LiveKit, Inc."]
+      }
+    },
+    {
+      "name": "@bufbuild/protobuf",
+      "version": "1.10.1",
+      "license": "Apache-2.0 AND BSD-3-Clause",
+      "sourceUrl": "https://github.com/bufbuild/protobuf-es/tree/v1.10.1/packages/protobuf",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright 2021-2024 Buf Technologies, Inc."]
+        },
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2008 Google Inc. All rights reserved."]
+        }
+      ]
+    },
+    {
       "name": "entities",
       "version": "8.1.0",
       "license": "BSD-2-Clause",

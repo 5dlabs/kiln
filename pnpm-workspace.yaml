@@ -10,9 +10,11 @@ packages:
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
 # where anything outside onlyBuiltDependencies was silently not built.
 allowBuilds:
+  "@livekit/local-inference": false
   browser-tabs-lock: false
   bufferutil: false
   core-js: false
+  protobufjs: false
   # No install script since Electron 44; ensure:electron runs install.js.
   # Keep the key: pnpm fails installs that still record a removed `true`.
   electron: false
@@ -211,6 +213,9 @@ overrides:
   # zod 3 has a high advisory (GHSA-mrhx-c7xc-m3w5) fixed only in 4.6.6. @vercel/config only
   # builds a z.object of z.string().regex() and calls parse, which zod 4 keeps unchanged.
   "@vercel/config>zod": 4.6.7
+  # @livekit/agents depends on @opentelemetry/api@^1.9.0 while its @opentelemetry/sdk-*
+  # siblings require <1.10.0.
+  "@livekit/agents>@opentelemetry/api": 1.9.0
 
 packageExtensions:
   "@clerk/expo@*":
@@ -320,3 +325,5 @@ minimumReleaseAgeExclude:
   - "@anthropic-ai/claude-agent-sdk@0.3.321"
   - "@pierre/diffs@1.7.0-beta.3"
   - "@pierre/highlights@0.5.0"
+  - "@livekit/agents-plugin-elevenlabs@1.11.0"
+  - "@livekit/agents@1.11.0"

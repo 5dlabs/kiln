@@ -1,34 +1,169 @@
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  isSecretReference,
+  LiveKitProjectUrl,
   VOICE_REALTIME_PATH,
   VOICE_REALTIME_MAX_COMMAND_BYTES,
   VoiceRealtimeCommand,
+  type SecretReference,
+  type VoiceRealtimeErrorCategory,
   type VoiceRealtimeEvent,
+  type VoiceRealtimeFailureStage,
+  type VoiceRealtimeProviderEndCause,
+  type VoiceRealtimeProviderEvent,
+  type VoiceRealtimeTransport,
   type RunId,
   type ThreadId,
   VoiceSessionError,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- randomUUID for per-attempt diagnostic correlation.
+import * as NodeCrypto from "node:crypto";
+import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { ServerConfig } from "../config.ts";
+import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
+import { makeNamedTalkOpener, NamedTalkStartupError } from "./NamedLiveKitTalk.ts";
+import { bindNamedTalkThreadWork } from "./NamedTalkThreadWork.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { mintElevenRealtimeSecret } from "./ElevenRealtimeSecret.ts";
+import { createLiveKitRoomCredentials } from "./LiveKitToken.ts";
+import { openLiveKitVoiceBridge, type LiveKitVoiceBridge } from "./LiveKitVoiceBridge.ts";
 import { classifyVoiceTurn } from "./turnFilter.ts";
 import { bindRealtimeVoiceWork, realtimeVoiceText } from "./VoiceRealtimeWork.ts";
 import { bindVoiceThreadWork } from "./VoiceThreadWork.ts";
 
+export const LiveKitVoiceBridgeOpener = Context.Reference<typeof openLiveKitVoiceBridge>(
+  "t3/voice/LiveKitVoiceBridgeOpener",
+  { defaultValue: () => openLiveKitVoiceBridge },
+);
+
+export const NamedTalkOpener = Context.Reference("t3/voice/NamedTalkOpener", {
+  defaultValue: makeNamedTalkOpener,
+});
+
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(VoiceRealtimeCommand));
 const isVoiceSessionError = Schema.is(VoiceSessionError);
-const unavailable = new VoiceSessionError({ reason: "unavailable" });
+const isNamedTalkStartupError = Schema.is(NamedTalkStartupError);
+const isProviderInstanceDisabledError = Schema.is(
+  ThreadManagement.ThreadManagementProviderInstanceDisabledError,
+);
 const MAX_OPERATIONS = 24;
+const liveKitOverrideConfig = Config.String("T3_VOICE_LIVEKIT").pipe(Config.withDefault(""));
+
+class VoiceRealtimeControlError {
+  readonly _tag = "VoiceRealtimeControlError";
+  readonly stage: VoiceRealtimeFailureStage;
+  readonly category: VoiceRealtimeErrorCategory;
+  readonly reason: string;
+  readonly message: string;
+  constructor(input: {
+    readonly stage: VoiceRealtimeFailureStage;
+    readonly category: VoiceRealtimeErrorCategory;
+    readonly reason: string;
+    readonly message: string;
+  }) {
+    this.stage = input.stage;
+    this.category = input.category;
+    this.reason = input.reason;
+    this.message = input.message;
+  }
+}
+
+function isVoiceRealtimeControlError(error: unknown): error is VoiceRealtimeControlError {
+  return error instanceof VoiceRealtimeControlError;
+}
+
+function failureDiagnostics(reason: VoiceSessionError["reason"]): {
+  readonly stage: VoiceRealtimeFailureStage;
+  readonly category: VoiceRealtimeErrorCategory;
+} {
+  switch (reason) {
+    case "not-configured":
+      return { stage: "config", category: "not-configured" };
+    case "zero-retention-unavailable":
+      return { stage: "config", category: "zero-retention-unavailable" };
+    case "livekit-not-configured":
+      return { stage: "config", category: "livekit-not-configured" };
+    case "unreadable-key":
+      return { stage: "secret-read", category: "unreadable-key" };
+    case "livekit-unreadable-key":
+      return { stage: "secret-read", category: "livekit-unreadable-key" };
+    case "rejected-key":
+      return { stage: "elevenlabs-token", category: "rejected-key" };
+    case "realtime-configuration-rejected":
+      return { stage: "elevenlabs-token", category: "realtime-configuration-rejected" };
+    case "rate-limit":
+      return { stage: "elevenlabs-token", category: "rate-limit" };
+    case "livekit-unavailable":
+      return { stage: "livekit-bridge", category: "livekit-unavailable" };
+    case "router-unavailable":
+      return { stage: "turn-routing", category: "router-unavailable" };
+    default:
+      return { stage: "elevenlabs-token", category: "provider-unavailable" };
+  }
+}
+
+function classifyStartFailure(error: unknown): {
+  readonly stage: VoiceRealtimeFailureStage;
+  readonly category: VoiceRealtimeErrorCategory;
+  readonly reason: string;
+  readonly message: string;
+} {
+  if (isVoiceRealtimeControlError(error)) {
+    return {
+      stage: error.stage,
+      category: error.category,
+      reason: error.reason,
+      message: error.message,
+    };
+  }
+  if (isVoiceSessionError(error)) {
+    const diag = failureDiagnostics(error.reason);
+    return {
+      stage: diag.stage,
+      category: diag.category,
+      reason: error.reason,
+      message: error.message,
+    };
+  }
+  return {
+    stage: "internal",
+    category: "internal-error",
+    reason: "internal-error",
+    message: "An unexpected internal error prevented realtime voice from starting. Try again.",
+  };
+}
+
+type BridgeMessage =
+  | { readonly type: "provider-event"; readonly event: VoiceRealtimeProviderEvent }
+  | {
+      readonly type: "provider-warning";
+      readonly category: VoiceRealtimeErrorCategory;
+      readonly providerCode?: string;
+    }
+  | {
+      readonly type: "provider-end";
+      readonly cause: VoiceRealtimeProviderEndCause;
+      readonly category?: VoiceRealtimeErrorCategory;
+      readonly providerCode?: string;
+    };
 
 export const voiceRealtimeRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
@@ -38,6 +173,11 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
     const threads = yield* ThreadManagement.ThreadManagementService;
     const realtime = bindRealtimeVoiceWork(threads, yield* Scope.Scope);
     const http = yield* HttpClient.HttpClient;
+    const openBridge = yield* LiveKitVoiceBridgeOpener;
+    const openNamedTalk = yield* NamedTalkOpener;
+    const config = yield* Effect.serviceOption(ServerConfig);
+    const environment = yield* Effect.serviceOption(ServerEnvironment);
+    const configProvider = yield* ConfigProvider.ConfigProvider;
     return HttpRouter.add(
       "GET",
       VOICE_REALTIME_PATH,
@@ -53,6 +193,26 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
           )
         )
           return HttpServerResponse.empty({ status: 403 });
+        const namedTalkDirectory = yield* Config.String("T3_DEV_NAMED_TALK_SOCKET_DIR").pipe(
+          Config.withDefault(""),
+          Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+        );
+        const namedTalk = namedTalkDirectory !== "";
+        if (
+          namedTalk &&
+          (Option.isNone(config) ||
+            config.value.mode !== "desktop" ||
+            config.value.devUrl === undefined ||
+            !["127.0.0.1", "::1", "localhost"].includes(config.value.host ?? "") ||
+            config.value.tailscaleServeEnabled ||
+            !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+              Option.getOrElse(request.remoteAddress, () => ""),
+            ) ||
+            !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+              Option.getOrElse(request.peerAddress, () => ""),
+            ))
+        )
+          return HttpServerResponse.empty({ status: 403 });
         yield* Effect.scoped(
           Effect.gen(function* () {
             const scope = yield* Scope.Scope;
@@ -62,44 +222,564 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
             const send = (event: VoiceRealtimeEvent) =>
               writer.write(JSON.stringify(event)).pipe(Effect.ignore);
             const read = Effect.fnUntraced(function* (frame: unknown) {
-              if (
-                typeof frame !== "string" ||
-                new TextEncoder().encode(frame).byteLength > VOICE_REALTIME_MAX_COMMAND_BYTES
-              )
-                return yield* unavailable;
+              if (typeof frame !== "string") {
+                return yield* Effect.fail(
+                  new VoiceRealtimeControlError({
+                    stage: "command-validation",
+                    category: "invalid-argument",
+                    reason: "non-text-frame",
+                    message: "The realtime voice command was invalid.",
+                  }),
+                );
+              }
+              if (new TextEncoder().encode(frame).byteLength > VOICE_REALTIME_MAX_COMMAND_BYTES) {
+                return yield* Effect.fail(
+                  new VoiceRealtimeControlError({
+                    stage: "command-validation",
+                    category: "invalid-argument",
+                    reason: "frame-too-large",
+                    message: "The realtime voice command exceeded the size limit.",
+                  }),
+                );
+              }
               const command = decode(frame);
-              return command._tag === "Some" ? command.value : yield* unavailable;
+              if (command._tag === "None") {
+                return yield* Effect.fail(
+                  new VoiceRealtimeControlError({
+                    stage: "command-validation",
+                    category: "invalid-argument",
+                    reason: "invalid-command",
+                    message: "The realtime voice command was invalid.",
+                  }),
+                );
+              }
+              return command.value;
             });
             const resolve = Effect.fn("VoiceRealtime.resolve")(function* (threadId: ThreadId) {
-              const shell = yield* realtime.find(threadId);
-              if (shell === null)
-                return yield* new VoiceSessionError({ reason: "router-unavailable" });
-              return {
-                target: { projectId: shell.projectId, threadId },
-                title: realtimeVoiceText(shell.title, 120),
-              };
+              const inspected = yield* realtime.inspect(threadId);
+              switch (inspected.status) {
+                case "ok":
+                  return {
+                    target: { projectId: inspected.thread.projectId, threadId },
+                    title: realtimeVoiceText(inspected.thread.title, 120),
+                    modelSelection: inspected.thread.modelSelection,
+                  };
+                case "not-found":
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "thread-resolution",
+                      category: "thread-not-found",
+                      reason: "thread-not-found",
+                      message:
+                        "This chat isn’t saved on the server yet or no longer exists. Send a message or open an existing chat, then try Talk again.",
+                    }),
+                  );
+                case "archived":
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "thread-resolution",
+                      category: "thread-archived",
+                      reason: "thread-archived",
+                      message: "This chat is archived. Unarchive it before starting voice here.",
+                    }),
+                  );
+                case "deleted":
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "thread-resolution",
+                      category: "thread-deleted",
+                      reason: "thread-deleted",
+                      message: "This chat was deleted and can’t start a voice conversation.",
+                    }),
+                  );
+                case "ineligible":
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "thread-resolution",
+                      category: "thread-ineligible",
+                      reason: inspected.kind,
+                      message:
+                        "Voice conversations aren’t available in side chats or subagent threads. Switch to a regular chat and try again.",
+                    }),
+                  );
+              }
             });
+
+            const bridgeEnded = yield* Deferred.make<void>();
+            let activeBridge: LiveKitVoiceBridge | undefined;
+            let namedSession: Awaited<ReturnType<typeof openNamedTalk>> | undefined;
+            let activeAttemptId = `va-${NodeCrypto.randomUUID().slice(0, 12)}`;
+            let selectedTransport: VoiceRealtimeTransport = "direct-elevenlabs";
+            let effectiveTransport: VoiceRealtimeTransport = "direct-elevenlabs";
+
             const start = Effect.fn("VoiceRealtime.start")(function* (
               command: VoiceRealtimeCommand,
             ) {
-              if (command.type !== "start") return yield* unavailable;
+              if (command.type !== "start") {
+                return yield* Effect.fail(
+                  new VoiceRealtimeControlError({
+                    stage: "command-validation",
+                    category: "invalid-argument",
+                    reason: "expected-start",
+                    message: "Realtime voice must start with a valid start command.",
+                  }),
+                );
+              }
+              if (command.attemptId) activeAttemptId = command.attemptId;
+              yield* Effect.annotateCurrentSpan({
+                "voice.attempt_id": activeAttemptId,
+                "voice.phase": "start",
+              });
+              yield* Effect.logInfo("Realtime voice attempt started", {
+                attemptId: activeAttemptId,
+                phase: "start",
+              });
               const selected = yield* resolve(command.threadId);
-              const { elevenLabs } = yield* settings.getSettings;
-              if (elevenLabs.apiKey === "" || !elevenLabs.voiceId)
+              const { elevenLabs, liveKitVoice } = yield* settings.getSettings;
+              if (!namedTalk && (elevenLabs.apiKey === "" || !elevenLabs.voiceId))
                 return yield* new VoiceSessionError({ reason: "not-configured" });
-              if (elevenLabs.zeroRetention || elevenLabs.serverLocation !== "global")
+              if (
+                !namedTalk &&
+                (elevenLabs.zeroRetention || elevenLabs.serverLocation !== "global")
+              )
                 return yield* new VoiceSessionError({ reason: "zero-retention-unavailable" });
-              const key = yield* requireSettingsSecret(resolver, elevenLabs.apiKey).pipe(
-                Effect.mapError(() => new VoiceSessionError({ reason: "unreadable-key" })),
-              );
-              const value = yield* mintElevenRealtimeSecret(
-                Redacted.make(key),
+
+              const liveKitFlag = (yield* liveKitOverrideConfig.pipe(
+                Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+                Effect.orElseSucceed(() => ""),
+              )).trim();
+              const liveKitDisabled = liveKitFlag === "0";
+              const liveKitForced = liveKitFlag !== "" && liveKitFlag !== "0";
+              const isLiveKitProjectUrl = Schema.is(LiveKitProjectUrl);
+              const hasLiveKitValue = (
+                value: typeof liveKitVoice.projectUrl | typeof liveKitVoice.apiKey,
+              ) => isSecretReference(value) || (typeof value === "string" && value.trim() !== "");
+              const hasAnyLiveKitConfig =
+                hasLiveKitValue(liveKitVoice.projectUrl) ||
+                hasLiveKitValue(liveKitVoice.apiKey) ||
+                hasLiveKitValue(liveKitVoice.apiSecret);
+              const liveKitConfigured =
+                hasLiveKitValue(liveKitVoice.projectUrl) &&
+                hasLiveKitValue(liveKitVoice.apiKey) &&
+                hasLiveKitValue(liveKitVoice.apiSecret);
+              // LiveKit + ElevenLabs is the default Realtime voice path once configured.
+              // Unconfigured environments stay on direct ElevenLabs unless T3_VOICE_LIVEKIT=1
+              // forces LiveKit; configured or partial environments fail closed unless explicitly
+              // disabled in settings or T3_VOICE_LIVEKIT=0.
+              const useLiveKit =
+                namedTalk ||
+                (!liveKitDisabled &&
+                  (liveKitForced ||
+                    (liveKitVoice.enabled && (liveKitConfigured || hasAnyLiveKitConfig))));
+              selectedTransport = useLiveKit ? "livekit" : "direct-elevenlabs";
+              effectiveTransport = selectedTransport;
+              yield* Effect.annotateCurrentSpan({
+                "voice.transport": selectedTransport,
+              });
+
+              if (!useLiveKit) {
+                const key = yield* requireSettingsSecret(resolver, elevenLabs.apiKey).pipe(
+                  Effect.mapError(() => new VoiceSessionError({ reason: "unreadable-key" })),
+                );
+                const value = yield* mintElevenRealtimeSecret(
+                  Redacted.make(key),
+                  elevenLabs.voiceId,
+                ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+                yield* Effect.annotateCurrentSpan({
+                  "voice.phase": "ready",
+                  "voice.transport": effectiveTransport,
+                });
+                yield* Effect.logInfo("Realtime voice attempt ready", {
+                  attemptId: activeAttemptId,
+                  phase: "ready",
+                  selectedTransport,
+                  effectiveTransport,
+                  sdkReady: true,
+                  bridgeReady: false,
+                });
+                yield* send({
+                  type: "ready",
+                  value,
+                  threadId: command.threadId,
+                  attemptId: activeAttemptId,
+                  selectedTransport,
+                  effectiveTransport,
+                  sdkReady: true,
+                  bridgeReady: false,
+                });
+                yield* send({ type: "target", threadId: command.threadId, title: selected.title });
+                return selected;
+              }
+
+              // Fail closed: never silently fall back to direct ElevenLabs when LiveKit is selected.
+              if (!liveKitConfigured) {
+                return yield* new VoiceSessionError({ reason: "livekit-not-configured" });
+              }
+
+              // Batch all secret references into one resolver.read call so external vaults prompt at most once,
+              // while also accepting server-stored literal credentials matching ElevenLabs.
+              const refs: Array<SecretReference> = [];
+              let elevenRefIndex: number | undefined;
+              let liveKitUrlRefIndex: number | undefined;
+              let liveKitKeyRefIndex: number | undefined;
+              let liveKitSecretRefIndex: number | undefined;
+              if (!namedTalk && isSecretReference(elevenLabs.apiKey)) {
+                elevenRefIndex = refs.length;
+                refs.push(elevenLabs.apiKey);
+              }
+              if (isSecretReference(liveKitVoice.projectUrl)) {
+                liveKitUrlRefIndex = refs.length;
+                refs.push(liveKitVoice.projectUrl);
+              }
+              if (isSecretReference(liveKitVoice.apiKey)) {
+                liveKitKeyRefIndex = refs.length;
+                refs.push(liveKitVoice.apiKey);
+              }
+              if (isSecretReference(liveKitVoice.apiSecret)) {
+                liveKitSecretRefIndex = refs.length;
+                refs.push(liveKitVoice.apiSecret);
+              }
+
+              const resolved =
+                refs.length > 0
+                  ? yield* resolver
+                      .read(refs)
+                      .pipe(
+                        Effect.mapError(
+                          () => new VoiceSessionError({ reason: "livekit-unreadable-key" }),
+                        ),
+                      )
+                  : [];
+              const elevenKey =
+                elevenRefIndex === undefined
+                  ? (elevenLabs.apiKey as string)
+                  : resolved[elevenRefIndex];
+              const rawLiveKitUrl =
+                liveKitUrlRefIndex === undefined
+                  ? (liveKitVoice.projectUrl as string)
+                  : resolved[liveKitUrlRefIndex];
+              const liveKitKey =
+                liveKitKeyRefIndex === undefined
+                  ? (liveKitVoice.apiKey as string)
+                  : resolved[liveKitKeyRefIndex];
+              const liveKitSecret =
+                liveKitSecretRefIndex === undefined
+                  ? (liveKitVoice.apiSecret as string)
+                  : resolved[liveKitSecretRefIndex];
+              if (
+                rawLiveKitUrl === undefined ||
+                rawLiveKitUrl.trim() === "" ||
+                liveKitKey === undefined ||
+                liveKitKey.trim() === "" ||
+                liveKitSecret === undefined ||
+                liveKitSecret.trim() === ""
+              ) {
+                return yield* new VoiceSessionError({ reason: "livekit-unreadable-key" });
+              }
+              const liveKitProjectUrl = rawLiveKitUrl.trim().replace(/\/$/, "");
+              if (!isLiveKitProjectUrl(liveKitProjectUrl)) {
+                return yield* new VoiceSessionError({ reason: "livekit-not-configured" });
+              }
+
+              if (namedTalk) {
+                if (Option.isNone(environment)) {
+                  return yield* new VoiceSessionError({ reason: "livekit-unavailable" });
+                }
+                const environmentId = yield* environment.value.getEnvironmentId;
+                yield* Effect.logInfo("Named LiveKit Talk selected", {
+                  attemptId: activeAttemptId,
+                  environmentId,
+                  threadId: selected.target.threadId,
+                });
+                const authorizedThread = yield* Config.String("T3_DEV_NAMED_TALK_THREAD_ID").pipe(
+                  Config.withDefault(""),
+                  Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+                );
+                if (authorizedThread !== selected.target.threadId) {
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "thread-resolution",
+                      category: "thread-ineligible",
+                      reason: "named-talk-thread",
+                      message: "Named Talk is unavailable for this chat.",
+                    }),
+                  );
+                }
+                if (
+                  command.modelSelection &&
+                  !modelSelectionsEqual(command.modelSelection, selected.modelSelection)
+                ) {
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "thread-resolution",
+                      category: "invalid-argument",
+                      reason: "named-talk-model",
+                      message: "Save the selected model for this chat before starting Named Talk.",
+                    }),
+                  );
+                }
+                const workerKey = yield* Config.Redacted("T3_DEV_NAMED_TALK_WORKER_KEY").pipe(
+                  Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+                  Effect.mapError(() => new VoiceSessionError({ reason: "livekit-unavailable" })),
+                );
+                const run = Effect.runPromiseWith(yield* Effect.context<never>());
+                const ended = () => {
+                  void run(Deferred.succeed(bridgeEnded, undefined));
+                };
+                yield* Effect.addFinalizer(() =>
+                  Effect.promise(() => namedSession?.stop() ?? Promise.resolve()),
+                );
+                namedSession = yield* Effect.tryPromise({
+                  try: (signal) =>
+                    openNamedTalk({
+                      directory: namedTalkDirectory,
+                      workerKey: Redacted.value(workerKey),
+                      environmentId,
+                      threadId: selected.target.threadId,
+                      modelSelection: selected.modelSelection,
+                      title: selected.title,
+                      url: liveKitProjectUrl,
+                      apiKey: liveKitKey,
+                      apiSecret: liveKitSecret,
+                      signal,
+                      nowSeconds: () =>
+                        run(Effect.map(Clock.currentTimeMillis, (now) => now / 1000)),
+                      onAcknowledgment: () => {
+                        void run(send({ type: "provider-event", event: { type: "t3.named-ack" } }));
+                      },
+                      onRun: () => {
+                        void run(send({ type: "provider-event", event: { type: "t3.named-run" } }));
+                      },
+                      submit: bindNamedTalkThreadWork(
+                        threads,
+                        realtime,
+                        selected.target,
+                        selected.title,
+                        selected.modelSelection,
+                      ),
+                      ended,
+                      audit: (event, details) => {
+                        void run(
+                          Effect.logInfo("Named LiveKit Talk", {
+                            event,
+                            attemptId: activeAttemptId,
+                            ...details,
+                          }),
+                        );
+                      },
+                    }),
+                  catch: (error) => {
+                    const stage = isNamedTalkStartupError(error) ? error.stage : "named-dispatch";
+                    return new VoiceRealtimeControlError({
+                      stage,
+                      category: stage === "config" ? "not-configured" : "livekit-unavailable",
+                      reason: "named-talk-unavailable",
+                      message:
+                        stage === "named-worker-auth"
+                          ? "The named LiveKit Talk worker did not authenticate in time. Check that t3-superbot-local is running with matching credentials."
+                          : stage === "config"
+                            ? "Named LiveKit Talk configuration is incomplete on this server."
+                            : "Could not connect to the named LiveKit Talk worker (t3-superbot-local). Check LiveKit connectivity and worker status.",
+                    });
+                  },
+                });
+                yield* send({
+                  type: "room-ready",
+                  url: liveKitProjectUrl,
+                  token: namedSession.token,
+                  threadId: command.threadId,
+                  inputTrack: namedSession.inputTrack,
+                  outputTrack: namedSession.outputTrack,
+                  attemptId: activeAttemptId,
+                  selectedTransport,
+                  effectiveTransport,
+                  namedAgent: true,
+                  namedSpeechMode: namedSession.speechMode,
+                });
+                yield* send({ type: "target", threadId: command.threadId, title: selected.title });
+                yield* send({ type: "provider-event", event: { type: "session.created" } });
+                return selected;
+              }
+              if (elevenKey === undefined || elevenKey.trim() === "") {
+                return yield* new VoiceSessionError({ reason: "unreadable-key" });
+              }
+              const elevenClientSecret = yield* mintElevenRealtimeSecret(
+                Redacted.make(elevenKey),
                 elevenLabs.voiceId,
               ).pipe(Effect.provideService(HttpClient.HttpClient, http));
-              yield* send({ type: "ready", value, threadId: command.threadId });
+
+              const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+              const room = createLiveKitRoomCredentials({
+                apiKey: liveKitKey,
+                apiSecret: liveKitSecret,
+                nowSeconds,
+              });
+              const bridgeQueue = yield* Queue.unbounded<BridgeMessage>();
+              yield* Effect.addFinalizer(() =>
+                Effect.promise(async () => {
+                  await activeBridge?.stop().catch(() => undefined);
+                }),
+              );
+
+              const bridge = yield* Effect.tryPromise({
+                try: (signal) =>
+                  openBridge({
+                    url: liveKitProjectUrl,
+                    peerToken: room.peerToken,
+                    participant: room.browserIdentity,
+                    inputTrack: room.inputTrack,
+                    outputTrack: room.outputTrack,
+                    elevenClientSecret,
+                    signal,
+                    onEvent: (event) => {
+                      Queue.offerUnsafe(bridgeQueue, { type: "provider-event", event });
+                    },
+                    onRecoverableError: (details) => {
+                      Queue.offerUnsafe(bridgeQueue, {
+                        type: "provider-warning",
+                        category: details.category,
+                        ...(details.providerCode === undefined
+                          ? {}
+                          : { providerCode: details.providerCode }),
+                      });
+                    },
+                    onEnd: (cause, category, providerCode) => {
+                      Queue.offerUnsafe(bridgeQueue, {
+                        type: "provider-end",
+                        cause,
+                        ...(category === undefined ? {} : { category }),
+                        ...(providerCode === undefined ? {} : { providerCode }),
+                      });
+                    },
+                  }),
+                catch: () => new VoiceSessionError({ reason: "livekit-unavailable" }),
+              }).pipe(
+                Effect.timeout("15 seconds"),
+                Effect.mapError((error) =>
+                  isVoiceSessionError(error)
+                    ? error
+                    : new VoiceSessionError({ reason: "livekit-unavailable" }),
+                ),
+              );
+              activeBridge = bridge;
+
+              yield* Effect.annotateCurrentSpan({
+                "voice.phase": "ready",
+                "voice.transport": effectiveTransport,
+              });
+              yield* Effect.logInfo("Realtime voice attempt ready", {
+                attemptId: activeAttemptId,
+                phase: "ready",
+                selectedTransport,
+                effectiveTransport,
+                sdkReady: true,
+                bridgeReady: true,
+              });
+              yield* send({
+                type: "room-ready",
+                url: liveKitProjectUrl,
+                token: room.browserToken,
+                threadId: command.threadId,
+                inputTrack: room.inputTrack,
+                outputTrack: room.outputTrack,
+                attemptId: activeAttemptId,
+                selectedTransport,
+                effectiveTransport,
+                sdkReady: true,
+                bridgeReady: true,
+              });
               yield* send({ type: "target", threadId: command.threadId, title: selected.title });
+
+              yield* Effect.gen(function* () {
+                while (true) {
+                  const message = yield* Queue.take(bridgeQueue);
+                  if (message.type === "provider-warning") {
+                    yield* Effect.logWarning("Realtime voice provider recoverable error", {
+                      attemptId: activeAttemptId,
+                      phase: "provider-ws",
+                      selectedTransport,
+                      effectiveTransport,
+                      stage: "provider-ws",
+                      category: message.category,
+                      ...(message.providerCode === undefined
+                        ? {}
+                        : { providerCode: message.providerCode }),
+                    }).pipe(
+                      Effect.withSpan("VoiceRealtime.bridgeWarning", {
+                        attributes: {
+                          "voice.attempt_id": activeAttemptId,
+                          "voice.transport": effectiveTransport,
+                          "voice.stage": "provider-ws",
+                          "voice.category": message.category,
+                          ...(message.providerCode === undefined
+                            ? {}
+                            : { "voice.provider_code": message.providerCode }),
+                        },
+                      }),
+                    );
+                    continue;
+                  }
+                  if (message.type === "provider-end") {
+                    const stage: VoiceRealtimeFailureStage =
+                      message.cause === "room-closed" ? "livekit-bridge" : "provider-ws";
+                    const category: VoiceRealtimeErrorCategory =
+                      message.category ??
+                      (message.cause === "provider-idle-timeout"
+                        ? "session-idle-timeout"
+                        : message.cause === "room-closed"
+                          ? "room-closed"
+                          : message.cause === "invalid-event"
+                            ? "invalid-event"
+                            : message.cause === "input-backpressure"
+                              ? "input-backpressure"
+                              : "provider-rejected");
+                    yield* Effect.logWarning("Realtime voice bridge ended", {
+                      attemptId: activeAttemptId,
+                      phase: stage,
+                      selectedTransport,
+                      effectiveTransport,
+                      stage,
+                      category,
+                      cause: message.cause,
+                      ...(message.providerCode === undefined
+                        ? {}
+                        : { providerCode: message.providerCode }),
+                    }).pipe(
+                      Effect.withSpan("VoiceRealtime.bridgeEnd", {
+                        attributes: {
+                          "voice.attempt_id": activeAttemptId,
+                          "voice.transport": effectiveTransport,
+                          "voice.stage": stage,
+                          "voice.category": category,
+                          "voice.cause": message.cause,
+                          ...(message.providerCode === undefined
+                            ? {}
+                            : { "voice.provider_code": message.providerCode }),
+                        },
+                      }),
+                    );
+                    yield* send({
+                      type: "provider-end",
+                      cause: message.cause,
+                      attemptId: activeAttemptId,
+                      selectedTransport,
+                      effectiveTransport,
+                      stage,
+                      category,
+                      ...(message.providerCode === undefined
+                        ? {}
+                        : { providerCode: message.providerCode }),
+                    });
+                    yield* Deferred.succeed(bridgeEnded, undefined);
+                    return;
+                  }
+                  yield* send(message);
+                }
+              }).pipe(Effect.forkIn(scope));
+
               return selected;
             });
+
             let binding: Effect.Success<ReturnType<typeof start>> | undefined;
             // Chats the user chose to talk to in this connection; a spoken turn goes nowhere else.
             const selectedChats = new Set<ThreadId>();
@@ -108,176 +788,324 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
               operationId?: string,
               reason?: Extract<VoiceRealtimeEvent, { type: "error" }>["reason"],
               message = "That voice action is unavailable in this conversation.",
+              options?: {
+                readonly stage?: VoiceRealtimeFailureStage;
+                readonly category?: VoiceRealtimeErrorCategory;
+              },
             ) =>
               send({
                 type: "error",
+                attemptId: activeAttemptId,
+                selectedTransport,
+                effectiveTransport,
+                stage: options?.stage ?? "turn-routing",
+                ...(options?.category === undefined ? {} : { category: options.category }),
                 ...(operationId === undefined ? {} : { operationId }),
                 ...(reason === undefined ? {} : { reason }),
                 message,
               });
-            while (true) {
-              for (const frame of yield* reader.pull) {
-                const command = yield* read(frame);
-                if (command.type === "stop") return;
-                if (binding === undefined) {
-                  const started = yield* start(command).pipe(Effect.result);
-                  if (started._tag === "Failure") {
-                    yield* send({
-                      type: "error",
-                      message: isVoiceSessionError(started.failure)
-                        ? started.failure.message
-                        : unavailable.message,
-                    });
+
+            const reportFailure = Effect.fnUntraced(function* (error: unknown) {
+              const diag = classifyStartFailure(error);
+              yield* Effect.annotateCurrentSpan({
+                "voice.attempt_id": activeAttemptId,
+                "voice.phase": diag.stage,
+                "voice.stage": diag.stage,
+                "voice.category": diag.category,
+                "voice.transport": selectedTransport,
+              });
+              yield* Effect.logWarning("Realtime voice attempt failed", {
+                attemptId: activeAttemptId,
+                phase: diag.stage,
+                selectedTransport,
+                effectiveTransport,
+                stage: diag.stage,
+                category: diag.category,
+                reason: diag.reason,
+              });
+              yield* send({
+                type: "error",
+                attemptId: activeAttemptId,
+                selectedTransport,
+                effectiveTransport,
+                stage: diag.stage,
+                category: diag.category,
+                message: diag.message,
+              });
+            });
+
+            const readLoop = Effect.gen(function* () {
+              while (true) {
+                for (const frame of yield* reader.pull) {
+                  const parsed = yield* read(frame).pipe(Effect.result);
+                  if (parsed._tag === "Failure") {
+                    yield* reportFailure(parsed.failure);
                     return;
                   }
-                  binding = started.success;
-                  selectedChats.add(binding.target.threadId);
-                  continue;
-                }
-                if (command.type === "start") return yield* unavailable;
-                if (command.type === "select") {
-                  const selected = yield* resolve(command.threadId).pipe(Effect.option);
-                  if (
-                    selected._tag === "None" ||
-                    (selectedChats.size >= MAX_OPERATIONS && !selectedChats.has(command.threadId))
-                  ) {
-                    yield* fail();
+                  const command = parsed.success;
+                  if (command.type === "stop") return;
+                  if (binding === undefined) {
+                    const started = yield* start(command).pipe(Effect.result);
+                    if (started._tag === "Failure") {
+                      yield* reportFailure(started.failure);
+                      return;
+                    }
+                    binding = started.success;
+                    selectedChats.add(binding.target.threadId);
                     continue;
                   }
-                  binding = selected.value;
-                  selectedChats.add(command.threadId);
-                  yield* send({ type: "target", threadId: command.threadId, title: binding.title });
-                  continue;
-                }
-                const { operationId } = command;
-                const threadId = command.threadId ?? binding.target.threadId;
-                const submitting = command.type === "submit";
-                if (submitting && !selectedChats.has(threadId)) {
-                  yield* fail(operationId, "operation-rejected");
-                  continue;
-                }
-                const selected =
-                  threadId === binding.target.threadId
-                    ? binding
-                    : yield* resolve(threadId).pipe(
-                        // Only "no such chat" means the chat is gone. Anything else is a read
-                        // that failed, and says nothing about the turn.
-                        Effect.catch((error) =>
-                          Effect.succeed(
-                            isVoiceSessionError(error) ? ("gone" as const) : ("unread" as const),
-                          ),
-                        ),
-                      );
-                if (selected === "gone" || selected === "unread") {
-                  const archived =
-                    selected === "gone" && !submitting
-                      ? yield* realtime.isArchived(threadId).pipe(Effect.option)
-                      : undefined;
-                  // A deleted chat owes no reply, so the client stops asking. An archived chat
-                  // may return, and a failed read is retried on the next connection.
-                  yield* fail(
-                    operationId,
-                    submitting
-                      ? "operation-rejected"
-                      : archived === undefined || archived._tag === "None"
-                        ? undefined
-                        : archived.value
-                          ? "chat-archived"
-                          : "operation-not-found",
-                  );
-                  continue;
-                }
-                const { target, title } = selected;
-                const work = bindVoiceThreadWork(threads, target);
-                const operation = `${threadId}:${operationId}`;
-                if (operations.size >= MAX_OPERATIONS && !operations.has(operation)) {
-                  yield* fail(operationId, submitting ? "operation-rejected" : undefined);
-                  continue;
-                }
-                const text =
-                  command.type === "submit" ? realtimeVoiceText(command.text, 4000) : undefined;
-                if (text === "[credential removed]") {
-                  yield* fail(operationId, "operation-rejected");
-                  continue;
-                }
-                // Listening sounds are not turns: they would cost a model call and an answer.
-                if (text !== undefined && classifyVoiceTurn(text, false).kind !== "utterance") {
-                  yield* fail(operationId, "not-a-turn");
-                  continue;
-                }
-                // A recovered turn is found by the message its own operation wrote in that chat,
-                // so a reconnect can only hear replies to what the user said there.
-                const receipt = yield* Effect.gen(function* () {
-                  if (text !== undefined) return yield* work.submit(operationId, text);
-                  const recovered = yield* work.recover(operationId);
-                  if (recovered === null) return "not-found" as const;
-                  if (recovered.runId === null) return null;
-                  return yield* work.status(recovered.runId);
-                }).pipe(Effect.orElseSucceed(() => null));
-                if (receipt === "not-found") {
-                  yield* fail(operationId, "operation-not-found", "T3 did not receive that turn.");
-                  continue;
-                }
-                if (receipt === null) {
-                  yield* fail(operationId, undefined, "T3 could not send that to the chat.");
-                  continue;
-                }
-                yield* send({
-                  type: "receipt",
-                  operationId,
-                  runId: receipt.runId,
-                  status: receipt.status,
-                  threadId,
-                });
-                if (operations.has(operation)) continue;
-                operations.add(operation);
-                // The orchestrator can move a turn's message to another run after the receipt: a
-                // steer that missed its turn starts a new one, and a queued turn can be promoted
-                // into the running one. The reply owed is the one from the run that has the
-                // message when the watched run ends, so the watch follows it there.
-                const deliver: (runId: RunId) => Effect.Effect<void> = Effect.fn(
-                  "VoiceRealtime.deliver",
-                )(function* (runId) {
-                  const result = yield* yield* realtime.watch({ target, runId, title });
-                  // A steer decided just as its turn finished is re-homed when its effect runs,
-                  // which can be after the run is seen to end. A stuck effect must not hold back
-                  // a reply that is already here, so the wait is bounded.
-                  yield* work.steerSettled(operationId).pipe(Effect.timeoutOption("10 seconds"));
-                  const moved = yield* work.recover(operationId).pipe(
-                    Effect.map((message) => message?.runId ?? null),
-                    Effect.orElseSucceed(() => null),
-                  );
-                  const next =
-                    moved === null || moved === runId
-                      ? null
-                      : yield* work.status(moved).pipe(Effect.orElseSucceed(() => null));
-                  if (next !== null) {
-                    yield* send({
-                      type: "receipt",
-                      operationId,
-                      runId: next.runId,
-                      status: next.status,
-                      threadId,
-                    });
-                    return yield* deliver(next.runId);
-                  }
-                  yield* result
-                    ? send({ ...result, operationId })
-                    : fail(
-                        operationId,
+                  if (namedSession) {
+                    if (command.type === "interrupt") {
+                      namedSession.interrupt();
+                      yield* send({
+                        type: "provider-event",
+                        event: { type: "t3.named-interrupted" },
+                      });
+                    }
+                    if (command.type === "select" && command.threadId !== binding.target.threadId) {
+                      yield* fail(
                         undefined,
-                        "T3 could not deliver that reply. Reconnect to try again.",
+                        undefined,
+                        "Start a new Talk session to change chats.",
                       );
-                });
-                yield* deliver(receipt.runId).pipe(Effect.forkIn(scope));
+                      return;
+                    }
+                    continue;
+                  }
+                  if (command.type === "start") {
+                    yield* reportFailure(
+                      new VoiceRealtimeControlError({
+                        stage: "command-validation",
+                        category: "invalid-argument",
+                        reason: "duplicate-start",
+                        message: "Realtime voice is already started on this connection.",
+                      }),
+                    );
+                    return;
+                  }
+                  if (command.type === "select") {
+                    if (
+                      selectedChats.size >= MAX_OPERATIONS &&
+                      !selectedChats.has(command.threadId)
+                    ) {
+                      yield* fail(undefined, undefined, undefined, {
+                        stage: "turn-routing",
+                        category: "router-unavailable",
+                      });
+                      continue;
+                    }
+                    const selected = yield* resolve(command.threadId).pipe(Effect.result);
+                    if (selected._tag === "Failure") {
+                      const diag = classifyStartFailure(selected.failure);
+                      yield* Effect.logWarning("Realtime voice thread switch failed", {
+                        attemptId: activeAttemptId,
+                        phase: diag.stage,
+                        selectedTransport,
+                        effectiveTransport,
+                        stage: diag.stage,
+                        category: diag.category,
+                        reason: diag.reason,
+                      });
+                      yield* fail(undefined, undefined, diag.message, {
+                        stage: diag.stage,
+                        category: diag.category,
+                      });
+                      continue;
+                    }
+                    binding = selected.success;
+                    selectedChats.add(command.threadId);
+                    yield* send({
+                      type: "target",
+                      threadId: command.threadId,
+                      title: binding.title,
+                    });
+                    continue;
+                  }
+                  if (command.type === "speak") {
+                    if (activeBridge !== undefined) {
+                      activeBridge.speak(command.resultId, command.text);
+                    }
+                    continue;
+                  }
+                  if (command.type === "interrupt") {
+                    if (activeBridge !== undefined) {
+                      activeBridge.interrupt(command.reason);
+                    }
+                    continue;
+                  }
+                  const { operationId } = command;
+                  const threadId = command.threadId ?? binding.target.threadId;
+                  const submitting = command.type === "submit";
+                  if (submitting && !selectedChats.has(threadId)) {
+                    yield* fail(operationId, "operation-rejected");
+                    continue;
+                  }
+                  const selected =
+                    threadId === binding.target.threadId
+                      ? binding
+                      : yield* resolve(threadId).pipe(
+                          // Only a resolved thread-state rejection means the chat is unavailable;
+                          // any other error is a storage/read failure and says nothing about the turn.
+                          Effect.catch((error) =>
+                            Effect.succeed(
+                              isVoiceRealtimeControlError(error) || isVoiceSessionError(error)
+                                ? ("gone" as const)
+                                : ("unread" as const),
+                            ),
+                          ),
+                        );
+                  if (selected === "gone" || selected === "unread") {
+                    const archived =
+                      selected === "gone" && !submitting
+                        ? yield* realtime.isArchived(threadId).pipe(Effect.option)
+                        : undefined;
+                    // A deleted chat owes no reply, so the client stops asking. An archived chat
+                    // may return, and a failed read is retried on the next connection.
+                    yield* fail(
+                      operationId,
+                      submitting
+                        ? "operation-rejected"
+                        : archived === undefined || archived._tag === "None"
+                          ? undefined
+                          : archived.value
+                            ? "chat-archived"
+                            : "operation-not-found",
+                    );
+                    continue;
+                  }
+                  const { target, title } = selected;
+                  const work = bindVoiceThreadWork(threads, target);
+                  const operation = `${threadId}:${operationId}`;
+                  if (operations.size >= MAX_OPERATIONS && !operations.has(operation)) {
+                    yield* fail(operationId, submitting ? "operation-rejected" : undefined);
+                    continue;
+                  }
+                  const text =
+                    command.type === "submit" ? realtimeVoiceText(command.text, 4000) : undefined;
+                  if (text === "[credential removed]") {
+                    yield* fail(operationId, "operation-rejected");
+                    continue;
+                  }
+                  // Listening sounds are not turns: they would cost a model call and an answer.
+                  if (text !== undefined && classifyVoiceTurn(text, false).kind !== "utterance") {
+                    yield* fail(operationId, "not-a-turn");
+                    continue;
+                  }
+                  // A recovered turn is found by the message its own operation wrote in that chat,
+                  // so a reconnect can only hear replies to what the user said there.
+                  const submitResult = yield* Effect.gen(function* () {
+                    if (text !== undefined) {
+                      return yield* work.submit(
+                        operationId,
+                        text,
+                        command.type === "submit" ? command.modelSelection : undefined,
+                      );
+                    }
+                    const recovered = yield* work.recover(operationId);
+                    if (recovered === null) return "not-found" as const;
+                    if (recovered.runId === null) return null;
+                    return yield* work.status(recovered.runId);
+                  }).pipe(Effect.result);
+                  if (submitResult._tag === "Failure") {
+                    if (isProviderInstanceDisabledError(submitResult.failure)) {
+                      yield* Effect.logWarning("Realtime voice turn rejected: provider disabled", {
+                        attemptId: activeAttemptId,
+                        stage: "turn-routing",
+                        reason: "provider-instance-disabled",
+                      });
+                      yield* fail(
+                        operationId,
+                        "operation-rejected",
+                        "The selected provider for this chat is disabled. Choose an enabled provider and try again.",
+                      );
+                      continue;
+                    }
+                    yield* fail(operationId, undefined, "T3 could not send that to the chat.");
+                    continue;
+                  }
+                  const receipt = submitResult.success;
+                  if (receipt === "not-found") {
+                    yield* fail(
+                      operationId,
+                      "operation-not-found",
+                      "T3 did not receive that turn.",
+                    );
+                    continue;
+                  }
+                  if (receipt === null) {
+                    yield* fail(operationId, undefined, "T3 could not send that to the chat.");
+                    continue;
+                  }
+                  yield* send({
+                    type: "receipt",
+                    operationId,
+                    runId: receipt.runId,
+                    status: receipt.status,
+                    threadId,
+                  });
+                  if (operations.has(operation)) continue;
+                  operations.add(operation);
+                  // The orchestrator can move a turn's message to another run after the receipt: a
+                  // steer that missed its turn starts a new one, and a queued turn can be promoted
+                  // into the running one. The reply owed is the one from the run that has the
+                  // message when the watched run ends, so the watch follows it there.
+                  const deliver: (runId: RunId) => Effect.Effect<void> = Effect.fn(
+                    "VoiceRealtime.deliver",
+                  )(function* (runId) {
+                    const result = yield* yield* realtime.watch({ target, runId, title });
+                    // A steer decided just as its turn finished is re-homed when its effect runs,
+                    // which can be after the run is seen to end. A stuck effect must not hold back
+                    // a reply that is already here, so the wait is bounded.
+                    yield* work.steerSettled(operationId).pipe(Effect.timeoutOption("10 seconds"));
+                    const moved = yield* work.recover(operationId).pipe(
+                      Effect.map((message) => message?.runId ?? null),
+                      Effect.orElseSucceed(() => null),
+                    );
+                    const next =
+                      moved === null || moved === runId
+                        ? null
+                        : yield* work.status(moved).pipe(Effect.orElseSucceed(() => null));
+                    if (next !== null) {
+                      yield* send({
+                        type: "receipt",
+                        operationId,
+                        runId: next.runId,
+                        status: next.status,
+                        threadId,
+                      });
+                      return yield* deliver(next.runId);
+                    }
+                    yield* result
+                      ? send({ ...result, operationId })
+                      : fail(
+                          operationId,
+                          undefined,
+                          "T3 could not deliver that reply. Reconnect to try again.",
+                        );
+                  });
+                  yield* deliver(receipt.runId).pipe(Effect.forkIn(scope));
+                }
               }
-            }
+            });
+
+            yield* Effect.raceFirst(readLoop, Deferred.await(bridgeEnded));
           }).pipe(
             Effect.timeout("310 seconds"),
-            Effect.catch((error) => {
-              // Provider or storage errors may contain request details.
-              if (isVoiceSessionError(error))
-                return Effect.logDebug("Realtime voice connection ended", { reason: error.reason });
+            Effect.catch((caught) => {
+              const error: unknown = caught;
+              // Provider or storage errors may contain request details; log only redacted metadata.
+              if (isVoiceRealtimeControlError(error)) {
+                return Effect.logWarning("Realtime voice connection ended", {
+                  stage: error.stage,
+                  category: error.category,
+                  reason: error.reason,
+                });
+              }
+              if (isVoiceSessionError(error)) {
+                return Effect.logWarning("Realtime voice connection ended", {
+                  reason: error.reason,
+                });
+              }
               return Effect.void;
             }),
           ),

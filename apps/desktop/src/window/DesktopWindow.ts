@@ -739,7 +739,21 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    window.webContents.setWindowOpenHandler(({ url, frameName }) => {
+      if (frameName === "t3-superbot-voice" && (url === "about:blank" || url === "")) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            width: 440,
+            height: 640,
+            minWidth: 360,
+            minHeight: 460,
+            title: "T3 Superbot: Voice Assistant",
+            autoHideMenuBar: true,
+            backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+          },
+        };
+      }
       if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }

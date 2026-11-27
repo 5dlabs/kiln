@@ -23,7 +23,9 @@ export function voiceConversationStatus(
   if (snapshot.speaking)
     return {
       label: snapshot.realtimeTarget
-        ? "Audio received"
+        ? snapshot.speaking.recovered
+          ? "Recovered reply"
+          : "Audio received"
         : snapshot.speaking.priority === "question"
           ? "Asking you"
           : "Speaking",
@@ -52,6 +54,37 @@ export function voiceConversationBlocker(input: {
   if (!input.keySaved) return "Add an ElevenLabs API key.";
   if (!input.voiceId) return "Enter an ElevenLabs voice.";
   if (input.voiceThreadId === null) return "Choose the thread that answers.";
+  if (!input.consented) return "Allow voice conversations on this device.";
+  return undefined;
+}
+
+/**
+ * Why Realtime voice in the active T3 chat cannot start yet.
+ * Keeps chat Talk bound to the active thread instead of silently substituting the legacy voice
+ * router route when Realtime prerequisites are not satisfied.
+ */
+export function realtimeChatVoiceBlocker(input: {
+  readonly realtimeSupported: boolean;
+  readonly namedTalk?: boolean;
+  readonly connected: boolean;
+  readonly canRead: boolean;
+  readonly keySaved: boolean;
+  readonly voiceId: string;
+  readonly zeroRetention: boolean;
+  readonly serverLocation: string;
+  readonly consented: boolean;
+}): string | undefined {
+  if (!input.realtimeSupported)
+    return "Realtime voice for this chat is not supported on this environment.";
+  if (!input.connected) return "This environment is not connected.";
+  if (!input.canRead) return "Reading this chat is not allowed on this connection.";
+  if (!input.namedTalk) {
+    if (!input.keySaved) return "Add an ElevenLabs API key.";
+    if (!input.voiceId) return "Enter an ElevenLabs voice.";
+    if (input.zeroRetention) return "Turn off ElevenLabs Zero Retention to talk in this chat.";
+    if (input.serverLocation !== "global")
+      return "Set ElevenLabs server location to Global to talk in this chat.";
+  }
   if (!input.consented) return "Allow voice conversations on this device.";
   return undefined;
 }

@@ -64,6 +64,8 @@ import {
 import {
   ElevenLabsSettings,
   ElevenLabsSettingsPatch,
+  LiveKitVoiceSettings,
+  LiveKitVoiceSettingsPatch,
   VoiceWatchedThreadIds,
 } from "./voiceSession.ts";
 
@@ -1385,6 +1387,7 @@ export const ServerSettings = Schema.Struct({
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
     Schema.withDecodingDefault(Effect.succeed({ openai: "", xai: "", openrouter: "" })),
   ),
+  liveKitVoice: LiveKitVoiceSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   elevenLabs: ElevenLabsSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   // The one long-lived thread that hears and answers voice conversations on this environment.
   voiceRouterThreadId: Schema.NullOr(ThreadId).pipe(
@@ -1732,6 +1735,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "remove-stale-secret",
   "write-secret",
   "write-secret-provider",
+  "write-livekit-reference",
   "write-file",
   "prepare-directory",
   "write-managed-setting",
@@ -1853,6 +1857,7 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   elevenLabs: Schema.optionalKey(ElevenLabsSettingsPatch),
+  liveKitVoice: Schema.optionalKey(LiveKitVoiceSettingsPatch),
   voiceRouterThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
   voiceWatchedThreadIds: Schema.optionalKey(VoiceWatchedThreadIds),
   voiceAnnounceAllThreads: Schema.optionalKey(Schema.Boolean),

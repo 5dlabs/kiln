@@ -59,16 +59,24 @@ export function bindRealtimeVoiceWork(threads: Threads, scope: Scope.Scope) {
       text,
     };
   });
+  const inspect = Effect.fn("VoiceRealtimeWork.inspect")(function* (threadId: ThreadId) {
+    const thread = yield* threads.getThreadShell(threadId);
+    if (thread === null) return { status: "not-found" as const };
+    if (thread.deletedAt !== null) return { status: "deleted" as const };
+    if (thread.archivedAt !== null) return { status: "archived" as const };
+    if (thread.lineage.sideChat === true) {
+      return { status: "ineligible" as const, kind: "side-chat" as const };
+    }
+    if (isProviderNativeSubagentThread(thread)) {
+      return { status: "ineligible" as const, kind: "provider-subagent" as const };
+    }
+    return { status: "ok" as const, thread };
+  });
   return {
+    inspect,
     find: Effect.fn("VoiceRealtimeWork.find")(function* (threadId: ThreadId) {
-      const thread = yield* threads.getThreadShell(threadId);
-      return thread &&
-        thread.archivedAt === null &&
-        thread.deletedAt === null &&
-        thread.lineage.sideChat !== true &&
-        !isProviderNativeSubagentThread(thread)
-        ? thread
-        : null;
+      const inspected = yield* inspect(threadId);
+      return inspected.status === "ok" ? inspected.thread : null;
     }),
     /** An archived chat can come back, so what it owes is kept; a deleted one owes nothing. */
     isArchived: Effect.fn("VoiceRealtimeWork.isArchived")(function* (threadId: ThreadId) {

@@ -151,10 +151,18 @@ export function redactServerSettingsForClient(
   // Older clients decode secret fields as strings and fail on a reference, so they see a saved secret.
   const shaped = client.secretReferences
     ? redacted
-    : mapSettingsSecretValues(redacted, (value) =>
-        isSecretReference(value) ? SECRET_REDACTED : value,
-      );
-  return { ...shaped, secretProviders: withoutUnknownSecretProviderConfigs(shaped) };
+    : (() => {
+        const mapped = mapSettingsSecretValues(redacted, (value) =>
+          isSecretReference(value) ? SECRET_REDACTED : value,
+        );
+        return isSecretReference(mapped.liveKitVoice.projectUrl)
+          ? { ...mapped, liveKitVoice: { ...mapped.liveKitVoice, projectUrl: "" } }
+          : mapped;
+      })();
+  return {
+    ...shaped,
+    secretProviders: withoutUnknownSecretProviderConfigs(shaped),
+  };
 }
 
 /** A client shown a reference as a saved secret sends that marker back; it keeps the reference. */
@@ -223,6 +231,32 @@ function ensureSecretProviderWritesAllowed(
           settingsPath,
           operation: "write-secret-provider",
           cause: new Error(problem),
+        }),
+      );
+    }
+  }
+  return Effect.void;
+}
+
+function ensureLiveKitReferencesAllowed(
+  next: ServerSettings,
+  patch: ServerSettingsPatch,
+  settingsPath: string,
+): Effect.Effect<void, ServerSettingsError> {
+  for (const candidate of [
+    patch.liveKitVoice?.projectUrl,
+    patch.liveKitVoice?.apiKey,
+    patch.liveKitVoice?.apiSecret,
+  ]) {
+    if (!isSecretReference(candidate)) continue;
+    const provider = next.secretProviders[candidate.provider];
+    const definition = provider && secretProviderDefinitions.find(provider.kind);
+    if (!definition?.isReference(candidate.reference)) {
+      return Effect.fail(
+        new ServerSettingsError({
+          settingsPath,
+          operation: "write-livekit-reference",
+          cause: new Error("Choose a configured secret provider and enter a valid reference."),
         }),
       );
     }
@@ -1369,9 +1403,12 @@ const make = Effect.gen(function* () {
     getSettings: getMaterializedSettings,
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+        Effect.gen(function* () {
+          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+          const next = applyServerSettingsPatch(current, patch);
+          yield* ensureLiveKitReferencesAllowed(next, patch, settingsPath);
+          return next;
+        }),
       ),
     updateProviderInstance: (mutation, patch = {}) =>
       updateAndPersistSettings(patch, (current) =>
@@ -1379,6 +1416,7 @@ const make = Effect.gen(function* () {
           yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
           yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
           const patched = applyServerSettingsPatch(current, patch);
+          yield* ensureLiveKitReferencesAllowed(patched, patch, settingsPath);
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),

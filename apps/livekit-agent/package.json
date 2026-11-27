@@ -1,0 +1,33 @@
+{
+  "name": "@t3tools/livekit-agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "effect-tsgo tsrs --noEmit",
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "dev": "node src/cli.ts dev",
+    "start": "node src/cli.ts start",
+    "console": "node src/cli.ts console",
+    "dispatch": "node src/dispatchCli.ts",
+    "smoke": "node src/smokeCli.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@google-cloud/text-to-speech": "7.2.0",
+    "@google/genai": "3.6.1",
+    "@livekit/agents": "1.11.0",
+    "@livekit/agents-plugin-elevenlabs": "1.11.0",
+    "@livekit/rtc-node": "1.2.3",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "effect": "catalog:",
+    "livekit-server-sdk": "2.20.1",
+    "yaml": "catalog:",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

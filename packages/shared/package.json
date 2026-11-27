@@ -546,6 +546,10 @@
     "./speech": {
       "types": "./src/speech.ts",
       "import": "./src/speech.ts"
+    },
+    "./speechBargeInGate": {
+      "types": "./src/speechBargeInGate.ts",
+      "import": "./src/speechBargeInGate.ts"
     }
   },
   "scripts": {

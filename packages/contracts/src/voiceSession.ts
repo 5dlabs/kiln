@@ -7,6 +7,8 @@ import {
   PositiveInt,
   ThreadId,
 } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
+import { SecretReference } from "./secretReference.ts";
 import { SettingsSecretValue } from "./settingsSecretValue.ts";
 import { SPEECH_STREAM_MAX_CHUNK_BYTES } from "./speech.ts";
 
@@ -51,6 +53,35 @@ export const ElevenLabsSettingsPatch = Schema.Struct({
   serverLocation: Schema.optionalKey(ElevenLabsServerLocation),
   zeroRetention: Schema.optionalKey(Schema.Boolean),
 });
+
+export const LiveKitProjectUrl = Schema.String.check(
+  Schema.isMaxLength(90),
+  Schema.isPattern(/^wss:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.livekit\.cloud$/),
+);
+
+/** Literal LiveKit Cloud WebSocket origin, empty, or a server-resolved secret reference. */
+const LiveKitProjectUrlSetting = Schema.Union([
+  Schema.Literal(""),
+  LiveKitProjectUrl,
+  SecretReference,
+]).pipe(Schema.annotateKey({ settingsSecretReference: true }));
+
+export const LiveKitVoiceSettings = Schema.Struct({
+  /** Default on once configured: route Realtime voice through hosted LiveKit + ElevenLabs unless explicitly turned off. */
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  projectUrl: LiveKitProjectUrlSetting.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  apiSecret: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+export type LiveKitVoiceSettings = typeof LiveKitVoiceSettings.Type;
+
+export const LiveKitVoiceSettingsPatch = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  projectUrl: Schema.optionalKey(LiveKitProjectUrlSetting),
+  apiKey: Schema.optionalKey(SettingsSecretValue),
+  apiSecret: Schema.optionalKey(SettingsSecretValue),
+});
+export type LiveKitVoiceSettingsPatch = typeof LiveKitVoiceSettingsPatch.Type;
 
 /**
  * Where a voice conversation sends this device's microphone audio and the bot's words: through
@@ -110,6 +141,9 @@ export const VoiceSessionErrorReason = Schema.Literals([
   "realtime-configuration-rejected",
   "rate-limit",
   "zero-retention-unavailable",
+  "livekit-not-configured",
+  "livekit-unreadable-key",
+  "livekit-unavailable",
   "no-router",
   "already-active",
   "router-unavailable",
@@ -135,6 +169,12 @@ export class VoiceSessionError extends Schema.TaggedError<VoiceSessionError>()(
         return "ElevenLabs reached a usage limit. Check the account's quota or try again later.";
       case "zero-retention-unavailable":
         return "ElevenLabs would not turn off retention for this account, so the conversation was stopped. Turn off zero retention in Settings → Voice, or use a plan that supports it.";
+      case "livekit-not-configured":
+        return "LiveKit is selected, but the LiveKit project URL, API key, or API secret is missing in Settings → Voice. Direct fallback is disabled.";
+      case "livekit-unreadable-key":
+        return "Couldn’t read the LiveKit credentials. Unlock the vault on this environment or update the credentials in Settings → Voice.";
+      case "livekit-unavailable":
+        return "The voice conversation stopped because LiveKit couldn’t be reached. Try again.";
       case "no-router":
         return "Choose the thread that answers voice conversations in Settings → Voice.";
       case "already-active":
@@ -310,9 +350,107 @@ export const VOICE_REALTIME_PATH = "/ws/voice-realtime";
 export const VOICE_REALTIME_SAMPLE_RATE = 24_000;
 export const VOICE_REALTIME_MAX_COMMAND_BYTES = 32_768;
 
+export const VoiceRealtimeTransport = Schema.Literals(["direct-elevenlabs", "livekit"]);
+export type VoiceRealtimeTransport = typeof VoiceRealtimeTransport.Type;
+
+export const VoiceRealtimeFailureStage = Schema.Literals([
+  "command-validation",
+  "thread-resolution",
+  "config",
+  "secret-read",
+  "elevenlabs-token",
+  "livekit-token",
+  "livekit-bridge",
+  "livekit-room-join",
+  "provider-ws",
+  "audio-capture",
+  "local-bootstrap",
+  "websocket-ticket",
+  "named-dispatch",
+  "named-worker-auth",
+  "playback",
+  "turn-routing",
+  "internal",
+]);
+export type VoiceRealtimeFailureStage = typeof VoiceRealtimeFailureStage.Type;
+
+export const VoiceRealtimeErrorCategory = Schema.Literals([
+  "invalid-argument",
+  "thread-not-found",
+  "thread-archived",
+  "thread-deleted",
+  "thread-ineligible",
+  "not-configured",
+  "unreadable-key",
+  "rejected-key",
+  "realtime-configuration-rejected",
+  "rate-limit",
+  "quota-exceeded",
+  "zero-retention-unavailable",
+  "session-idle-timeout",
+  "invalid-session-config",
+  "invalid-audio-format",
+  "provider-rejected",
+  "provider-unavailable",
+  "livekit-not-configured",
+  "livekit-unreadable-key",
+  "livekit-unavailable",
+  "room-closed",
+  "invalid-event",
+  "input-backpressure",
+  "router-unavailable",
+  "internal-error",
+  "unknown",
+]);
+export type VoiceRealtimeErrorCategory = typeof VoiceRealtimeErrorCategory.Type;
+
+export const VoiceRealtimeProviderEndCause = Schema.Literals([
+  "provider-idle-timeout",
+  "provider-error",
+  "provider-close",
+  "invalid-event",
+  "input-backpressure",
+  "room-closed",
+]);
+export type VoiceRealtimeProviderEndCause = typeof VoiceRealtimeProviderEndCause.Type;
+
+export const VoiceRealtimeProviderEvent = Schema.Struct({
+  type: Schema.String,
+  event_id: Schema.optional(Schema.String),
+  response_id: Schema.optional(Schema.String),
+  response: Schema.optional(
+    Schema.Struct({
+      id: Schema.optional(Schema.String),
+      status: Schema.optional(Schema.String),
+      metadata: Schema.optional(
+        Schema.NullOr(
+          Schema.Struct({
+            t3: Schema.optional(Schema.String),
+            t3ResultId: Schema.optional(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  ),
+  item_id: Schema.optional(Schema.String),
+  item: Schema.optional(Schema.Struct({ id: Schema.optional(Schema.String) })),
+  content_index: Schema.optional(Schema.Number),
+  delta: Schema.optional(Schema.String),
+  transcript: Schema.optional(Schema.String),
+  confirmed: Schema.optional(Schema.Boolean),
+});
+export type VoiceRealtimeProviderEvent = typeof VoiceRealtimeProviderEvent.Type;
+
 const VoiceOperationId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/));
+const VoiceProviderErrorCode = Schema.String.check(Schema.isPattern(/^[a-z0-9_.-]{1,64}$/));
 export const VoiceRealtimeCommand = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("start"), threadId: ThreadId }),
+  Schema.Struct({
+    type: Schema.Literal("start"),
+    threadId: ThreadId,
+    attemptId: Schema.optional(VoiceOperationId),
+    requiredTransport: Schema.optional(VoiceRealtimeTransport),
+    modelSelection: Schema.optional(ModelSelection),
+  }),
   Schema.Struct({ type: Schema.Literal("select"), threadId: ThreadId }),
   /** One finished spoken turn, sent to the chat as the user's message. */
   Schema.Struct({
@@ -320,18 +458,57 @@ export const VoiceRealtimeCommand = Schema.Union([
     operationId: VoiceOperationId,
     threadId: ThreadId,
     text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4000)),
+    modelSelection: Schema.optional(ModelSelection),
   }),
   Schema.Struct({
     type: Schema.Literal("recover"),
     operationId: VoiceOperationId,
     threadId: Schema.optional(ThreadId),
   }),
+  /** Asks a LiveKit room bridge to speak one chat reply aloud. */
+  Schema.Struct({
+    type: Schema.Literal("speak"),
+    resultId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4000)),
+  }),
+  /** Cuts active assistant playback immediately on manual stop or speech-confirmed barge-in. */
+  Schema.Struct({
+    type: Schema.Literal("interrupt"),
+    reason: Schema.Literals(["manual-stop", "speech-barge-in"]),
+    responseId: Schema.optional(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+    ),
+  }),
   Schema.Struct({ type: Schema.Literal("stop") }),
 ]);
 export type VoiceRealtimeCommand = typeof VoiceRealtimeCommand.Type;
 
 export const VoiceRealtimeEvent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("ready"), value: Schema.String, threadId: ThreadId }),
+  Schema.Struct({
+    type: Schema.Literal("ready"),
+    value: Schema.String,
+    threadId: ThreadId,
+    attemptId: Schema.optional(VoiceOperationId),
+    selectedTransport: Schema.optional(VoiceRealtimeTransport),
+    effectiveTransport: Schema.optional(VoiceRealtimeTransport),
+    sdkReady: Schema.optional(Schema.Boolean),
+    bridgeReady: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("room-ready"),
+    url: LiveKitProjectUrl,
+    token: Schema.String.check(Schema.isMinLength(1)),
+    threadId: ThreadId,
+    inputTrack: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+    outputTrack: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+    namedAgent: Schema.optional(Schema.Boolean),
+    namedSpeechMode: Schema.optional(Schema.Literals(["fixture", "google-split", "gemini-live"])),
+    attemptId: Schema.optional(VoiceOperationId),
+    selectedTransport: Schema.optional(VoiceRealtimeTransport),
+    effectiveTransport: Schema.optional(VoiceRealtimeTransport),
+    sdkReady: Schema.optional(Schema.Boolean),
+    bridgeReady: Schema.optional(Schema.Boolean),
+  }),
   Schema.Struct({ type: Schema.Literal("target"), threadId: ThreadId, title: Schema.String }),
   Schema.Struct({
     type: Schema.Literal("receipt"),
@@ -352,11 +529,31 @@ export const VoiceRealtimeEvent = Schema.Union([
     text: Schema.String,
   }),
   Schema.Struct({
+    type: Schema.Literal("provider-event"),
+    event: VoiceRealtimeProviderEvent,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-end"),
+    cause: VoiceRealtimeProviderEndCause,
+    attemptId: Schema.optional(VoiceOperationId),
+    selectedTransport: Schema.optional(VoiceRealtimeTransport),
+    effectiveTransport: Schema.optional(VoiceRealtimeTransport),
+    stage: Schema.optional(VoiceRealtimeFailureStage),
+    category: Schema.optional(VoiceRealtimeErrorCategory),
+    providerCode: Schema.optional(VoiceProviderErrorCode),
+  }),
+  Schema.Struct({
     type: Schema.Literal("error"),
     operationId: Schema.optional(VoiceOperationId),
     reason: Schema.optional(
       Schema.Literals(["operation-not-found", "operation-rejected", "not-a-turn", "chat-archived"]),
     ),
+    attemptId: Schema.optional(VoiceOperationId),
+    selectedTransport: Schema.optional(VoiceRealtimeTransport),
+    effectiveTransport: Schema.optional(VoiceRealtimeTransport),
+    stage: Schema.optional(VoiceRealtimeFailureStage),
+    category: Schema.optional(VoiceRealtimeErrorCategory),
+    providerCode: Schema.optional(VoiceProviderErrorCode),
     message: Schema.String,
   }),
 ]);

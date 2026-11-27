@@ -2,7 +2,11 @@ import { INITIAL_VOICE_CONVERSATION_STATE } from "@t3tools/client-runtime/voice-
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import type { VoiceConversationSnapshot } from "./voiceConversation";
-import { voiceConversationBlocker, voiceConversationStatus } from "./voiceConversationStatus";
+import {
+  realtimeChatVoiceBlocker,
+  voiceConversationBlocker,
+  voiceConversationStatus,
+} from "./voiceConversationStatus";
 
 const live: VoiceConversationSnapshot = {
   ...INITIAL_VOICE_CONVERSATION_STATE,
@@ -25,6 +29,15 @@ it.each([
   [{ ...live, userSpeaking: true, speaking, quiet: true }, "Hearing you", "fix the login"],
   [{ ...live, speaking }, "Asking you", "Should I merge it?"],
   [{ ...live, speaking: { ...speaking, priority: "reply" } }, "Speaking", "Should I merge it?"],
+  [
+    {
+      ...live,
+      realtimeTarget: { threadId: ThreadId.make("voice-router"), title: "Chat" },
+      speaking: { text: "Build passed.", priority: "reply", recovered: true },
+    },
+    "Recovered reply",
+    "Build passed.",
+  ],
   [{ ...live, acknowledged: true }, "Heard you", "fix the login"],
   [{ ...live, quiet: true, queued: 2 }, "Quiet", "2 things waiting to be said"],
   [live, "Listening", "fix the login"],
@@ -53,3 +66,50 @@ it.each([
 ] as const)("%# names what still blocks a start", (missing, reason) => {
   expect(voiceConversationBlocker({ ...ready, ...missing })).toBe(reason);
 });
+
+const realtimeReady = {
+  realtimeSupported: true,
+  connected: true,
+  canRead: true,
+  keySaved: true,
+  voiceId: "VoiceFixture01",
+  zeroRetention: false,
+  serverLocation: "global",
+  consented: true,
+};
+
+it.each([
+  [{}, undefined],
+  [
+    { realtimeSupported: false },
+    "Realtime voice for this chat is not supported on this environment.",
+  ],
+  [{ canRead: false }, "Reading this chat is not allowed on this connection."],
+  [{ zeroRetention: true }, "Turn off ElevenLabs Zero Retention to talk in this chat."],
+  [{ serverLocation: "eu" }, "Set ElevenLabs server location to Global to talk in this chat."],
+  [{ consented: false }, "Allow voice conversations on this device."],
+  [
+    {
+      namedTalk: true,
+      keySaved: false,
+      voiceId: "",
+      zeroRetention: true,
+      serverLocation: "eu",
+    },
+    undefined,
+  ],
+  [
+    {
+      namedTalk: true,
+      keySaved: false,
+      voiceId: "",
+      consented: false,
+    },
+    "Allow voice conversations on this device.",
+  ],
+] as const)(
+  "%# gates active chat Realtime voice instead of substituting another route",
+  (missing, reason) => {
+    expect(realtimeChatVoiceBlocker({ ...realtimeReady, ...missing })).toBe(reason);
+  },
+);

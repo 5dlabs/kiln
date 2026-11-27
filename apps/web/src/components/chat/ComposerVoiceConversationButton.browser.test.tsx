@@ -36,14 +36,26 @@ function setup(options: {
   readonly supported?: boolean;
   readonly consented?: boolean;
   readonly realtime?: boolean;
+  readonly namedTalk?: boolean;
   readonly phase?: "connecting" | "live";
   readonly activeTarget?: ThreadId;
 }) {
   revokeVoiceConversation();
   if (options.consented ?? true) grantVoiceConversation(environmentId);
   const settings = options.settings ?? ready;
-  vi.mocked(useAtomValue).mockReturnValue((options.supported ?? true) as never);
-  if (options.realtime) vi.mocked(useAtomValue).mockReturnValue(true as never);
+  const config = {
+    environment: {
+      capabilities: {
+        voiceConversation: options.supported ?? true,
+        voiceRealtime: options.realtime ?? false,
+        voiceNamedTalk: options.namedTalk ?? false,
+      },
+    },
+  };
+  vi.mocked(useAtomValue).mockImplementation(((
+    _atom: unknown,
+    select?: (value: unknown) => unknown,
+  ) => (select ? select(config) : config)) as never);
   vi.mocked(useEnvironmentSettings).mockImplementation(((
     _id: unknown,
     select: (value: unknown) => unknown,
@@ -71,12 +83,12 @@ function setup(options: {
   );
 }
 
-it("starts the conversation under this device's consent, and shows nothing where unsupported", async () => {
+it("starts the conversation under this device's consent with a single Talk trigger, and shows nothing where unsupported", async () => {
   setup({});
   await using screen = await render(
     <ComposerVoiceConversationButton environmentId={environmentId} />,
   );
-  const button = screen.getByRole("button", { name: "Start voice conversation" });
+  const button = screen.getByRole("button", { name: "Talk" });
   await expect.element(button).toHaveAttribute("aria-pressed", "false");
   await userEvent.click(button);
   const grant = JSON.parse(window.localStorage.getItem("t3code:voice-conversation-grant:v1")!);
@@ -123,21 +135,46 @@ it.each([
     expect(window.localStorage.getItem("t3code:voice-conversation-grant:v1")).toBeNull();
 });
 
-it("opts into realtime on the selected thread while the standard button keeps its existing route", async () => {
+it("renders a single Talk button for active threads and binds it to the selected thread without a competing ElevenLabs trigger", async () => {
   setup({ realtime: true });
   const threadId = ThreadId.make("selected-work-thread");
   await using screen = await render(
     <ComposerVoiceConversationButton environmentId={environmentId} threadId={threadId} />,
   );
-  await userEvent.click(
-    screen.getByRole("button", { name: "Start ElevenLabs Realtime in this thread" }),
-  );
+  expect(
+    screen.getByRole("button", { name: "Start ElevenLabs Realtime in this thread" }).query(),
+  ).toBeNull();
+  const button = screen.getByRole("button", { name: "Talk" });
+  await userEvent.click(button);
   expect(startVoiceConversation).toHaveBeenLastCalledWith(
     expect.objectContaining({ realtimeThreadId: threadId }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Start voice conversation" }));
-  expect(vi.mocked(startVoiceConversation).mock.lastCall?.[0]).not.toHaveProperty(
-    "realtimeThreadId",
+});
+
+it("allows named Talk on an active thread without ElevenLabs credentials or global/zero-retention settings", async () => {
+  setup({
+    realtime: true,
+    namedTalk: true,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      elevenLabs: {
+        ...DEFAULT_SERVER_SETTINGS.elevenLabs,
+        apiKey: "",
+        voiceId: "",
+        zeroRetention: true,
+        serverLocation: "eu",
+      },
+      voiceRouterThreadId: null,
+    },
+  });
+  const threadId = ThreadId.make("named-talk-thread");
+  await using screen = await render(
+    <ComposerVoiceConversationButton environmentId={environmentId} threadId={threadId} />,
+  );
+  const button = screen.getByRole("button", { name: "Talk" });
+  await userEvent.click(button);
+  expect(startVoiceConversation).toHaveBeenLastCalledWith(
+    expect.objectContaining({ realtimeThreadId: threadId }),
   );
 });
 
@@ -155,5 +192,5 @@ it("switches the active Realtime target only when the user chooses the new chat"
   );
   expect(selectRealtimeVoiceThread).not.toHaveBeenCalled();
   await userEvent.click(select);
-  expect(selectRealtimeVoiceThread).toHaveBeenCalledWith(next);
+  expect(selectRealtimeVoiceThread).toHaveBeenCalledWith(next, undefined);
 });

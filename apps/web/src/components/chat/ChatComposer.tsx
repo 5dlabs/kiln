@@ -103,9 +103,13 @@ import {
   composerFileNeedsReattach,
   composerDraftHasUserContent,
   composerTargetKey,
+  markPromotedDraftThreadByRef,
+  restoreFailedDraftThread,
   useComposerDraftStore,
   useComposerThreadDraft,
 } from "../../composerDraftStore";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -137,8 +141,10 @@ import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+import { syncRealtimeVoiceModelSelection } from "../../speech/voiceConversation";
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
 import { ComposerVoiceConversationButton } from "./ComposerVoiceConversationButton";
+import { resolveComposerRealtimeVoiceTarget } from "./composerVoiceThread";
 import { VoiceLiveTranscript } from "./VoiceLiveTranscript";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -356,6 +362,7 @@ export interface ChatComposerProps {
   supportsQuestionAttachments: boolean;
   maxFileAttachmentBytes: number | null;
   routeKind: "server" | "draft";
+  isServerThread?: boolean;
   routeThreadRef: ScopedThreadRef;
   draftId: DraftId | null;
   multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -507,6 +514,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
     maxFileAttachmentBytes,
     routeKind,
+    isServerThread = routeKind === "server",
     routeThreadRef,
     draftId,
     multipleModelSelections,
@@ -951,6 +959,50 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const createDraftThreadForVoice = useOrchestrationCommand(threadEnvironment.create, {
+    reportFailure: false,
+  });
+  const realtimeVoiceTarget = resolveComposerRealtimeVoiceTarget(
+    {
+      environmentId,
+      isServerThread,
+      activeThread,
+      activeProjectId,
+      projectSelectionRequired,
+      selectedModelSelection,
+      noProviderAvailable,
+      providerCatalogPending,
+      providerSendBlockReason,
+      runtimeModeCeilingDenial,
+      multipleModelSelections,
+      runtimeMode,
+    },
+    {
+      createThread: createDraftThreadForVoice,
+      onBeforeCreate: (targetEnvId, targetThreadId) => {
+        markPromotedDraftThreadByRef(scopeThreadRef(targetEnvId, targetThreadId));
+      },
+      onCreateFailed: (_targetEnvId, targetThreadId) => {
+        if (!draftId) return;
+        const draftThread = useComposerDraftStore.getState().draftThreadsByThreadKey[draftId];
+        if (draftThread) {
+          restoreFailedDraftThread(draftId, draftThread, targetThreadId);
+        }
+      },
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps an active Realtime voice session aligned with the chat composer's live provider/model selection
+  useEffect(() => {
+    if (!realtimeVoiceTarget.threadId) return;
+    syncRealtimeVoiceModelSelection(realtimeVoiceTarget.threadId, {
+      modelSelection: realtimeVoiceTarget.modelSelection,
+      blockedReason: realtimeVoiceTarget.realtimeThreadBlockedReason,
+    });
+  }, [
+    realtimeVoiceTarget.threadId,
+    realtimeVoiceTarget.modelSelection,
+    realtimeVoiceTarget.realtimeThreadBlockedReason,
+  ]);
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -3726,7 +3778,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {voiceInputActive ? null : (
                       <ComposerVoiceConversationButton
                         environmentId={environmentId}
-                        threadId={activeThread?.id}
+                        threadId={realtimeVoiceTarget.threadId}
+                        modelSelection={realtimeVoiceTarget.modelSelection}
+                        realtimeThreadBlockedReason={
+                          realtimeVoiceTarget.realtimeThreadBlockedReason
+                        }
+                        ensureRealtimeThread={realtimeVoiceTarget.ensureRealtimeThread}
                       />
                     )}
                     <VoiceInputSetup

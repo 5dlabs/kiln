@@ -1,0 +1,327 @@
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "react";
+import { INITIAL_VOICE_CONVERSATION_STATE } from "@t3tools/client-runtime/voice-conversation";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { VoiceConversationSnapshot } from "../../speech/voiceConversation";
+import { VoiceAgentDock } from "./beui/components/premium/voice-agent/voice-agent-dock";
+import { VoiceAgentSession } from "./beui/components/premium/voice-agent/voice-agent-session";
+import {
+  dockBackSuperbot,
+  getSuperbotSurfaceSnapshot,
+  mapSnapshotToVoiceAgentStatus,
+  popOutSuperbot,
+  registerDockFocusTarget,
+  resetSuperbotSurfaceStoreForTests,
+  resolveSuperbotTransportBadge,
+} from "./superbotSurfaceStore";
+
+afterEach(() => {
+  resetSuperbotSurfaceStoreForTests();
+});
+
+function makeSnapshot(
+  overrides: Partial<VoiceConversationSnapshot> = {},
+): VoiceConversationSnapshot {
+  return {
+    ...INITIAL_VOICE_CONVERSATION_STATE,
+    environmentId: EnvironmentId.make("env:dev"),
+    phase: "live",
+    micMuted: false,
+    acknowledged: false,
+    realtimeTarget: { threadId: ThreadId.make("thread:main"), title: "Superbot Main" },
+    transcript: [
+      { id: "u1", role: "user", text: "Check the build status.", final: true, timestamp: 1 },
+      { id: "a1", role: "assistant", text: "The build is green.", final: true, timestamp: 2 },
+    ],
+    ...overrides,
+  };
+}
+
+describe("Superbot Voice Dock & Orb Session surface continuity", () => {
+  it("renders Halo Orb in both Voice Dock and standalone Orb Session", () => {
+    const dockHtml = renderToStaticMarkup(
+      createElement(VoiceAgentDock, {
+        title: "Superbot",
+        subtitle: "Thread: Superbot Main",
+        status: "listening",
+        muted: false,
+        showTranscript: true,
+        transcript: "You: Check the build status.",
+        onStart: () => undefined,
+        onEnd: () => undefined,
+        onMutedChange: () => undefined,
+        onPopOut: () => undefined,
+      }),
+    );
+    expect(dockHtml).toContain('data-slot="voice-agent-dock"');
+    expect(dockHtml).toContain('data-appearance="halo"');
+    expect(dockHtml).toContain('data-slot="halo-orb-glow"');
+    expect(dockHtml).toContain('data-slot="halo-orb-rim"');
+    expect(dockHtml).toContain("Pop out Voice Assistant");
+
+    const sessionHtml = renderToStaticMarkup(
+      createElement(VoiceAgentSession, {
+        title: "Superbot",
+        subtitle: "Talking in Superbot Main",
+        status: "speaking",
+        muted: false,
+        transcriptItems: [
+          { id: "u1", role: "user", text: "Check the build status.", status: "final" },
+          { id: "a1", role: "assistant", text: "The build is green.", status: "final" },
+        ],
+        onStart: () => undefined,
+        onEnd: () => undefined,
+        onMutedChange: () => undefined,
+        onInterrupt: () => undefined,
+        onDockBack: () => undefined,
+        onSendText: () => undefined,
+      }),
+    );
+    expect(sessionHtml).toContain('data-slot="voice-agent-session"');
+    expect(sessionHtml).toContain('data-appearance="halo"');
+    expect(sessionHtml).toContain('data-slot="halo-orb-glow"');
+    expect(sessionHtml).toContain("Dock back");
+    expect(sessionHtml).toContain("Stop speaking");
+    expect(sessionHtml).toContain("Check the build status.");
+    expect(sessionHtml).toContain("The build is green.");
+    expect(sessionHtml).toContain('aria-label="Send a text message to Superbot"');
+  });
+
+  it("maps live, speaking, thinking, connecting, error, and ended snapshots accurately", () => {
+    expect(mapSnapshotToVoiceAgentStatus(null)).toBe("idle");
+    expect(mapSnapshotToVoiceAgentStatus(makeSnapshot({ phase: "connecting" }))).toBe("connecting");
+    expect(mapSnapshotToVoiceAgentStatus(makeSnapshot({ phase: "live" }))).toBe("listening");
+    expect(mapSnapshotToVoiceAgentStatus(makeSnapshot({ phase: "live", acknowledged: true }))).toBe(
+      "thinking",
+    );
+    expect(
+      mapSnapshotToVoiceAgentStatus(
+        makeSnapshot({
+          phase: "live",
+          speaking: { text: "Reading logs...", priority: "reply" },
+        }),
+      ),
+    ).toBe("speaking");
+    expect(mapSnapshotToVoiceAgentStatus(makeSnapshot({ phase: "failed" }))).toBe("error");
+    expect(mapSnapshotToVoiceAgentStatus(makeSnapshot({ phase: "ended" }))).toBe("ended");
+  });
+
+  it("transfers active surface cleanly across rapid Pop out and Dock back transitions without duplicating ownership and restores keyboard focus", async () => {
+    const dockFocus = vi.fn();
+    registerDockFocusTarget(dockFocus);
+
+    expect(getSuperbotSurfaceSnapshot().surface).toBe("docked");
+
+    // Rapid Pop out -> Dock back -> Pop out -> Dock back
+    popOutSuperbot();
+    expect(getSuperbotSurfaceSnapshot()).toMatchObject({
+      surface: "popout",
+      popOutCount: 1,
+      dockBackCount: 0,
+    });
+    // Idempotent second popOut call does not increment or duplicate
+    popOutSuperbot();
+    expect(getSuperbotSurfaceSnapshot().popOutCount).toBe(1);
+
+    dockBackSuperbot();
+    expect(getSuperbotSurfaceSnapshot()).toMatchObject({
+      surface: "docked",
+      popOutCount: 1,
+      dockBackCount: 1,
+    });
+    await Promise.resolve();
+    expect(dockFocus).toHaveBeenCalledTimes(1);
+
+    popOutSuperbot();
+    dockBackSuperbot();
+    await Promise.resolve();
+    expect(getSuperbotSurfaceSnapshot()).toMatchObject({
+      surface: "docked",
+      popOutCount: 2,
+      dockBackCount: 2,
+    });
+    expect(dockFocus).toHaveBeenCalledTimes(2);
+  });
+
+  it("derives transport badge strictly from server-confirmed effectiveTransport and never infers from unconfirmed state", () => {
+    // Null or ended snapshot shows no active route.
+    expect(resolveSuperbotTransportBadge(null)).toEqual({
+      state: "none",
+      label: "No active route",
+    });
+    expect(resolveSuperbotTransportBadge(makeSnapshot({ phase: "ended" }))).toEqual({
+      state: "none",
+      label: "No active route",
+    });
+
+    // Connecting before server confirmation shows pending state even if legacy transport field is set.
+    expect(
+      resolveSuperbotTransportBadge(
+        makeSnapshot({
+          phase: "connecting",
+          realtimeTransport: "livekit",
+        }),
+      ),
+    ).toEqual({
+      state: "pending",
+      label: "Connecting route…",
+    });
+
+    // Pre-route server error (routeConfirmed not true) must NOT claim an active LiveKit or Direct route.
+    expect(
+      resolveSuperbotTransportBadge(
+        makeSnapshot({
+          phase: "failed",
+          realtimeTransport: "livekit",
+          realtimeDiagnostic: {
+            attemptId: "attempt-pre-route",
+            stage: "thread-resolution",
+            category: "thread-not-found",
+            selectedTransport: "livekit",
+            effectiveTransport: "livekit",
+          },
+        }),
+      ),
+    ).toEqual({
+      state: "none",
+      label: "No active route",
+      attemptId: "attempt-pre-route",
+      diagnosticSummary: "thread-resolution · thread-not-found · attempt attempt-pre-route",
+    });
+
+    // Server-confirmed LiveKit route.
+    const livekitBadge = resolveSuperbotTransportBadge(
+      makeSnapshot({
+        phase: "live",
+        realtimeDiagnostic: {
+          attemptId: "attempt-lk-1",
+          stage: "livekit-room-join",
+          selectedTransport: "livekit",
+          effectiveTransport: "livekit",
+          routeConfirmed: true,
+        },
+      }),
+    );
+    expect(livekitBadge).toEqual({
+      state: "livekit",
+      label: "LiveKit Cloud · ElevenLabs voice",
+      effectiveTransport: "livekit",
+      attemptId: "attempt-lk-1",
+      diagnosticSummary: "livekit-room-join · attempt attempt-lk-1",
+    });
+
+    const named = {
+      attemptId: "attempt-google",
+      namedAgent: true,
+      namedSpeechMode: "google-split",
+      effectiveTransport: "livekit",
+      routeConfirmed: true,
+    } as const;
+    expect(
+      resolveSuperbotTransportBadge(makeSnapshot({ phase: "live", realtimeDiagnostic: named })),
+    ).toMatchObject({
+      label: "Named worker · Google speech configured",
+      diagnosticSummary: "attempt attempt-google",
+    });
+    expect(
+      resolveSuperbotTransportBadge(
+        makeSnapshot({
+          phase: "live",
+          realtimeDiagnostic: { ...named, browserAudioPlaying: true },
+        }),
+      ).diagnosticSummary,
+    ).toContain("Browser received and started room audio");
+
+    const geminiLive = {
+      attemptId: "attempt-gemini",
+      namedAgent: true,
+      namedSpeechMode: "gemini-live",
+      effectiveTransport: "livekit",
+      routeConfirmed: true,
+    } as const;
+    expect(
+      resolveSuperbotTransportBadge(
+        makeSnapshot({ phase: "live", realtimeDiagnostic: geminiLive }),
+      ),
+    ).toMatchObject({
+      state: "livekit",
+      label: "t3-superbot-local · Gemini 3.8 Live configured",
+      diagnosticSummary: "attempt attempt-gemini",
+    });
+    expect(
+      resolveSuperbotTransportBadge(
+        makeSnapshot({
+          phase: "live",
+          realtimeDiagnostic: { ...geminiLive, browserAudioPlaying: true },
+        }),
+      ).diagnosticSummary,
+    ).toContain("Browser received and started room audio");
+
+    // Server-confirmed Direct ElevenLabs route with mid-session provider error + providerCode.
+    const directErrorBadge = resolveSuperbotTransportBadge(
+      makeSnapshot({
+        phase: "failed",
+        realtimeDiagnostic: {
+          attemptId: "attempt-direct-2",
+          stage: "provider-ws",
+          category: "provider-rejected",
+          providerCode: "invalid_request_error",
+          selectedTransport: "livekit",
+          effectiveTransport: "direct-elevenlabs",
+          routeConfirmed: true,
+        },
+      }),
+    );
+    expect(directErrorBadge).toEqual({
+      state: "direct",
+      label: "Direct ElevenLabs",
+      effectiveTransport: "direct-elevenlabs",
+      attemptId: "attempt-direct-2",
+      diagnosticSummary:
+        "provider-ws · provider-rejected · invalid_request_error · attempt attempt-direct-2",
+    });
+
+    // Both Dock and Pop-out Orb Session render the exact badge & redacted diagnostic slot.
+    const dockHtml = renderToStaticMarkup(
+      createElement(VoiceAgentDock, {
+        title: "Superbot",
+        subtitle: "Thread: Superbot Main",
+        status: "error",
+        muted: false,
+        error: "ElevenLabs rejected a voice request.",
+        transport: directErrorBadge,
+        onStart: () => undefined,
+        onEnd: () => undefined,
+        onMutedChange: () => undefined,
+      }),
+    );
+    expect(dockHtml).toContain('data-slot="voice-agent-transport"');
+    expect(dockHtml).toContain('data-transport-state="direct"');
+    expect(dockHtml).toContain('data-effective-transport="direct-elevenlabs"');
+    expect(dockHtml).toContain('data-attempt-id="attempt-direct-2"');
+    expect(dockHtml).toContain("Direct ElevenLabs");
+    expect(dockHtml).toContain('data-slot="voice-agent-diagnostic"');
+    expect(dockHtml).toContain(
+      "provider-ws · provider-rejected · invalid_request_error · attempt attempt-direct-2",
+    );
+
+    const sessionHtml = renderToStaticMarkup(
+      createElement(VoiceAgentSession, {
+        title: "Superbot",
+        subtitle: "Talking in Superbot Main",
+        status: "listening",
+        muted: false,
+        transport: livekitBadge,
+        transcriptItems: [],
+        onStart: () => undefined,
+        onEnd: () => undefined,
+        onMutedChange: () => undefined,
+      }),
+    );
+    expect(sessionHtml).toContain('data-slot="voice-agent-transport"');
+    expect(sessionHtml).toContain('data-transport-state="livekit"');
+    expect(sessionHtml).toContain('data-effective-transport="livekit"');
+    expect(sessionHtml).toContain("LiveKit Cloud · ElevenLabs voice");
+  });
+});

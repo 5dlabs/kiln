@@ -104,6 +104,7 @@ const browserTestProject = {
   optimizeDeps: {
     include: [
       "vite-plus/test/browser",
+      "livekit-client",
       "@base-ui/react/autocomplete",
       "saxes",
       "@betteroffice/docx/editor",

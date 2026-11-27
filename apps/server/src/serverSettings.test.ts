@@ -20,6 +20,7 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1949,6 +1950,119 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect(
+    "persists LiveKit server-stored secrets and secret references without leaking secrets",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const provider = SecretProviderId.make("personal");
+        const apiKeyRef = { provider, reference: "op://Private/LiveKit/key" };
+        const apiSecretRef = { provider, reference: "op://Private/LiveKit/secret" };
+        const projectUrl = "wss://example-cto.livekit.cloud";
+        const refPatch = {
+          liveKitVoice: { enabled: true, projectUrl, apiKey: apiKeyRef, apiSecret: apiSecretRef },
+        };
+        // Secret reference for unknown provider is rejected.
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(service.updateSettings(refPatch))));
+
+        // Literal server-stored credentials work without any external secret provider (matching ElevenLabs)
+        // and default to LiveKit enabled: true.
+        yield* service.updateSettings({
+          liveKitVoice: {
+            projectUrl,
+            apiKey: "LK_LITERAL_KEY",
+            apiSecret: "LK_LITERAL_SECRET",
+          },
+        });
+        const literalRead = yield* service.getSettings;
+        assert.deepEqual(literalRead.liveKitVoice, {
+          enabled: true,
+          projectUrl,
+          apiKey: "LK_LITERAL_KEY",
+          apiSecret: "LK_LITERAL_SECRET",
+        });
+        assert.deepEqual(
+          ServerSettingsModule.redactServerSettingsForClient(literalRead, {
+            secretReferences: true,
+          }).liveKitVoice,
+          {
+            enabled: true,
+            projectUrl,
+            apiKey: SECRET_REDACTED,
+            apiSecret: SECRET_REDACTED,
+          },
+        );
+
+        // Secret references also work once a secret provider is configured.
+        yield* decodeServerSettingsPatch({
+          secretProviders: {
+            personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
+          },
+        }).pipe(Effect.flatMap(service.updateSettings));
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              service.updateSettings({
+                liveKitVoice: { apiSecret: { provider, reference: "not-a-reference" } },
+              }),
+            ),
+          ),
+        );
+        // 1Password titles containing non-ASCII characters (like an en-dash) must use item IDs.
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              service.updateSettings({
+                liveKitVoice: {
+                  apiKey: { provider, reference: "op://Personal/LiveKit Cloud – T3 Dev/api_key" },
+                },
+              }),
+            ),
+          ),
+        );
+        // Saving all three LiveKit fields via ASCII item-ID references with explicit opt-out preserves enabled: false.
+        const savedDisabledPatch = {
+          liveKitVoice: {
+            enabled: false,
+            projectUrl: { provider, reference: "op://Personal/item1234567890abcdef/project_url" },
+            apiKey: { provider, reference: "op://Personal/item1234567890abcdef/api_key" },
+            apiSecret: { provider, reference: "op://Personal/item1234567890abcdef/api_secret" },
+          },
+        };
+        yield* service.updateSettings(savedDisabledPatch);
+        const savedDisabledRead = yield* service.getSettings;
+        assert.deepEqual(savedDisabledRead.liveKitVoice, savedDisabledPatch.liveKitVoice);
+        assert.deepEqual(
+          ServerSettingsModule.redactServerSettingsForClient(savedDisabledRead, {
+            secretReferences: false,
+          }).liveKitVoice,
+          { enabled: false, projectUrl: "", apiKey: SECRET_REDACTED, apiSecret: SECRET_REDACTED },
+        );
+
+        yield* service.updateSettings(refPatch);
+        const read = yield* service.getSettings;
+        assert.deepEqual(read.liveKitVoice, refPatch.liveKitVoice);
+        assert.deepEqual(
+          ServerSettingsModule.redactServerSettingsForClient(read, { secretReferences: false })
+            .liveKitVoice,
+          { enabled: true, projectUrl, apiKey: SECRET_REDACTED, apiSecret: SECRET_REDACTED },
+        );
+        // Removing the secret provider clears all LiveKit references (including projectUrl when referenced).
+        yield* service.updateSettings({
+          liveKitVoice: {
+            projectUrl: { provider, reference: "op://Personal/item1234567890abcdef/project_url" },
+          },
+        });
+        const removed = yield* service.updateSettings({ secretProviders: { [provider]: null } });
+        assert.deepEqual(removed.liveKitVoice, {
+          enabled: true,
+          projectUrl: "",
+          apiKey: "",
+          apiSecret: "",
+        });
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("knows every strictly decoded field that can hold a secret reference", () =>
     Effect.sync(() => {
       // Shipped clients decode these as strings. Each must be covered by the older-client case above.
@@ -1956,6 +2070,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "cloudSpeechCredentials.openai",
         "cloudSpeechCredentials.xai",
         "cloudSpeechCredentials.openrouter",
+        "liveKitVoice.projectUrl",
+        "liveKitVoice.apiKey",
+        "liveKitVoice.apiSecret",
         "elevenLabs.apiKey",
         "easDeviceHosts.[].accessToken",
         "simlockDeviceHosts.[].agentToken",

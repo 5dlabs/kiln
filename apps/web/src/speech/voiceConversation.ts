@@ -10,39 +10,107 @@ import {
 import { getEnvironmentMediaSocketUrl } from "@t3tools/client-runtime/voice-input";
 import {
   type EnvironmentId,
+  type ModelSelection,
   type ThreadId,
   VOICE_REALTIME_PATH,
   VOICE_REALTIME_SAMPLE_RATE,
   VOICE_SESSION_OUTPUT_SAMPLE_RATE,
   VOICE_SESSION_PATH,
+  type VoiceRealtimeErrorCategory,
+  type VoiceRealtimeFailureStage,
+  type VoiceRealtimeTransport,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
 import { openRealtimeConversationRecord } from "./realtimeConversationRecord";
+import {
+  createRealtimeVoiceTimeline,
+  type RealtimeVoiceStartupOperation,
+  type RealtimeVoiceTimeline,
+} from "./realtimeVoiceTimeline";
 import { openElevenRealtimeConversation } from "./elevenRealtimeConversation";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { bindVoiceConversationGrant, readVoiceAcknowledgement } from "./voiceConversationConsent";
 
+export interface VoiceTranscriptEntry {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly final: boolean;
+  readonly timestamp: number;
+}
+
+export interface VoiceRealtimeDiagnostic {
+  readonly attemptId: string;
+  readonly stage?: VoiceRealtimeFailureStage;
+  readonly category?: VoiceRealtimeErrorCategory;
+  readonly providerCode?: string;
+  readonly selectedTransport?: VoiceRealtimeTransport;
+  readonly effectiveTransport?: VoiceRealtimeTransport;
+  readonly routeConfirmed?: boolean;
+  readonly namedAgent?: true;
+  readonly namedSpeechMode?: "fixture" | "google-split" | "gemini-live";
+  readonly browserAudioPlaying?: true;
+}
+
+export type EnsureRealtimeThreadResult =
+  | { readonly ok: true; readonly threadId: ThreadId }
+  | { readonly ok: false; readonly message: string };
+
 export interface VoiceConversationSnapshot extends VoiceConversationState {
   readonly environmentId: EnvironmentId;
   /** The last turn was handed to the voice thread and nothing has answered yet. */
   readonly acknowledged: boolean;
+  readonly micMuted?: boolean;
+  readonly attemptId?: string;
+  readonly realtimeDiagnostic?: VoiceRealtimeDiagnostic;
   readonly realtimeTarget?: {
     readonly threadId: ThreadId;
     readonly title: string;
+    readonly modelSelection?: ModelSelection;
   };
+  readonly realtimeTransport?: "direct" | "livekit";
+  readonly transcript?: ReadonlyArray<VoiceTranscriptEntry>;
+}
+
+export interface RealtimeVoiceModelSelectionUpdate {
+  readonly modelSelection?: ModelSelection | undefined;
+  readonly blockedReason?: string | undefined;
 }
 
 let snapshot: VoiceConversationSnapshot | null = null;
 let active:
-  | { readonly stop: () => void; readonly selectThread: (threadId: ThreadId) => void }
+  | {
+      readonly stop: () => void;
+      readonly selectThread: (threadId: ThreadId, modelSelection?: ModelSelection) => void;
+      readonly syncThreadModelSelection: (
+        threadId: ThreadId,
+        update: RealtimeVoiceModelSelectionUpdate,
+      ) => void;
+      readonly setMicMuted: (muted: boolean) => void;
+      readonly interrupt: () => void;
+    }
   | undefined;
+let liveInputLevel = 0;
+let liveOutputLevel = 0;
 const listeners = new Set<() => void>();
 const publish = (next: VoiceConversationSnapshot | null) => {
   snapshot = next;
   for (const listener of listeners) listener();
 };
+
+export function getVoiceConversationLevels(): {
+  readonly inputLevel: number;
+  readonly outputLevel: number;
+} {
+  return { inputLevel: liveInputLevel, outputLevel: liveOutputLevel };
+}
+
+export function getVoiceConversationSnapshot(): VoiceConversationSnapshot | null {
+  return snapshot;
+}
 
 /** The one conversation this window holds, or `null` when none was started. */
 export function useVoiceConversation() {
@@ -56,11 +124,21 @@ export function useVoiceConversation() {
   );
 }
 
-function audioSink(context: AudioContext): VoiceAudioSink {
+function audioSink(context: AudioContext, timeline?: RealtimeVoiceTimeline): VoiceAudioSink {
   const gain = context.createGain();
   gain.connect(context.destination);
+  let firstScheduledAt: number | undefined;
+  let observedPlaybackClock = false;
   return {
-    now: () => context.currentTime,
+    now: () => {
+      const time = context.currentTime;
+      if (firstScheduledAt !== undefined && time >= firstScheduledAt) {
+        observedPlaybackClock = true;
+        timeline?.("playback-clock-reached-start", "client");
+        firstScheduledAt = undefined;
+      }
+      return time;
+    },
     schedule: (samples, at) => {
       const buffer = context.createBuffer(1, samples.length, VOICE_SESSION_OUTPUT_SAMPLE_RATE);
       buffer.getChannelData(0).set(samples);
@@ -68,6 +146,10 @@ function audioSink(context: AudioContext): VoiceAudioSink {
       source.buffer = buffer;
       source.connect(gain);
       source.start(at);
+      if (timeline && !observedPlaybackClock && firstScheduledAt === undefined) {
+        firstScheduledAt = at;
+        timeline("playback-scheduled", "client");
+      }
       return {
         stop: () => {
           try {
@@ -76,6 +158,7 @@ function audioSink(context: AudioContext): VoiceAudioSink {
             // Already ended.
           }
           source.disconnect();
+          if (firstScheduledAt === at) firstScheduledAt = undefined;
         },
       };
     },
@@ -107,56 +190,169 @@ export async function startVoiceConversation(input: {
   readonly grantId: string;
   readonly microphoneId: string;
   readonly realtimeThreadId?: ThreadId;
+  readonly realtimeModelSelection?: ModelSelection;
+  readonly realtimeThreadBlockedReason?: string;
+  readonly ensureRealtimeThread?: () => Promise<EnsureRealtimeThreadResult>;
 }) {
   if (active) return;
   const canSend = bindVoiceConversationGrant(input.grantId, input.environmentId);
   if (!canSend()) return;
+  const timeline = input.realtimeThreadId ? createRealtimeVoiceTimeline() : undefined;
+  timeline?.("attempt", "client");
+  let startupOperation: RealtimeVoiceStartupOperation = "audio-context";
   let stopped = false;
   let conversation:
     | (Pick<VoiceConversation, "feed" | "stop"> & {
-        readonly selectThread?: (threadId: ThreadId) => void;
+        readonly selectThread?: (threadId: ThreadId, modelSelection?: ModelSelection) => void;
+        readonly setThreadModelSelection?: (
+          threadId: ThreadId,
+          update: RealtimeVoiceModelSelectionUpdate,
+        ) => void;
+        readonly setMicMuted?: (muted: boolean) => void;
+        readonly interrupt?: (reason?: "manual-stop" | "speech-barge-in") => void;
       })
     | undefined;
   let context: AudioContext | undefined;
   let stream: MediaStream | undefined;
-  let realtimeTarget =
+  let micMuted = false;
+  let transcriptEntries: Array<VoiceTranscriptEntry> = [];
+  let lastFinalHeard = "";
+  let activeAssistantEntryId: string | null = null;
+  const realtimeModelSelections = new Map<ThreadId, ModelSelection>();
+  const realtimeBlockedReasons = new Map<ThreadId, string>();
+  if (input.realtimeThreadId && input.realtimeModelSelection) {
+    realtimeModelSelections.set(input.realtimeThreadId, input.realtimeModelSelection);
+  }
+  let realtimeTarget:
+    | {
+        readonly threadId: ThreadId;
+        readonly title: string;
+        readonly modelSelection?: ModelSelection;
+      }
+    | undefined =
     input.realtimeThreadId === undefined
       ? undefined
-      : { threadId: input.realtimeThreadId, title: "Current chat" };
+      : {
+          threadId: input.realtimeThreadId,
+          title: "Current chat",
+          ...(input.realtimeModelSelection ? { modelSelection: input.realtimeModelSelection } : {}),
+        };
+  let realtimeTransport: "direct" | "livekit" | undefined;
+  let realtimeDiagnostic: VoiceRealtimeDiagnostic | undefined;
+  const attemptId = timeline?.attemptId;
   const base = {
     environmentId: input.environmentId,
     acknowledged: false,
+    ...(attemptId === undefined ? {} : { attemptId }),
     ...(realtimeTarget === undefined ? {} : { realtimeTarget }),
   };
   const audioOutputError =
     "Audio output could not start. Check the browser’s sound permissions and try again.";
   const release = () => {
     stopped = true;
+    liveInputLevel = 0;
+    liveOutputLevel = 0;
     stream?.getTracks().forEach((track) => track.stop());
     void context?.close().catch(() => undefined);
     if (active === session) active = undefined;
   };
   const failed = (message: string) => {
+    if (attemptId && !realtimeDiagnostic) {
+      const stage =
+        startupOperation === "ticket"
+          ? "websocket-ticket"
+          : startupOperation === "microphone"
+            ? "audio-capture"
+            : "local-bootstrap";
+      realtimeDiagnostic = { attemptId, stage };
+    }
+    timeline?.("startup-error", "client", { operation: startupOperation });
+    timeline?.("ended", "client", { cause: "startup-error" });
     release();
     publish({
       ...INITIAL_VOICE_CONVERSATION_STATE,
       ...base,
+      micMuted,
+      transcript: transcriptEntries,
+      ...(realtimeDiagnostic === undefined ? {} : { realtimeDiagnostic }),
       phase: "failed",
       error: { reason: "connection", message },
     });
   };
   const session = {
-    selectThread: (threadId: ThreadId) => conversation?.selectThread?.(threadId),
+    selectThread: (threadId: ThreadId, modelSelection?: ModelSelection) => {
+      if (modelSelection) {
+        realtimeModelSelections.set(threadId, modelSelection);
+        realtimeBlockedReasons.delete(threadId);
+      }
+      conversation?.selectThread?.(threadId, modelSelection);
+    },
+    syncThreadModelSelection: (threadId: ThreadId, next: RealtimeVoiceModelSelectionUpdate) => {
+      const prevBlocked = realtimeBlockedReasons.get(threadId);
+      const prevSelection = realtimeModelSelections.get(threadId);
+      const nextBlocked = next.blockedReason;
+      const nextSelection = next.blockedReason ? undefined : next.modelSelection;
+      const blockedChanged = prevBlocked !== nextBlocked;
+      const selectionChanged =
+        nextSelection !== undefined &&
+        (prevSelection === undefined || !modelSelectionsEqual(prevSelection, nextSelection));
+      if (!blockedChanged && !selectionChanged) return;
+      if (nextBlocked) {
+        realtimeBlockedReasons.set(threadId, nextBlocked);
+      } else {
+        realtimeBlockedReasons.delete(threadId);
+        if (nextSelection) {
+          realtimeModelSelections.set(threadId, nextSelection);
+        }
+      }
+      conversation?.setThreadModelSelection?.(threadId, next);
+      if (
+        realtimeTarget &&
+        realtimeTarget.threadId === threadId &&
+        nextSelection &&
+        (!realtimeTarget.modelSelection ||
+          !modelSelectionsEqual(realtimeTarget.modelSelection, nextSelection))
+      ) {
+        realtimeTarget = {
+          ...realtimeTarget,
+          modelSelection: nextSelection,
+        };
+        if (snapshot) publish({ ...snapshot, realtimeTarget });
+      }
+    },
+    setMicMuted: (muted: boolean) => {
+      micMuted = muted;
+      if (stream) {
+        for (const track of stream.getAudioTracks()) track.enabled = !muted;
+      }
+      conversation?.setMicMuted?.(muted);
+      if (muted) liveInputLevel = 0;
+      if (snapshot) publish({ ...snapshot, micMuted });
+    },
+    interrupt: () => {
+      conversation?.interrupt?.("manual-stop");
+    },
     stop: () => {
       if (conversation) conversation.stop();
       else {
+        timeline?.("ended", "client", { cause: "local-stop" });
         release();
         publish(null);
       }
     },
   };
+  if (input.realtimeThreadId && input.realtimeThreadBlockedReason) {
+    startupOperation = "thread";
+    realtimeDiagnostic = {
+      attemptId: attemptId ?? "va-blocked",
+      stage: "thread-resolution",
+      category: "thread-not-found",
+    };
+    failed(input.realtimeThreadBlockedReason);
+    return;
+  }
   active = session;
-  publish({ ...INITIAL_VOICE_CONVERSATION_STATE, ...base });
+  publish({ ...INITIAL_VOICE_CONVERSATION_STATE, ...base, micMuted, transcript: [] });
   try {
     // Resume while the start click still has user activation.
     context = new AudioContext();
@@ -165,6 +361,7 @@ export async function startVoiceConversation(input: {
       () => true,
       () => false,
     );
+    startupOperation = "microphone";
     stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         ...(input.microphoneId ? { deviceId: { exact: input.microphoneId } } : {}),
@@ -174,6 +371,10 @@ export async function startVoiceConversation(input: {
       },
     });
     if (stopped) return release();
+    if (micMuted) {
+      for (const track of stream.getAudioTracks()) track.enabled = false;
+    }
+    startupOperation = "audio-context";
     if (audio.state !== "running") {
       let deadline: ReturnType<typeof setTimeout> | undefined;
       const ready = await Promise.race([
@@ -189,37 +390,127 @@ export async function startVoiceConversation(input: {
         return;
       }
     }
+    timeline?.("audio-context-running", "client");
+    startupOperation = "worklet";
     await audio.audioWorklet.addModule(workletUrl);
+    if (stopped) return;
+    let resolvedRealtimeThreadId = input.realtimeThreadId;
+    if (resolvedRealtimeThreadId && input.ensureRealtimeThread) {
+      startupOperation = "thread";
+      const ensured = await input.ensureRealtimeThread();
+      if (stopped) return release();
+      if (!ensured.ok) {
+        realtimeDiagnostic = {
+          attemptId: attemptId ?? "va-thread-create",
+          stage: "thread-resolution",
+          category: "thread-not-found",
+        };
+        failed(ensured.message);
+        return;
+      }
+      const syncedSelection =
+        realtimeModelSelections.get(ensured.threadId) ??
+        realtimeModelSelections.get(resolvedRealtimeThreadId) ??
+        input.realtimeModelSelection;
+      resolvedRealtimeThreadId = ensured.threadId;
+      if (syncedSelection) {
+        realtimeModelSelections.set(ensured.threadId, syncedSelection);
+      }
+      realtimeTarget = {
+        threadId: ensured.threadId,
+        title: realtimeTarget?.title ?? "Current chat",
+        ...(syncedSelection ? { modelSelection: syncedSelection } : {}),
+      };
+    }
+    startupOperation = "ticket";
+    timeline?.("ticket-requested", "client");
     const url = await runEnvironmentSpeech(
       getEnvironmentMediaSocketUrl(
         input.prepared,
-        input.realtimeThreadId ? VOICE_REALTIME_PATH : VOICE_SESSION_PATH,
+        resolvedRealtimeThreadId ? VOICE_REALTIME_PATH : VOICE_SESSION_PATH,
       ),
     );
     if (stopped) return release();
+    timeline?.("ticket-ready", "t3");
+    startupOperation = "worklet";
     const node = new AudioWorkletNode(audio, "t3-pcm-capture", {
       channelCount: 1,
       processorOptions: {
         live: true,
-        ...(input.realtimeThreadId ? { outputSampleRate: VOICE_REALTIME_SAMPLE_RATE } : {}),
+        ...(resolvedRealtimeThreadId ? { outputSampleRate: VOICE_REALTIME_SAMPLE_RATE } : {}),
       },
     });
+    const reconcileTranscript = (state: VoiceConversationState) => {
+      const trimmedHeard = state.heard.trim();
+      if (state.heardFinal && trimmedHeard && trimmedHeard !== lastFinalHeard) {
+        lastFinalHeard = trimmedHeard;
+        transcriptEntries = [
+          ...transcriptEntries.slice(-49),
+          {
+            id: `u-${randomUUID().slice(0, 8)}`,
+            role: "user",
+            text: trimmedHeard,
+            final: true,
+            timestamp: Date.now(),
+          },
+        ];
+      }
+      const speakingText = state.speaking?.text.trim() ?? "";
+      if (state.speaking) {
+        liveOutputLevel = speakingText.length > 0 ? 0.55 : 0.35;
+        if (speakingText) {
+          if (activeAssistantEntryId === null) {
+            activeAssistantEntryId = `a-${randomUUID().slice(0, 8)}`;
+            transcriptEntries = [
+              ...transcriptEntries.slice(-49),
+              {
+                id: activeAssistantEntryId,
+                role: "assistant",
+                text: speakingText,
+                final: false,
+                timestamp: Date.now(),
+              },
+            ];
+          } else {
+            transcriptEntries = transcriptEntries.map((entry) =>
+              entry.id === activeAssistantEntryId ? { ...entry, text: speakingText } : entry,
+            );
+          }
+        }
+      } else {
+        liveOutputLevel = 0;
+        if (activeAssistantEntryId !== null) {
+          const finalId = activeAssistantEntryId;
+          activeAssistantEntryId = null;
+          transcriptEntries = transcriptEntries.map((entry) =>
+            entry.id === finalId ? { ...entry, final: true } : entry,
+          );
+        }
+      }
+    };
     const options: Parameters<typeof openVoiceConversation>[0] = {
       url,
-      playback: createVoicePlayback(audioSink(audio)),
+      playback: createVoicePlayback(audioSink(audio, timeline)),
       canSend,
       onAcknowledged: () => {
         const mode = readVoiceAcknowledgement();
         if (mode === "sound") acknowledgeAloud(audio);
         if (mode === "visual" && snapshot) publish({ ...snapshot, acknowledged: true });
+        timeline?.("acknowledged", "client", { mode });
       },
       onState: (state) => {
+        reconcileTranscript(state);
         const answered = state.speaking !== null || state.userSpeaking;
         publish({
           ...state,
           environmentId: input.environmentId,
           acknowledged: answered ? false : (snapshot?.acknowledged ?? false),
+          micMuted,
+          transcript: transcriptEntries,
+          ...(attemptId === undefined ? {} : { attemptId }),
+          ...(realtimeDiagnostic === undefined ? {} : { realtimeDiagnostic }),
           ...(realtimeTarget === undefined ? {} : { realtimeTarget }),
+          ...(realtimeTransport === undefined ? {} : { realtimeTransport }),
         });
         if (state.phase === "ended" || state.phase === "failed") {
           node.disconnect();
@@ -228,15 +519,38 @@ export async function startVoiceConversation(input: {
         }
       },
     };
-    if (input.realtimeThreadId) {
+    startupOperation = "control";
+    if (resolvedRealtimeThreadId) {
+      const initialModelSelection =
+        realtimeModelSelections.get(resolvedRealtimeThreadId) ?? input.realtimeModelSelection;
       conversation = openElevenRealtimeConversation({
         ...options,
-        threadId: input.realtimeThreadId,
+        threadId: resolvedRealtimeThreadId,
+        ...(initialModelSelection ? { modelSelection: initialModelSelection } : {}),
+        ...(attemptId ? { attemptId } : {}),
+        onDiagnostic: (diagnostic) => {
+          realtimeDiagnostic = diagnostic;
+          if (snapshot) publish({ ...snapshot, realtimeDiagnostic });
+        },
+        microphoneStream: stream,
+        onInputLevel: (level) => {
+          liveInputLevel = micMuted ? 0 : level;
+        },
         onTarget: (threadId, title) => {
-          realtimeTarget = { threadId, title };
+          const selection = realtimeModelSelections.get(threadId);
+          realtimeTarget = {
+            threadId,
+            title,
+            ...(selection ? { modelSelection: selection } : {}),
+          };
           if (snapshot) publish({ ...snapshot, realtimeTarget });
         },
+        onTransport: (transport) => {
+          realtimeTransport = transport;
+          if (snapshot) publish({ ...snapshot, realtimeTransport });
+        },
         newOperationId: randomUUID,
+        ...(timeline ? { timeline } : {}),
         // One record per environment, so a reply is recovered whichever chat it was asked in.
         record: openRealtimeConversationRecord(
           localStorage,
@@ -244,9 +558,16 @@ export async function startVoiceConversation(input: {
           Date.now,
         ),
       });
+      for (const [threadId, selection] of realtimeModelSelections) {
+        conversation.setThreadModelSelection?.(threadId, { modelSelection: selection });
+      }
+      for (const [threadId, blockedReason] of realtimeBlockedReasons) {
+        conversation.setThreadModelSelection?.(threadId, { blockedReason });
+      }
     } else {
       conversation = openVoiceConversation(options);
     }
+    if (micMuted) conversation.setMicMuted?.(true);
     const live = conversation;
     node.port.onmessage = ({ data }: MessageEvent<Float32Array | number | string>) => {
       if (data instanceof Float32Array) live.feed(data);
@@ -274,6 +595,21 @@ export function stopVoiceConversation() {
   else publish(null);
 }
 
-export function selectRealtimeVoiceThread(threadId: ThreadId) {
-  active?.selectThread(threadId);
+export function selectRealtimeVoiceThread(threadId: ThreadId, modelSelection?: ModelSelection) {
+  active?.selectThread(threadId, modelSelection);
+}
+
+export function syncRealtimeVoiceModelSelection(
+  threadId: ThreadId,
+  update: RealtimeVoiceModelSelectionUpdate,
+) {
+  active?.syncThreadModelSelection(threadId, update);
+}
+
+export function setVoiceConversationMicMuted(muted: boolean) {
+  active?.setMicMuted(muted);
+}
+
+export function interruptVoiceConversation() {
+  active?.interrupt();
 }

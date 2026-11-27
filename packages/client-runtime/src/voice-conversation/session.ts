@@ -24,7 +24,12 @@ export interface VoiceConversationState {
   /** False while `heard` is still changing; true once the turn ended and the words are final. */
   readonly heardFinal: boolean;
   /** What the bot is saying now. */
-  readonly speaking: { readonly text: string; readonly priority: VoiceSayPriority } | null;
+  readonly speaking: {
+    readonly text: string;
+    readonly priority: VoiceSayPriority;
+    readonly recovered?: boolean;
+  } | null;
+  readonly reconnecting?: boolean;
   readonly error: {
     readonly reason: VoiceSessionErrorReason | "connection";
     readonly message: string;

@@ -372,3 +372,51 @@ passed as `--wsl-runtime`; see the
 Add `--signed` after configuring the platform credentials in the
 [release runbook](./release.md). macOS passkeys need a signed, provisioned app; follow the
 [Connect setup](./connect-setup.md#desktop-passkeys) for local signing and renderer HMR.
+
+### Named LiveKit Talk on a local Dev desktop
+
+Named Talk is an opt-in for one loopback-only Dev desktop backend and one chat. Keep the
+existing worker in registration-only mode until the fixture checks and handoff are approved.
+The named route uses the existing authenticated media WebSocket. The worker receives a
+room-bound grant over a private Unix socket and does not need a T3 bearer token.
+
+For an approved handoff, configure an absolute, short socket directory owned by the Dev user
+with mode `0700`. Use the same `T3_DEV_NAMED_TALK_SOCKET_DIR` and private 64-character
+lowercase hex `T3_DEV_NAMED_TALK_WORKER_KEY` on both processes. Set
+`T3_DEV_NAMED_TALK_THREAD_ID` on the backend. On the worker set the matching
+`T3_AUTHORIZED_THREAD_IDS` to that single chat, `T3_DEV_NAMED_TALK_ENVIRONMENT_ID` to the
+Dev server’s persisted environment ID, and `LIVEKIT_AGENT_NAME=t3-superbot-local`. Use the
+same LiveKit project on both processes and keep speech on the fixture provider for offline
+acceptance. Start the replacement only after the registration-only worker has stopped.
+Reload only the Dev desktop backend after its named-worker configuration is in place.
+
+An eligible chat uses its saved model. Opening Talk for another chat or selecting a different
+model rejects the attempt. Worker failure closes the attempt and never selects another route.
+Compare the renderer’s attempt ID and startup stage with the server’s named dispatch,
+worker authentication, and T3 run receipts. Those receipts omit speech and credentials.
+
+To roll back, stop the named worker and remove the named Talk variables from the Dev backend
+before its next approved reload. The existing Talk settings select the previous route again.
+
+The opt-in `T3_SPEECH_PROVIDER=google-split` mode uses the Google Developer API
+`gemini-3.5-transcribe-live` for input only and Cloud TTS `en-US-Chirp3-HD-Charon`
+for output. It requires the existing, separately authorized `T3_GOOGLE_SPEECH_API_KEY`
+binding and `T3_GOOGLE_SPEECH_ADC_PATH` pointing to an existing ADC configuration with
+Cloud TTS access. The worker does not use ambient Google credentials or open a provider
+connection at registration. Keep `SUPERBOT_ALLOW_METERED_SPEECH` unset until real provider
+use is approved. A configured speech mode and a named dispatch do not imply playback.
+The renderer reports separately when its unmuted audio element is advancing and inbound RTP reports audio energy. This does not establish that sound reached the speakers.
+
+The `gemini-live` mode uses Gemini Transcribe Live for microphone input and an isolated
+`gemini-3.8-live` session to narrate each completed T3 result. It uses the existing
+`T3_GOOGLE_SPEECH_API_KEY` binding. After the worker accepts an utterance, a separate
+tool-free Gemini Live session receives only the fixed acknowledgment request, “I heard you.”
+T3 can start the work while this session runs. Before playing any acknowledgment audio, the
+worker checks the full output transcript and sends the same bounded PCM to
+`gemini-3.5-transcribe` for an independently computed verbatim transcript. Both must match
+the allowed phrase. The opening allows up to 1.5 seconds of audio and a 2.5-second
+combined generation and verification budget. Missing or mismatched transcripts and expired or interrupted turns
+produce silence for the opening. The recorded PCM loader remains a rollback artifact and
+is unused in live mode. Transcript checks reduce the risk of unsupported claims and can
+still miss spoken words. Generated narration can alter wording or meaning. The authoritative
+answer is in T3 chat.

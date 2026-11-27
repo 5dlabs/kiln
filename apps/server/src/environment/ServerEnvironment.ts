@@ -5,6 +5,7 @@ import {
   type ExecutionEnvironmentDescriptor,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -207,6 +208,16 @@ export const make = Effect.gen(function* () {
     serverConfig.desktopAppUpdate === true &&
     serverConfig.desktopTelemetryControlFd !== undefined;
 
+  const namedTalkDirectory = yield* Config.String("T3_DEV_NAMED_TALK_SOCKET_DIR").pipe(
+    Config.withDefault(""),
+  );
+  const voiceNamedTalk =
+    namedTalkDirectory !== "" &&
+    serverConfig.mode === "desktop" &&
+    serverConfig.devUrl !== undefined &&
+    ["127.0.0.1", "::1", "localhost"].includes(serverConfig.host ?? "") &&
+    !serverConfig.tailscaleServeEnabled;
+
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const descriptor: ExecutionEnvironmentDescriptor = {
     environmentId,
@@ -281,6 +292,9 @@ export const make = Effect.gen(function* () {
       cloudVoiceTranscription: true,
       voiceConversation: true,
       voiceRealtime: true,
+      ...(voiceNamedTalk ? { voiceNamedTalk: true } : {}),
+      liveKitVoiceSettings: true,
+      liveKitVoiceRuntime: true,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate

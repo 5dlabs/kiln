@@ -39,6 +39,7 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { LiveKitVoiceSettings } from "./LiveKitVoiceSettings";
 import { MemorySettings } from "./MemorySettings";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -62,9 +63,13 @@ const ACKNOWLEDGEMENT_LABELS: Record<VoiceAcknowledgement, string> = {
 function EnvironmentVoiceConversation({
   environmentId,
   environmentLabel,
+  liveKitSettingsSupported,
+  liveKitRuntimeSupported,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
+  readonly liveKitSettingsSupported: boolean;
+  readonly liveKitRuntimeSupported: boolean;
 }) {
   const elevenLabs = useEnvironmentSettings(environmentId, (settings) => settings.elevenLabs);
   const voiceThreadId = useEnvironmentSettings(
@@ -389,6 +394,11 @@ function EnvironmentVoiceConversation({
           </Select>
         }
       />
+      <LiveKitVoiceSettings
+        environmentId={environmentId}
+        supported={liveKitSettingsSupported}
+        runtimeSupported={liveKitRuntimeSupported}
+      />
       <MemorySettings environmentId={environmentId} environmentLabel={environmentLabel} />
     </>
   );
@@ -437,6 +447,12 @@ export function VoiceConversationSettings() {
         key={environment.environmentId}
         environmentId={environment.environmentId}
         environmentLabel={environment.label}
+        liveKitSettingsSupported={
+          environment.serverConfig?.environment.capabilities.liveKitVoiceSettings === true
+        }
+        liveKitRuntimeSupported={
+          environment.serverConfig?.environment.capabilities.liveKitVoiceRuntime === true
+        }
       />
     </SettingsSection>
   );

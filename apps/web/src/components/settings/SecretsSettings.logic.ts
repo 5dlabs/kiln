@@ -24,6 +24,7 @@ type SecretUseSettings = Pick<
   | "simlockDeviceHosts"
   | "cloudSpeechCredentials"
   | "elevenLabs"
+  | "liveKitVoice"
 >;
 
 interface SecretProviderUse {
@@ -112,6 +113,22 @@ export function secretProviderUses(
       const credential = settings.cloudSpeechCredentials[provider];
       return isSecretReference(credential) && credential.provider === providerId
         ? [{ id: `voice:${provider}`, label: `Voice · ${CLOUD_SPEECH_LABELS[provider]}` }]
+        : [];
+    }),
+    ...(["projectUrl", "apiKey", "apiSecret"] as const).flatMap((field) => {
+      const value = settings.liveKitVoice[field];
+      return isSecretReference(value) && value.provider === providerId
+        ? [
+            {
+              id: `voice:livekit:${field}`,
+              label:
+                field === "projectUrl"
+                  ? "Voice · LiveKit project URL"
+                  : field === "apiKey"
+                    ? "Voice · LiveKit API key"
+                    : "Voice · LiveKit API secret",
+            },
+          ]
         : [];
     }),
     ...(isSecretReference(settings.elevenLabs.apiKey) &&

@@ -1,13 +1,118 @@
-import { stopVoiceConversation, useVoiceConversation } from "../../speech/voiceConversation";
-import { VoiceConversationPanel } from "../settings/VoiceConversationPanel";
+import { Minimize2, PhoneOff } from "lucide-react";
+import { useEffect, useRef } from "react";
+import {
+  interruptVoiceConversation,
+  setVoiceConversationMicMuted,
+  stopVoiceConversation,
+  useVoiceConversation,
+} from "../../speech/voiceConversation";
+import { VoiceAgentDock } from "../superbot/beui/components/premium/voice-agent/voice-agent-dock";
+import { VoiceAgentTransportBadge } from "../superbot/beui/components/premium/voice-agent/voice-agent-shared";
+import {
+  dockBackSuperbot,
+  mapSnapshotToVoiceAgentStatus,
+  popOutSuperbot,
+  registerDockFocusTarget,
+  resolveSuperbotTransportBadge,
+  useSuperbotActivityValue,
+  useSuperbotSurface,
+} from "../superbot/superbotSurfaceStore";
+import { Button } from "../ui/button";
 
-/** A live microphone is always visible and one click from off, wherever the user has navigated. */
+/**
+ * Docked Superbot Voice Dock (beUI Pro Voice Dock + Halo Orb).
+ * Always keeps a live microphone visible and one click from mute, interrupt, Pop out, or Stop.
+ */
 export function SidebarVoiceConversation() {
   const snapshot = useVoiceConversation();
+  const surfaceState = useSuperbotSurface();
+  const activity = useSuperbotActivityValue();
+  const primaryActionRef = useRef<HTMLButtonElement | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers the docked button focus target in the surface store while mounted.
+  useEffect(() => {
+    registerDockFocusTarget(() => primaryActionRef.current?.focus());
+    return () => registerDockFocusTarget(null);
+  }, []);
+
   if (!snapshot || snapshot.phase === "ended") return null;
+
+  const status = mapSnapshotToVoiceAgentStatus(snapshot);
+  const transport = resolveSuperbotTransportBadge(snapshot);
+  const subtitle = snapshot.realtimeTarget?.title
+    ? `Thread: ${snapshot.realtimeTarget.title}`
+    : snapshot.acknowledged
+      ? "Waiting for reply…"
+      : undefined;
+
+  // When popped out into the standalone Orb Session window, keep a lightweight mic-active
+  // bar in T3 so the user can Dock back or Stop from T3 in one click without dual controls.
+  if (surfaceState.surface === "popout") {
+    return (
+      <div
+        data-slot="superbot-docked-placeholder"
+        className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-card px-2.5 py-2 text-xs text-foreground"
+      >
+        <div className="min-w-0">
+          <p className="truncate font-medium">Superbot popped out</p>
+          <p className="truncate text-2xs text-muted-foreground">
+            {snapshot.micMuted ? "Mic muted" : status === "speaking" ? "Speaking" : "Mic live"}
+          </p>
+          <div className="mt-1 flex items-center">
+            <VoiceAgentTransportBadge transport={transport} compact />
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            ref={primaryActionRef}
+            type="button"
+            variant="outline"
+            size="sm-pill"
+            aria-label="Dock back Voice Assistant"
+            onClick={() => dockBackSuperbot({ focusDock: true })}
+          >
+            <Minimize2 aria-hidden="true" className="size-3" />
+            <span>Dock</span>
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            size="icon-sm-pill"
+            aria-label="End voice conversation"
+            title="End voice conversation"
+            onClick={stopVoiceConversation}
+          >
+            <PhoneOff aria-hidden="true" className="size-3" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const latestTranscript = snapshot.transcript?.at(-1);
+  const captionText =
+    snapshot.speaking?.text ??
+    (latestTranscript
+      ? `${latestTranscript.role === "user" ? "You: " : "Superbot: "}${latestTranscript.text}`
+      : undefined);
+
   return (
-    <div className="rounded-md border bg-card px-2 py-1.5">
-      <VoiceConversationPanel snapshot={snapshot} onStop={stopVoiceConversation} />
-    </div>
+    <VoiceAgentDock
+      title="Superbot"
+      subtitle={subtitle}
+      transport={transport}
+      status={status}
+      muted={snapshot.micMuted ?? false}
+      activity={activity}
+      showTranscript={Boolean(captionText || snapshot.error)}
+      transcript={captionText}
+      error={snapshot.error?.message}
+      onStart={() => undefined}
+      onEnd={stopVoiceConversation}
+      onMutedChange={setVoiceConversationMicMuted}
+      onInterrupt={interruptVoiceConversation}
+      onPopOut={popOutSuperbot}
+      primaryActionRef={primaryActionRef}
+    />
   );
 }

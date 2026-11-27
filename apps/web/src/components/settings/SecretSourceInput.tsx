@@ -65,13 +65,18 @@ export function SecretSourceSelect(props: {
   readonly value: SecretProviderId | null;
   readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label">>;
   readonly label: string;
+  readonly referenceOnly?: boolean;
   readonly disabled?: boolean;
   readonly onValueChange: (provider: SecretProviderId | null) => void;
 }) {
   const { value, sources } = props;
   const known = value === null || sources.some((source) => source.id === value);
   const title =
-    value === null ? "Value" : (sources.find((source) => source.id === value)?.label ?? value);
+    value === null
+      ? props.referenceOnly
+        ? "Choose a secret source"
+        : "Value"
+      : (sources.find((source) => source.id === value)?.label ?? value);
   return (
     <Select
       value={value ?? STORED_VALUE}
@@ -94,7 +99,7 @@ export function SecretSourceSelect(props: {
       </SelectTrigger>
       <SelectPopup align="start" alignItemWithTrigger={false}>
         <SelectItem value={STORED_VALUE}>
-          <SourceLabel icon={TypeIcon} label="Value" />
+          <SourceLabel icon={TypeIcon} label={props.referenceOnly ? "None" : "Value"} />
         </SelectItem>
         {sources.map((source) => (
           <SelectItem key={source.id} value={source.id}>
@@ -114,6 +119,7 @@ export function SecretSourceSelect(props: {
 type SecretSourceInputProps = Omit<ComponentProps<typeof SecretInput>, "value" | "children"> & {
   readonly value: string | SecretReference;
   readonly sources: ReadonlyArray<SecretSource>;
+  readonly referenceOnly?: boolean;
   readonly onSecretChange: (secret: SecretReference | undefined) => void;
   /** Whether the selected source and committed field can be saved or used. */
   readonly onValidityChange?: (valid: boolean) => void;
@@ -128,6 +134,7 @@ type SecretSourceInputProps = Omit<ComponentProps<typeof SecretInput>, "value" |
 export function SecretSourceInput({
   value,
   sources,
+  referenceOnly = false,
   onSecretChange,
   onValidityChange,
   children,
@@ -149,6 +156,8 @@ export function SecretSourceInput({
         value={provider}
         sources={sources}
         label={label}
+        referenceOnly={referenceOnly}
+        {...(referenceOnly && rest.disabled !== undefined ? { disabled: rest.disabled } : {})}
         onValueChange={(next) => {
           setRejectedReference(null);
           if (next === null) {
@@ -165,7 +174,9 @@ export function SecretSourceInput({
 
   const valueField =
     provider === null ? (
-      <SecretInput {...input} />
+      referenceOnly ? null : (
+        <SecretInput {...input} />
+      )
     ) : (
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <DraftInput
@@ -194,6 +205,7 @@ export function SecretSourceInput({
             onValidityChange?.(true);
             onSecretChange(decoded.value);
           }}
+          {...(referenceOnly && rest.disabled !== undefined ? { disabled: rest.disabled } : {})}
           autoComplete="off"
           placeholder={definition?.referencePlaceholder}
           spellCheck={false}

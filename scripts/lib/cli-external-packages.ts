@@ -9,6 +9,8 @@ const CLI_RUNTIME_EXTERNAL_PREFIXES = [
   "ffi-rs",
   "@yuuang/",
   "@ff-labs/",
+  // LiveKit loads an architecture-specific FFI binary from disk.
+  "@livekit/rtc-node",
   "transcribe-cpp",
   "@transcribe-cpp/",
   "koffi",

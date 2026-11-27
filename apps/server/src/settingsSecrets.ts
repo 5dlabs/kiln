@@ -5,6 +5,7 @@ import {
   CodexSettings,
   EasDeviceHostConfig,
   ElevenLabsSettings,
+  LiveKitVoiceSettings,
   type ProviderInstanceConfig,
   type ServerSettings,
   type SettingsSecretValue,
@@ -51,6 +52,7 @@ const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const elevenLabsSecretFields = secretSettingsFields(ElevenLabsSettings);
+const liveKitVoiceSecretFields = secretSettingsFields(LiveKitVoiceSettings);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
@@ -261,6 +263,11 @@ function mapSecretFieldGroups(
       elevenLabsSecretFields,
       (field) => `voice-elevenlabs-${field}`,
     ) as ServerSettings["elevenLabs"],
+    liveKitVoice: mapFields(
+      settings.liveKitVoice,
+      liveKitVoiceSecretFields,
+      (field) => `voice-livekit-${field}`,
+    ) as ServerSettings["liveKitVoice"],
     providerInstances,
     sourceControlHosts,
     usageLimitSources,
@@ -286,6 +293,9 @@ export function withoutRemovedSecretProviderReferences(
   const fields = mapSettingsSecretValues(next, (value) => (isRemoved(value) ? "" : value));
   return {
     ...fields,
+    ...(isRemoved(fields.liveKitVoice.projectUrl)
+      ? { liveKitVoice: { ...fields.liveKitVoice, projectUrl: "" } }
+      : {}),
     providerInstances: Object.fromEntries(
       Object.entries(fields.providerInstances).map(([instanceId, instance]) => [
         instanceId,
