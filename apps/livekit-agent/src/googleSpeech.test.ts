@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   CHIRP_VOICE,
   ChirpTTS,
+  geminiSpeechKey,
   googleSpeechCredentials,
   streamChirp,
   streamTranscription,
@@ -26,6 +27,10 @@ it("accepts only the explicit Gemini and Cloud bindings", () => {
       T3_GOOGLE_SPEECH_ADC_PATH: "/fixture/path",
     }),
   ).toThrow();
+  const aizaKey = "AIza" + "a".repeat(35);
+  const aqKey = "AQ.Ab8RN6" + "b".repeat(44);
+  expect(geminiSpeechKey({ T3_GOOGLE_SPEECH_API_KEY: aizaKey })).toBe(aizaKey);
+  expect(geminiSpeechKey({ T3_GOOGLE_SPEECH_API_KEY: aqKey })).toBe(aqKey);
 });
 
 it("accepts only input transcripts and disconnects when the transcription socket tries to answer", async () => {

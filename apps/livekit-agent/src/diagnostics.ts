@@ -92,6 +92,14 @@ const SECRET_VALUE_PATTERNS: ReadonlyArray<{
     pattern: /\b(xi-api-key\s*[:=]\s*)[^\s,;]+/gi,
     replace: `$1${REDACTED}`,
   },
+  {
+    pattern: /\bAIza[\w-]{20,}\b/g,
+    replace: REDACTED,
+  },
+  {
+    pattern: /\bAQ\.[\w.-]{20,}\b/g,
+    replace: REDACTED,
+  },
 ];
 
 export function redactSecretText(input: string): string {

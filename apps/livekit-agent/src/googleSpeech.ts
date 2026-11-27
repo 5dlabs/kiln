@@ -13,7 +13,7 @@ const NO_RETRY = { maxRetry: 0, retryIntervalMs: 0, timeoutMs: 15_000 };
 
 export function geminiSpeechKey(env: NodeJS.ProcessEnv) {
   const geminiKey = env.T3_GOOGLE_SPEECH_API_KEY?.trim() ?? "";
-  if (!/^AIza[\w-]{30,}$/.test(geminiKey)) {
+  if (!/^(?:AIza[\w-]{30,}|AQ\.[\w.-]{20,})$/.test(geminiKey)) {
     throw new Error("Google speech requires the approved Gemini key.");
   }
   registerRedactedSecret(geminiKey);
