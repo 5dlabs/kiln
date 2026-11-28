@@ -69,6 +69,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.peerLinksUnlink]: "peerLinks",
   [WS_METHODS.peerLinksAnswerRequest]: "peerLinks",
   [WS_METHODS.serverReadOpenClawDecision]: "provider",
+  [WS_METHODS.serverWriteOpenClawDecision]: "provider",
   [WS_METHODS.serverManageOpenClawCredential]: "provider",
   [WS_METHODS.serverUpdateSettings]: "server",
   [WS_METHODS.serverSearchAcpRegistry]: "server",

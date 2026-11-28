@@ -18,6 +18,7 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverReadOpenClawDecision]: AuthProvidersManageScope,
+  [WS_METHODS.serverWriteOpenClawDecision]: AuthProvidersManageScope,
   [WS_METHODS.serverManageOpenClawCredential]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,

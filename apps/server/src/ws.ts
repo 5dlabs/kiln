@@ -1544,15 +1544,16 @@ export const layerWsRpc = (
       const hostPlatform = yield* HostProcess.Platform;
       const openClawDriver = ProviderDriverKind.make("acpRegistry");
       const providerPolicy = serverSettings.managedPolicy?.limits?.providers;
+      const openClawWritesLocked =
+        !isManagedDriverAllowed(serverSettings.managedPolicy, openClawDriver) ||
+        providerPolicy?.lockedInstanceFields?.[openClawDriver]?.includes("environment") === true;
       const openClawDecision = yield* OpenClawDecision.OpenClawDecision.pipe(
-        Effect.provide(OpenClawDecision.layer),
+        Effect.provide(OpenClawDecision.makeLayer({ writesLocked: openClawWritesLocked })),
       );
       const manageOpenClawCredential = OpenClawCredentials.make({
         stateDir: config.stateDir,
         available: hostPlatform === "darwin",
-        writesLocked:
-          !isManagedDriverAllowed(serverSettings.managedPolicy, openClawDriver) ||
-          providerPolicy?.lockedInstanceFields?.[openClawDriver]?.includes("environment") === true,
+        writesLocked: openClawWritesLocked,
         getSettings: serverSettings.getSettings,
         importSecret: (reference) =>
           secretResolver.invalidate([reference]).pipe(
@@ -2680,6 +2681,7 @@ export const layerWsRpc = (
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
         [WS_METHODS.serverReadOpenClawDecision]: openClawDecision.read,
+        [WS_METHODS.serverWriteOpenClawDecision]: openClawDecision.write,
         [WS_METHODS.serverManageOpenClawCredential]: manageOpenClawCredential,
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
