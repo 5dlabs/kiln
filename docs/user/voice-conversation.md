@@ -39,6 +39,36 @@ fills in your draft.
 Use headphones if you can. Through speakers the bot can hear itself, and your
 browser's echo cancellation does not always catch it.
 
+## Super Bot on desktop
+
+Choose **File → Super Bot**, or **Open Super Bot** at the bottom of the
+sidebar, to open an independent floating window. It stays usable when the main
+window closes; quitting T3 Code ends both. Open it again the same way. In a
+browser, the sidebar button opens Super Bot in its own browser window. Each
+active thread has its own live output with its chat, environment, provider and
+model identified. Choose a chat before sending a message or switching voice to
+it. Drafts are kept separately for each chat. **Cross-agent updates** is the
+same switch as **Report thread activity** in Settings for the selected chat's
+environment.
+
+Above the composer, four cards describe the selected chat. **Superbot
+Harness** is the agent runtime the chat is set to use, such as OpenClaw, Pi or
+Hermes. **Last execution** is the latest run and the provider it ran on; it is
+history, not a live connection. **Current activity** shows **Verified** only
+while the run's own record shows that harness running a turn for the chat, with
+a recent passing provider check and a confirmed sign-in. Between runs it stays
+**Unverified**, because T3 has no live connection signal to show then.
+**Entire trail** reports whether the Entire CLI is installed and signed in; it
+does not check that the Entire server is reachable or that a run was recorded.
+If the server has recorded an Entire Trail handoff for the selected chat, that
+handoff status is shown under **Entire trail**.
+
+The voice dock shows your transcript and the bot's words for the selected voice
+chat. Voice runs in one window at a time—if it is active in the main window or
+Super Bot, end it there before starting in the other window. Within the active
+window, a separate live microphone indicator retains the actual voice target
+when you select another chat for text.
+
 ## Talk
 
 Your words appear above the composer as you say them, and each finished phrase

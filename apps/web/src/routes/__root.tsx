@@ -11,7 +11,7 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
@@ -59,6 +59,13 @@ import { readProject } from "../state/entities";
 
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
+
+const isSuperBotWindow = new URLSearchParams(window.location.search).get("superbot") === "1";
+const SuperBotWindow = lazy(() =>
+  import("../components/superbot/SuperBotWindow").then((module) => ({
+    default: module.SuperBotWindow,
+  })),
+);
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
@@ -172,6 +179,20 @@ function RootRouteBranch() {
   const isWelcome = pathname === "/welcome";
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
+  }
+
+  // Super Bot is an independent auxiliary window; it must never mount main-window singletons
+  // (activation/link/snapshot coordinators, popout host, or EventRouter bootstrap/menu routing).
+  if (isSuperBotWindow) {
+    return pathname.startsWith("/settings") ? (
+      <AppSidebarLayout showSidebar={false}>
+        <Outlet />
+      </AppSidebarLayout>
+    ) : (
+      <Suspense fallback={<p>Opening Super Bot…</p>}>
+        <SuperBotWindow />
+      </Suspense>
+    );
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the

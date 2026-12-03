@@ -80,6 +80,7 @@ const layerDesktopUpdates = Layer.succeed(DesktopUpdates.DesktopUpdates, {
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
   Layer.succeed(DesktopWindow.DesktopWindow, {
+    openSuperBot: Deferred.succeed(selectedAction, "open-super-bot").pipe(Effect.asVoid),
     createMain: Effect.die("unexpected createMain"),
     ensureMain: Effect.die("unexpected ensureMain"),
     revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),
@@ -283,6 +284,33 @@ describe("DesktopApplicationMenu", () => {
 
       reload.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
       assert.equal(yield* Deferred.await(selectedAction), "main-reload");
+    }),
+  );
+
+  it.effect("opens Super Bot from File -> Super Bot", () =>
+    Effect.gen(function* () {
+      const selectedAction = yield* Deferred.make<string>();
+      const applicationMenuTemplate =
+        yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+
+      yield* configureMenu(selectedAction, applicationMenuTemplate);
+
+      const template = yield* Deferred.await(applicationMenuTemplate);
+      const fileMenu = template.find((item) => item.label === "File");
+      if (!Array.isArray(fileMenu?.submenu)) {
+        throw new Error("Expected File menu submenu to be an array.");
+      }
+      const superBotItem = fileMenu.submenu.find((item) => item.label === "Super Bot");
+      if (typeof superBotItem?.click !== "function") {
+        throw new Error("Expected Super Bot menu item to have a click handler.");
+      }
+
+      superBotItem.click(
+        {} as Electron.MenuItem,
+        {} as Electron.BrowserWindow,
+        {} as KeyboardEvent,
+      );
+      assert.equal(yield* Deferred.await(selectedAction), "open-super-bot");
     }),
   );
 });

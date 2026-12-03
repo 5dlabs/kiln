@@ -101,6 +101,168 @@ const publish = (next: VoiceConversationSnapshot | null) => {
   for (const listener of listeners) listener();
 };
 
+const VOICE_WINDOW_LOCK_NAME = "t3.voice-conversation";
+const VOICE_WINDOW_CHANNEL_NAME = "t3.voice-conversation";
+const voiceWindowId = randomUUID();
+
+export interface OtherWindowVoiceState {
+  readonly ownerId: string;
+  readonly environmentId: EnvironmentId;
+  readonly targetTitle?: string;
+}
+
+type VoiceWindowBroadcast =
+  | { readonly type: "query"; readonly senderId: string }
+  | {
+      readonly type: "active";
+      readonly ownerId: string;
+      readonly environmentId: EnvironmentId;
+      readonly targetTitle?: string;
+    }
+  | { readonly type: "released"; readonly ownerId: string };
+
+let otherWindowVoice: OtherWindowVoiceState | null = null;
+const otherWindowVoiceListeners = new Set<() => void>();
+let voiceBroadcastChannel: BroadcastChannel | null = null;
+
+function publishOtherWindowVoice(next: OtherWindowVoiceState | null) {
+  if (
+    otherWindowVoice?.ownerId === next?.ownerId &&
+    otherWindowVoice?.environmentId === next?.environmentId &&
+    otherWindowVoice?.targetTitle === next?.targetTitle
+  ) {
+    return;
+  }
+  otherWindowVoice = next;
+  for (const listener of otherWindowVoiceListeners) listener();
+}
+
+function getVoiceBroadcastChannel(): BroadcastChannel | null {
+  if (voiceBroadcastChannel !== null) return voiceBroadcastChannel;
+  if (typeof BroadcastChannel === "undefined") return null;
+  try {
+    const channel = new BroadcastChannel(VOICE_WINDOW_CHANNEL_NAME);
+    channel.addEventListener("message", (event: MessageEvent<VoiceWindowBroadcast>) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "query") {
+        if (msg.senderId !== voiceWindowId && active && snapshot) {
+          channel.postMessage({
+            type: "active",
+            ownerId: voiceWindowId,
+            environmentId: snapshot.environmentId,
+            ...(snapshot.realtimeTarget?.title
+              ? { targetTitle: snapshot.realtimeTarget.title }
+              : {}),
+          } satisfies VoiceWindowBroadcast);
+        }
+        return;
+      }
+      if (msg.type === "active") {
+        if (msg.ownerId !== voiceWindowId) {
+          publishOtherWindowVoice({
+            ownerId: msg.ownerId,
+            environmentId: msg.environmentId,
+            ...(msg.targetTitle ? { targetTitle: msg.targetTitle } : {}),
+          });
+        }
+        return;
+      }
+      if (msg.type === "released" && otherWindowVoice?.ownerId === msg.ownerId) {
+        publishOtherWindowVoice(null);
+      }
+    });
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", () => {
+        if (active) {
+          channel.postMessage({
+            type: "released",
+            ownerId: voiceWindowId,
+          } satisfies VoiceWindowBroadcast);
+        }
+      });
+    }
+    voiceBroadcastChannel = channel;
+    return channel;
+  } catch {
+    return null;
+  }
+}
+
+function broadcastVoiceState(
+  state:
+    | {
+        readonly active: true;
+        readonly environmentId: EnvironmentId;
+        readonly targetTitle?: string;
+      }
+    | { readonly active: false },
+) {
+  const channel = getVoiceBroadcastChannel();
+  if (!channel) return;
+  try {
+    if (state.active) {
+      channel.postMessage({
+        type: "active",
+        ownerId: voiceWindowId,
+        environmentId: state.environmentId,
+        ...(state.targetTitle ? { targetTitle: state.targetTitle } : {}),
+      } satisfies VoiceWindowBroadcast);
+    } else {
+      channel.postMessage({
+        type: "released",
+        ownerId: voiceWindowId,
+      } satisfies VoiceWindowBroadcast);
+    }
+  } catch {
+    // Ignore closed channel during page teardown.
+  }
+}
+
+async function acquireCrossWindowVoiceLock(): Promise<(() => void) | null> {
+  if (typeof navigator === "undefined" || !("locks" in navigator) || !navigator.locks?.request) {
+    return () => {};
+  }
+  return await new Promise<(() => void) | null>((resolve) => {
+    void navigator.locks
+      .request(VOICE_WINDOW_LOCK_NAME, { ifAvailable: true }, (lock) => {
+        if (lock === null) {
+          resolve(null);
+          return;
+        }
+        return new Promise<void>((releaseLock) => {
+          resolve(releaseLock);
+        });
+      })
+      .catch(() => {
+        resolve(() => {});
+      });
+  });
+}
+
+/** Reports whether another same-origin window currently holds a live voice conversation. */
+export function useOtherWindowVoiceActive(): OtherWindowVoiceState | null {
+  return useSyncExternalStore(
+    (listener) => {
+      otherWindowVoiceListeners.add(listener);
+      const channel = getVoiceBroadcastChannel();
+      try {
+        channel?.postMessage({
+          type: "query",
+          senderId: voiceWindowId,
+        } satisfies VoiceWindowBroadcast);
+      } catch {
+        // Ignore channel errors in restricted environments.
+      }
+      return () => {
+        otherWindowVoiceListeners.delete(listener);
+      };
+    },
+    () => otherWindowVoice,
+    () => null,
+  );
+}
+
 export function getVoiceConversationLevels(): {
   readonly inputLevel: number;
   readonly outputLevel: number;
@@ -248,12 +410,23 @@ export async function startVoiceConversation(input: {
   };
   const audioOutputError =
     "Audio output could not start. Check the browser’s sound permissions and try again.";
+  let releaseCrossWindowLock: (() => void) | null = null;
+  let broadcastActive = false;
   const release = () => {
     stopped = true;
     liveInputLevel = 0;
     liveOutputLevel = 0;
     stream?.getTracks().forEach((track) => track.stop());
     void context?.close().catch(() => undefined);
+    if (releaseCrossWindowLock !== null) {
+      const unlock = releaseCrossWindowLock;
+      releaseCrossWindowLock = null;
+      unlock();
+    }
+    if (broadcastActive) {
+      broadcastActive = false;
+      broadcastVoiceState({ active: false });
+    }
     if (active === session) active = undefined;
   };
   const failed = (message: string) => {
@@ -361,6 +534,22 @@ export async function startVoiceConversation(input: {
       () => true,
       () => false,
     );
+    const unlock = await acquireCrossWindowVoiceLock();
+    if (stopped) {
+      unlock?.();
+      return release();
+    }
+    if (unlock === null) {
+      failed("Voice is already active in another window. End it there first.");
+      return;
+    }
+    releaseCrossWindowLock = unlock;
+    broadcastActive = true;
+    broadcastVoiceState({
+      active: true,
+      environmentId: input.environmentId,
+      ...(realtimeTarget?.title ? { targetTitle: realtimeTarget.title } : {}),
+    });
     startupOperation = "microphone";
     stream = await navigator.mediaDevices.getUserMedia({
       audio: {

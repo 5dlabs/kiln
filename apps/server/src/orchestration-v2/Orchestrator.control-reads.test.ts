@@ -231,6 +231,21 @@ it.effect.each(
       assert.equal(after.thread.providerInstanceId, target.instanceId);
       assert.deepEqual(after.runs, before.runs);
       assert.deepEqual(after.providerTurns, before.providerTurns);
+      if (active) {
+        const turn = after.providerTurns[0]!;
+        assert.isUndefined((yield* projections.getThreadShell(threadId))?.latestRunTurnEnded);
+        yield* projections.apply({
+          id: EventId.make("instance-switch:turn-ended"),
+          type: "provider-turn.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: { ...turn, status: "completed", completedAt: now },
+        });
+        assert.isTrue((yield* projections.getThreadShell(threadId))?.latestRunTurnEnded);
+        const projection = yield* projections.getThreadProjection(threadId);
+        assert.isTrue(ProjectionStore.threadShellFromProjection(projection).latestRunTurnEnded);
+      }
     }
   }).pipe(
     Effect.provide(
@@ -2338,4 +2353,57 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("persists Entire Trail handoff updates in thread projections and shell rows", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:entire-handoff");
+    const projectId = ProjectId.make("project:entire-handoff");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-entire-handoff"),
+      threadId,
+      projectId,
+      title: "Entire Trail handoff",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "feature",
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    assert.isNull((yield* projections.getThreadProjection(threadId)).thread.entireTrailHandoff);
+    assert.isNull((yield* projections.getThreadShell(threadId))?.entireTrailHandoff);
+
+    const base = {
+      branch: "feature",
+      commit: "abc123",
+      updatedAt: "2026-11-27T12:00:00.000Z",
+    };
+    for (const handoff of [
+      { ...base, status: "requested" },
+      { ...base, status: "started" },
+      { ...base, status: "verified", trailId: "trail-123", trailNumber: 123 },
+      { ...base, status: "failed", reason: "Read-back failed" },
+    ] as const) {
+      const result = yield* orchestrator.dispatch({
+        type: "thread.entire-trail-handoff.record",
+        commandId: CommandId.make(`record-entire-handoff-${handoff.status}`),
+        threadId,
+        handoff,
+      });
+      assert.deepEqual(
+        result.storedEvents.map(({ event }) => event.type),
+        ["thread.metadata-updated"],
+      );
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(threadId)).thread.entireTrailHandoff,
+        handoff,
+      );
+      assert.deepEqual((yield* projections.getThreadShell(threadId))?.entireTrailHandoff, handoff);
+    }
+  }).pipe(Effect.provide(layerTest)),
 );

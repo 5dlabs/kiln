@@ -1,4 +1,4 @@
-import { Minimize2, PhoneOff } from "lucide-react";
+import { ExternalLink, Minimize2, PhoneOff } from "lucide-react";
 import { useEffect, useRef } from "react";
 import {
   interruptVoiceConversation,
@@ -19,8 +19,16 @@ import {
 } from "../superbot/superbotSurfaceStore";
 import { Button } from "../ui/button";
 
+function openSuperBot() {
+  if (window.desktopBridge?.openSuperBot) return void window.desktopBridge.openSuperBot();
+  // `?superbot=1` is read at page load, so it needs a new window, not a router navigation.
+  const url = new URL("/", window.location.origin);
+  url.searchParams.set("superbot", "1");
+  window.open(url.href, "t3-superbot");
+}
+
 /**
- * Docked Superbot Voice Dock (beUI Pro Voice Dock + Halo Orb).
+ * Docked Superbot Voice Dock (beUI Pro Voice Dock + Halo Orb) and standalone Super Bot launcher.
  * Always keeps a live microphone visible and one click from mute, interrupt, Pop out, or Stop.
  */
 export function SidebarVoiceConversation() {
@@ -35,7 +43,20 @@ export function SidebarVoiceConversation() {
     return () => registerDockFocusTarget(null);
   }, []);
 
-  if (!snapshot || snapshot.phase === "ended") return null;
+  const openTrigger = (
+    <Button
+      type="button"
+      variant="ghost-muted"
+      size="xs"
+      className="w-full justify-start"
+      onClick={openSuperBot}
+    >
+      <ExternalLink aria-hidden="true" className="size-3.5" />
+      <span>Open Super Bot</span>
+    </Button>
+  );
+
+  if (!snapshot || snapshot.phase === "ended") return openTrigger;
 
   const status = mapSnapshotToVoiceAgentStatus(snapshot);
   const transport = resolveSuperbotTransportBadge(snapshot);
@@ -49,41 +70,44 @@ export function SidebarVoiceConversation() {
   // bar in T3 so the user can Dock back or Stop from T3 in one click without dual controls.
   if (surfaceState.surface === "popout") {
     return (
-      <div
-        data-slot="superbot-docked-placeholder"
-        className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-card px-2.5 py-2 text-xs text-foreground"
-      >
-        <div className="min-w-0">
-          <p className="truncate font-medium">Superbot popped out</p>
-          <p className="truncate text-2xs text-muted-foreground">
-            {snapshot.micMuted ? "Mic muted" : status === "speaking" ? "Speaking" : "Mic live"}
-          </p>
-          <div className="mt-1 flex items-center">
-            <VoiceAgentTransportBadge transport={transport} compact />
+      <div className="space-y-1.5">
+        {openTrigger}
+        <div
+          data-slot="superbot-docked-placeholder"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-card px-2.5 py-2 text-xs text-foreground"
+        >
+          <div className="min-w-0">
+            <p className="truncate font-medium">Superbot popped out</p>
+            <p className="truncate text-2xs text-muted-foreground">
+              {snapshot.micMuted ? "Mic muted" : status === "speaking" ? "Speaking" : "Mic live"}
+            </p>
+            <div className="mt-1 flex items-center">
+              <VoiceAgentTransportBadge transport={transport} compact />
+            </div>
           </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            ref={primaryActionRef}
-            type="button"
-            variant="outline"
-            size="sm-pill"
-            aria-label="Dock back Voice Assistant"
-            onClick={() => dockBackSuperbot({ focusDock: true })}
-          >
-            <Minimize2 aria-hidden="true" className="size-3" />
-            <span>Dock</span>
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon-sm-pill"
-            aria-label="End voice conversation"
-            title="End voice conversation"
-            onClick={stopVoiceConversation}
-          >
-            <PhoneOff aria-hidden="true" className="size-3" />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              ref={primaryActionRef}
+              type="button"
+              variant="outline"
+              size="sm-pill"
+              aria-label="Dock back Voice Assistant"
+              onClick={() => dockBackSuperbot({ focusDock: true })}
+            >
+              <Minimize2 aria-hidden="true" className="size-3" />
+              <span>Dock</span>
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="icon-sm-pill"
+              aria-label="End voice conversation"
+              title="End voice conversation"
+              onClick={stopVoiceConversation}
+            >
+              <PhoneOff aria-hidden="true" className="size-3" />
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -97,22 +121,25 @@ export function SidebarVoiceConversation() {
       : undefined);
 
   return (
-    <VoiceAgentDock
-      title="Superbot"
-      subtitle={subtitle}
-      transport={transport}
-      status={status}
-      muted={snapshot.micMuted ?? false}
-      activity={activity}
-      showTranscript={Boolean(captionText || snapshot.error)}
-      transcript={captionText}
-      error={snapshot.error?.message}
-      onStart={() => undefined}
-      onEnd={stopVoiceConversation}
-      onMutedChange={setVoiceConversationMicMuted}
-      onInterrupt={interruptVoiceConversation}
-      onPopOut={popOutSuperbot}
-      primaryActionRef={primaryActionRef}
-    />
+    <div className="space-y-1.5">
+      {openTrigger}
+      <VoiceAgentDock
+        title="Superbot"
+        subtitle={subtitle}
+        transport={transport}
+        status={status}
+        muted={snapshot.micMuted ?? false}
+        activity={activity}
+        showTranscript={Boolean(captionText || snapshot.error)}
+        transcript={captionText}
+        error={snapshot.error?.message}
+        onStart={() => undefined}
+        onEnd={stopVoiceConversation}
+        onMutedChange={setVoiceConversationMicMuted}
+        onInterrupt={interruptVoiceConversation}
+        onPopOut={popOutSuperbot}
+        primaryActionRef={primaryActionRef}
+      />
+    </div>
   );
 }
