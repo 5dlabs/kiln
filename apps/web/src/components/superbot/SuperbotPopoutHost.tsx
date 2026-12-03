@@ -27,7 +27,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
 import {
   interruptVoiceConversation,
@@ -372,7 +372,45 @@ function SuperbotPopoutContent({
   });
   const selectedTask = useSelectedSuperbotTask();
   const appearance = useSuperbotAppearance();
-  const [preferredProjectId, setPreferredProjectId] = useState<ProjectId | null>(null);
+  const superbotThreadIdsByProject = useEnvironmentSettings(
+    activeEnvironmentId,
+    (settings) => settings.superbotThreadIdsByProject,
+  );
+  const projectScopeStorageKey =
+    activeEnvironmentId !== null ? `t3:superbot:projectScope:${activeEnvironmentId}` : null;
+  const [preferredProjectScope, setPreferredProjectScope] = useState<ProjectId | "all" | null>(
+    () => {
+      if (projectScopeStorageKey === null || typeof window === "undefined") return null;
+      try {
+        const stored = window.localStorage.getItem(projectScopeStorageKey);
+        if (stored === "all") return "all";
+        return stored ? (stored as ProjectId) : null;
+      } catch {
+        return null;
+      }
+    },
+  );
+  const voiceTargetProjectId: ProjectId | null = (() => {
+    const targetThreadId = snapshot?.realtimeTarget?.threadId;
+    if (!targetThreadId || !superbotThreadIdsByProject) return null;
+    for (const [projectId, threadId] of Object.entries(superbotThreadIdsByProject)) {
+      if (threadId === targetThreadId) return projectId as ProjectId;
+    }
+    return null;
+  })();
+  const liveVoiceTargetProjectId: ProjectId | null =
+    snapshot && (snapshot.phase === "live" || snapshot.phase === "connecting")
+      ? voiceTargetProjectId
+      : null;
+  const selectedTaskConfiguredProjectId: ProjectId | null =
+    selectedTask?.projectId && superbotThreadIdsByProject?.[selectedTask.projectId]
+      ? selectedTask.projectId
+      : null;
+  const effectiveProjectId: ProjectId | null =
+    liveVoiceTargetProjectId ??
+    (preferredProjectScope === "all"
+      ? null
+      : (preferredProjectScope ?? selectedTaskConfiguredProjectId));
   const [sendError, setSendError] = useState<string | null>(null);
   const [selectedModelOverride, setSelectedModelOverride] = useState<ModelSelection | null>(null);
   const [pendingGeminiVoice, setPendingGeminiVoice] = useState<{
@@ -398,7 +436,7 @@ function SuperbotPopoutContent({
     startSuperbotVoice,
   } = useSuperbotThread({
     environmentId: activeEnvironmentId,
-    projectId: preferredProjectId,
+    projectId: effectiveProjectId,
     selectedModelOverride,
     onError: setSendError,
   });
@@ -613,7 +651,7 @@ function SuperbotPopoutContent({
 
   const projectScope = deriveProjectScopeSummary({
     pickerState,
-    preferredProjectId,
+    preferredProjectId: effectiveProjectId,
   });
 
   const [relativeTimeNowMs, setRelativeTimeNowMs] = useState<number>(() => Date.now());
@@ -669,7 +707,15 @@ function SuperbotPopoutContent({
             primaryActionRef={primaryActionRef}
             onAppearanceChange={setSuperbotAppearance}
             onProjectScopeChange={(nextProjectId) => {
-              setPreferredProjectId(nextProjectId);
+              const nextScope: ProjectId | "all" = nextProjectId ?? "all";
+              setPreferredProjectScope(nextScope);
+              if (projectScopeStorageKey !== null && typeof window !== "undefined") {
+                try {
+                  window.localStorage.setItem(projectScopeStorageKey, nextScope);
+                } catch {
+                  // Ignore storage quota or private browsing errors.
+                }
+              }
               setSelectedModelOverride(null);
               if (
                 nextProjectId !== null &&
