@@ -49,6 +49,8 @@ it("gives the durable Superbot thread routing rules and prohibits legacy voice_s
   );
   expect(superbotRealtime.text).toContain("Do NOT call `voice_say`");
   expect(superbotRealtime.text).toContain("Gemini Live");
+  expect(superbotRealtime.text).toContain("Superbot starting.");
+  expect(superbotRealtime.text).toContain("Superbot ending.");
   expect(superbotRealtime.text).toContain("`t3_thread_send`");
   expect(superbotRealtime.text).toContain("mode: 'queue'");
   expect(superbotRealtime.text).toContain("`t3_thread_launch`");

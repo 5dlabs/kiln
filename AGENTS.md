@@ -211,3 +211,11 @@ Architecture and its constraints: `docs/internals/overview.md`. Glossary: `docs/
 ## Additional tips
 
 - Security is important, but should not be over-indexed on, especially for dev mode/maintainer-only features.
+
+## Voice agent flow control
+
+When coordinating live over voice between multiple voice agents (e.g., Antigravity, Superbot, Grokbot):
+
+- Start every spoken turn with `<Agent> starting.` (for example, `Antigravity starting.` or `Superbot starting.`).
+- End every spoken turn with `<Agent> ending.` (for example, `Antigravity ending.` or `Superbot ending.`).
+- Do not talk over or reply to another agent's mid-turn output until you hear their explicit `<Agent> ending.` signal, and stay quiet while background workers run unless reporting a completed milestone or asking for a decision.
