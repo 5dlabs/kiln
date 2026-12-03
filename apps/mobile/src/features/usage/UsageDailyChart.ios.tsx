@@ -1,8 +1,10 @@
-import { Chart, Host, type ChartDataPoint } from "@expo/ui/swift-ui";
-import { frame } from "@expo/ui/swift-ui/modifiers";
+import type { ChartDataPoint } from "@expo/ui/swift-ui";
+import { View } from "react-native";
 
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
+import { AppText } from "../../components/ui/AppText";
+import { expoSwiftUI } from "../../native/expoSwiftUI";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData";
 import { useProviderColors } from "./usageProviders";
 
@@ -15,6 +17,20 @@ export interface UsageDailyChartProps {
 
 export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChartProps) {
   const colors = useProviderColors();
+  const swiftUI = expoSwiftUI;
+
+  if (!swiftUI) {
+    return (
+      <View
+        style={{ height, width: "100%" }}
+        className="items-center justify-center rounded-xl bg-subtle px-4"
+      >
+        <AppText className="text-xs text-foreground-muted">
+          Native usage chart requires the T3 Code iOS build.
+        </AppText>
+      </View>
+    );
+  }
 
   const data: ChartDataPoint[] = buildChartDays(days, daily, metric).flatMap((day) =>
     day.values.map((entry) => ({
@@ -23,6 +39,9 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
       color: colors[entry.provider],
     })),
   );
+
+  const { Chart, Host } = swiftUI.ui;
+  const { frame } = swiftUI.modifiers;
 
   return (
     <Host style={{ height, width: "100%" }}>

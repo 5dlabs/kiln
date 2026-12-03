@@ -1,4 +1,4 @@
-import { MenuView } from "@react-native-menu/menu";
+import type { MenuView as MenuViewType } from "@react-native-menu/menu";
 import {
   cloneElement,
   isValidElement,
@@ -11,41 +11,58 @@ import type { ColorValue, PressableProps } from "react-native";
 import { withUniwind } from "uniwind";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { withMenuActionIconColors } from "../../lib/menu-action-colors";
+import { isExpoGoRuntime } from "../../native/optionalNative";
 import type { MenuProps } from "./Menu.types";
 
-const ThemedMenuView = withUniwind(
-  function NativeMenuView({
-    iconColor,
-    destructiveIconColor,
-    ...props
-  }: ComponentProps<typeof MenuView> & {
-    readonly iconColor?: ColorValue;
-    readonly destructiveIconColor?: ColorValue;
-  }) {
-    const actions = useMemo(
-      () =>
-        withMenuActionIconColors(props.actions, {
-          icon: iconColor,
-          destructiveIcon: destructiveIconColor,
-        }),
-      [props.actions, iconColor, destructiveIconColor],
-    );
-    return <MenuView {...props} actions={actions} />;
-  },
-  {
-    iconColor: { fromClassName: "iconColorClassName", styleProperty: "accentColor" },
-    destructiveIconColor: {
-      fromClassName: "destructiveIconColorClassName",
-      styleProperty: "accentColor",
-    },
-  },
-);
+const NativeMenuViewComponent: typeof MenuViewType | null = (() => {
+  if (isExpoGoRuntime()) return null;
+  try {
+    const mod = require("@react-native-menu/menu") as typeof import("@react-native-menu/menu");
+    return mod.MenuView ?? null;
+  } catch {
+    return null;
+  }
+})();
+
+const ThemedMenuView = NativeMenuViewComponent
+  ? withUniwind(
+      function NativeMenuView({
+        iconColor,
+        destructiveIconColor,
+        ...props
+      }: ComponentProps<typeof MenuViewType> & {
+        readonly iconColor?: ColorValue;
+        readonly destructiveIconColor?: ColorValue;
+      }) {
+        const actions = useMemo(
+          () =>
+            withMenuActionIconColors(props.actions, {
+              icon: iconColor,
+              destructiveIcon: destructiveIconColor,
+            }),
+          [props.actions, iconColor, destructiveIconColor],
+        );
+        return <NativeMenuViewComponent {...props} actions={actions} />;
+      },
+      {
+        iconColor: { fromClassName: "iconColorClassName", styleProperty: "accentColor" },
+        destructiveIconColor: {
+          fromClassName: "destructiveIconColorClassName",
+          styleProperty: "accentColor",
+        },
+      },
+    )
+  : null;
 
 export function Menu(props: MenuProps) {
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
   const menuPress = useRef({ isPreparing: false, isOpen: false, suppressPress: false });
   const pendingPress = useRef<(() => void) | null>(null);
+
+  if (!ThemedMenuView) {
+    return <>{props.children}</>;
+  }
 
   const { className: _className, ...menuProps } = props;
   let children = menuProps.children;

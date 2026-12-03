@@ -21,6 +21,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
+import { registerMobileTalkBeforeStart, stopMobileTalk } from "../superbot/talk/mobileTalkSession";
 import { createLazyVoiceRecorder } from "./lazyVoiceRecorder";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
@@ -84,7 +85,20 @@ const voiceInputAtom = Atom.make((get) => {
     Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0),
   );
   let keepAwakeSequence = 0;
-  let audioToken: ReturnType<typeof acquireAudioSession> | null = null;
+  let recordingAudio: {
+    readonly token: ReturnType<typeof acquireAudioSession>;
+    readonly released: PromiseWithResolvers<void>;
+  } | null = null;
+  const releaseRecording = async () => {
+    const recording = recordingAudio;
+    if (!recording) return;
+    try {
+      await releaseAudioSession(recording.token);
+    } finally {
+      if (recordingAudio === recording) recordingAudio = null;
+      recording.released.resolve();
+    }
+  };
   const permission = createVoiceRecordingPermission(() => {
     void session.controller.appMovedToBackground();
   });
@@ -128,19 +142,18 @@ const voiceInputAtom = Atom.make((get) => {
     },
     requestPermission: permission.requestPermission,
     configureRecording: async () => {
+      stopMobileTalk();
       const token = acquireAudioSession("recording");
-      audioToken = token;
+      recordingAudio = { token, released: Promise.withResolvers<void>() };
       try {
-        await activateAudioSession(token);
+        if (!(await activateAudioSession(token)))
+          throw new Error("Recording lost the audio session.");
       } catch (error) {
-        await releaseAudioSession(token).catch(() => {});
+        await releaseRecording().catch(() => {});
         throw error;
       }
     },
-    releaseRecording: async () => {
-      if (audioToken) await releaseAudioSession(audioToken);
-      audioToken = null;
-    },
+    releaseRecording,
     deleteRecording: (uri) => new File(uri).delete(),
     sampleRecording: () => {
       const status = recorder.getStatus();
@@ -151,8 +164,14 @@ const voiceInputAtom = Atom.make((get) => {
     publishAudioLevels: (levels) => audioLevels.set(levels),
     keepAwake: () => keepScreenAwake(`voice-input:${++keepAwakeSequence}`),
   });
+  const unregisterTalkHook = registerMobileTalkBeforeStart(async () => {
+    const released = recordingAudio?.released.promise;
+    session.controller.cancel();
+    await released;
+  });
   get.subscribe(voiceRouteAtom, () => session.controller.cancel());
   get.addFinalizer(() => {
+    unregisterTalkHook();
     permission.dispose();
     session.dispose();
     recorder.release();

@@ -28,6 +28,7 @@ import { NativeScrollEdgeEffectsContext } from "./NativeScrollViewMarker";
 import { V5StackHeader } from "./V5StackHeader.ios";
 import type { AppNativeStackNavigationOptions } from "./StackHeader";
 import { NativeColumnContent } from "./NativeColumnContent.ios";
+import { hasV5ScreensSupport } from "./optionalNative";
 import {
   isPresentedRoute,
   nativeStackPopAction,
@@ -334,7 +335,7 @@ function V5Navigator({
     screenLayout,
     UNSTABLE_router,
   });
-  const StackView = V5StackView;
+  const StackView = hasV5ScreensSupport() ? V5StackView : NativeStackView;
   return (
     <NavigationContent>
       <StackView

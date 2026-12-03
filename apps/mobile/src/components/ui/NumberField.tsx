@@ -1,21 +1,8 @@
-import { Button, HStack, Picker, Popover, Spacer, Text, VStack } from "@expo/ui/swift-ui";
-import {
-  accessibilityLabel,
-  buttonBorderShape,
-  buttonStyle,
-  disabled,
-  font,
-  foregroundStyle,
-  frame,
-  labelStyle,
-  padding,
-  pickerStyle,
-  presentationBackground,
-  tag,
-  tint,
-} from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
+import { Pressable, View } from "react-native";
 
+import { expoSwiftUI } from "../../native/expoSwiftUI";
+import { AppText } from "./AppText";
 import { NativeThemeHost } from "./NativeThemeHost";
 import { useControlTheme } from "./useControlTheme";
 import type { NumberFieldProps } from "./NumberField.types";
@@ -24,6 +11,50 @@ export function NumberField(props: NumberFieldProps) {
   const { colors, fontSize } = useControlTheme();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(props.value);
+  const swiftUI = expoSwiftUI;
+  if (!swiftUI) {
+    return (
+      <View className="flex-row items-center gap-2">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Decrease ${props.label}`}
+          disabled={props.disabled || props.value <= props.min}
+          onPress={() => props.onValueChange(Math.max(props.min, props.value - 1))}
+          className="rounded-lg bg-subtle px-2.5 py-1.5"
+        >
+          <AppText className="text-sm font-t3-medium text-foreground">−</AppText>
+        </Pressable>
+        <AppText className="min-w-[28px] text-center text-sm font-t3-medium text-foreground">
+          {String(props.value)}
+        </AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Increase ${props.label}`}
+          disabled={props.disabled || props.value >= props.max}
+          onPress={() => props.onValueChange(Math.min(props.max, props.value + 1))}
+          className="rounded-lg bg-subtle px-2.5 py-1.5"
+        >
+          <AppText className="text-sm font-t3-medium text-foreground">+</AppText>
+        </Pressable>
+      </View>
+    );
+  }
+  const { Button, HStack, Picker, Popover, Spacer, Text, VStack } = swiftUI.ui;
+  const {
+    accessibilityLabel,
+    buttonBorderShape,
+    buttonStyle,
+    disabled,
+    font,
+    foregroundStyle,
+    frame,
+    labelStyle,
+    padding,
+    pickerStyle,
+    presentationBackground,
+    tag,
+    tint,
+  } = swiftUI.modifiers;
   const values = Array.from({ length: props.max - props.min + 1 }, (_, index) => props.min + index);
   if (!values.includes(draft)) values.push(draft);
   values.sort((a, b) => a - b);

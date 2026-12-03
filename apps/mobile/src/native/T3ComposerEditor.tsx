@@ -1,4 +1,4 @@
-import { TextInputWrapper } from "expo-paste-input";
+import { TextInputWrapper } from "./pasteInput";
 import { useImperativeHandle, useRef } from "react";
 import { TextInput, type TextInputInstance } from "react-native";
 

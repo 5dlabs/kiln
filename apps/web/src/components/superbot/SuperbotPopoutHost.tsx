@@ -1,23 +1,39 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  buildSuperbotMessageWithWatchedContext,
+  resolveSuperbotThreads,
+  summarizeWatchedThreadProgress,
+} from "@t3tools/client-runtime/voice-conversation";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { newMessageId } from "../../lib/utils";
 import {
   interruptVoiceConversation,
+  setRealtimeVoiceWatchedThread,
   setVoiceConversationMicMuted,
   stopVoiceConversation,
   useVoiceConversation,
 } from "../../speech/voiceConversation";
+import { useQuietThreadShells, useServerConfigs } from "../../state/entities";
+import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { VoiceAgentSession } from "./beui/components/premium/voice-agent/voice-agent-session";
+import { SuperbotWatchedThreadPane } from "./SuperbotWatchedThreadPane";
 import {
   dockBackSuperbot,
   mapSnapshotToVoiceAgentStatus,
   markSuperbotPopupBlocked,
   resolveSuperbotTransportBadge,
+  setSuperbotWatchedThread,
   useSuperbotActivityValue,
   useSuperbotSurface,
+  useSuperbotWatchedThread,
 } from "./superbotSurfaceStore";
 
 const POPOUT_WINDOW_NAME = "t3-superbot-voice";
-const POPOUT_FEATURES = "popup=yes,width=440,height=640,resizable=yes,scrollbars=no";
+const POPOUT_FEATURES = "popup=yes,width=440,height=720,resizable=yes,scrollbars=no";
 
 let currentPortalTarget: HTMLElement | null = null;
 const portalTargetListeners = new Set<() => void>();
@@ -60,6 +76,229 @@ export interface SuperbotPopoutHostProps {
   readonly onStart?: (() => void) | undefined;
 }
 
+function SuperbotPopoutSession({
+  onSendText,
+  onStart,
+  portalTarget,
+  primaryActionRef,
+}: SuperbotPopoutHostProps & {
+  readonly portalTarget: HTMLElement | null;
+  readonly primaryActionRef: React.RefObject<HTMLButtonElement | null>;
+}) {
+  const snapshot = useVoiceConversation();
+  const activity = useSuperbotActivityValue();
+  const threads = useQuietThreadShells();
+  const serverConfigs = useServerConfigs();
+  const watchedRef = useSuperbotWatchedThread();
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const voiceRouterThreadIdsByEnv = useMemo(() => {
+    const map = new Map<EnvironmentId, ThreadId | null>();
+    for (const [envId, config] of serverConfigs) {
+      map.set(envId, config.settings.voiceRouterThreadId ?? null);
+    }
+    return map;
+  }, [serverConfigs]);
+
+  const activeSuperbotRef = useMemo<ScopedThreadRef | null>(() => {
+    if (!snapshot?.environmentId || !snapshot.realtimeTarget?.threadId) return null;
+    return {
+      environmentId: snapshot.environmentId,
+      threadId: snapshot.realtimeTarget.threadId,
+    };
+  }, [snapshot?.environmentId, snapshot?.realtimeTarget?.threadId]);
+
+  const { superbotThread, isDedicatedSuperThread, watchableThreads } = useMemo(
+    () =>
+      resolveSuperbotThreads({
+        threads,
+        voiceRouterThreadIdsByEnv,
+        activeSuperbotRef,
+      }),
+    [threads, voiceRouterThreadIdsByEnv, activeSuperbotRef],
+  );
+
+  const watchedThread = useMemo(
+    () =>
+      watchedRef
+        ? (watchableThreads.find(
+            (thread) =>
+              thread.environmentId === watchedRef.environmentId &&
+              thread.id === watchedRef.threadId,
+          ) ?? null)
+        : null,
+    [watchableThreads, watchedRef],
+  );
+
+  const watchedDetailState = useEnvironmentThread(
+    watchedThread?.environmentId ?? null,
+    watchedThread?.id ?? null,
+  );
+  const watchedProjection = Option.getOrNull(watchedDetailState.data);
+
+  const watchedProgress = useMemo(() => {
+    if (!watchedThread) return null;
+    const livePendingCount =
+      watchedProjection?.runtimeRequests.filter((req) => req.status === "pending").length ?? 0;
+    const shellNeedsInput = watchedThread.hasPendingApprovals || watchedThread.hasPendingUserInput;
+    return summarizeWatchedThreadProgress({
+      thread: watchedThread,
+      runs: watchedProjection?.runs ?? null,
+      messages: watchedProjection?.messages ?? null,
+      pendingRequestCount: Math.max(livePendingCount, shellNeedsInput ? 1 : 0),
+      nowMs: Date.now(),
+    });
+  }, [watchedThread, watchedProjection]);
+
+  const watchedVoiceThreadId =
+    watchedThread && (!snapshot?.environmentId || watchedThread.environmentId === snapshot.environmentId)
+      ? watchedThread.id
+      : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Propagates Option B watched-thread context to the active realtime voice WebSocket without reconnecting.
+  useEffect(() => {
+    if (!snapshot || (snapshot.phase !== "connecting" && snapshot.phase !== "live")) return;
+    setRealtimeVoiceWatchedThread(watchedVoiceThreadId);
+  }, [snapshot?.phase, snapshot?.environmentId, watchedVoiceThreadId]);
+
+  const dispatchTarget = superbotThread ?? watchedThread;
+
+  const effectiveOnSendText = useMemo(() => {
+    if (onSendText) return onSendText;
+    if (!dispatchTarget) return undefined;
+    return async (rawText: string) => {
+      setSendError(null);
+      const { text, context } = buildSuperbotMessageWithWatchedContext({
+        text: rawText,
+        targetRef: {
+          environmentId: dispatchTarget.environmentId,
+          threadId: dispatchTarget.id,
+        },
+        watched: watchedThread
+          ? {
+              environmentId: watchedThread.environmentId,
+              threadId: watchedThread.id,
+              title: watchedThread.title,
+            }
+          : null,
+      });
+      const result = await startThreadTurn({
+        environmentId: dispatchTarget.environmentId,
+        input: {
+          threadId: dispatchTarget.id,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text,
+            attachments: [],
+            ...(context ? { context } : {}),
+          },
+          runtimeMode: dispatchTarget.runtimeMode,
+          interactionMode: dispatchTarget.interactionMode,
+          dispatchMode: "auto",
+          creationSource: "web",
+          createdAt: new Date().toISOString(),
+        },
+      });
+      if (result._tag === "Failure") {
+        const failure = squashAtomCommandFailure(result);
+        setSendError(
+          failure instanceof Error && failure.message.trim().length > 0
+            ? failure.message
+            : "Could not send message to Superbot.",
+        );
+      }
+    };
+  }, [dispatchTarget, onSendText, startThreadTurn, watchedThread]);
+
+  const status = mapSnapshotToVoiceAgentStatus(snapshot);
+  const transport = resolveSuperbotTransportBadge(snapshot);
+  const subtitle =
+    isDedicatedSuperThread && superbotThread
+      ? `Superbot · ${superbotThread.title}`
+      : snapshot?.realtimeTarget?.title
+        ? `Talking in ${snapshot.realtimeTarget.title}`
+        : snapshot?.phase === "live"
+          ? "Voice thread active"
+          : "Standalone Voice Assistant";
+
+  const transcriptItems = snapshot?.transcript?.map((entry) => ({
+    id: entry.id,
+    role: entry.role,
+    text: entry.text,
+    status: entry.final ? ("final" as const) : ("streaming" as const),
+  }));
+
+  const textInputPlaceholder =
+    watchedThread &&
+    dispatchTarget &&
+    (watchedThread.environmentId !== dispatchTarget.environmentId ||
+      watchedThread.id !== dispatchTarget.id)
+      ? `Ask Superbot about ${watchedThread.title.trim() || "this thread"}…`
+      : "Type a message to Superbot…";
+
+  const progressSlot = (
+    <div className="space-y-1.5">
+      <SuperbotWatchedThreadPane
+        watchableThreads={watchableThreads}
+        watchedThread={watchedThread}
+        progress={watchedProgress}
+        onSelectThread={setSuperbotWatchedThread}
+      />
+      {sendError ? (
+        <p role="alert" className="px-1 text-2xs text-destructive">
+          {sendError}
+        </p>
+      ) : null}
+    </div>
+  );
+
+  const sessionElement = (
+    <VoiceAgentSession
+      title="Superbot"
+      subtitle={subtitle}
+      transport={transport}
+      status={status}
+      muted={snapshot?.micMuted ?? false}
+      activity={activity}
+      error={snapshot?.error?.message}
+      progressSlot={progressSlot}
+      transcriptItems={transcriptItems}
+      transcript={snapshot?.speaking?.text}
+      onStart={() => onStart?.()}
+      onEnd={stopVoiceConversation}
+      onMutedChange={setVoiceConversationMicMuted}
+      onInterrupt={interruptVoiceConversation}
+      onDockBack={() => dockBackSuperbot({ focusDock: true })}
+      onSendText={effectiveOnSendText}
+      textInputPlaceholder={textInputPlaceholder}
+      textInputDisabled={!effectiveOnSendText}
+      primaryActionRef={primaryActionRef}
+      surface={portalTarget ? "minimal" : "card"}
+      className={portalTarget ? "h-full rounded-none border-0 shadow-none" : "max-w-md"}
+    />
+  );
+
+  if (portalTarget) {
+    return createPortal(sessionElement, portalTarget);
+  }
+
+  // Graceful fallback when browser blocks window.open popups.
+  return (
+    <div
+      role="dialog"
+      aria-label="Superbot Voice Assistant"
+      data-slot="superbot-popout-fallback"
+      className="fixed right-4 bottom-4 z-50 w-[396px] max-w-[calc(100vw-2rem)]"
+    >
+      {sessionElement}
+    </div>
+  );
+}
+
 /**
  * Same-realm standalone Voice Assistant (Orb Session) host.
  * Uses window.open + ReactDOM.createPortal so popping out and docking back keep the exact
@@ -68,8 +307,6 @@ export interface SuperbotPopoutHostProps {
  */
 export function SuperbotPopoutHost({ onSendText, onStart }: SuperbotPopoutHostProps) {
   const surfaceState = useSuperbotSurface();
-  const snapshot = useVoiceConversation();
-  const activity = useSuperbotActivityValue();
   const portalTarget = useSyncExternalStore(
     subscribePortalTarget,
     getPortalTargetSnapshot,
@@ -154,58 +391,12 @@ export function SuperbotPopoutHost({ onSendText, onStart }: SuperbotPopoutHostPr
 
   if (surfaceState.surface !== "popout") return null;
 
-  const status = mapSnapshotToVoiceAgentStatus(snapshot);
-  const transport = resolveSuperbotTransportBadge(snapshot);
-  const subtitle = snapshot?.realtimeTarget?.title
-    ? `Talking in ${snapshot.realtimeTarget.title}`
-    : snapshot?.phase === "live"
-      ? "Voice thread active"
-      : "Standalone Voice Assistant";
-
-  const transcriptItems = snapshot?.transcript?.map((entry) => ({
-    id: entry.id,
-    role: entry.role,
-    text: entry.text,
-    status: entry.final ? ("final" as const) : ("streaming" as const),
-  }));
-
-  const sessionElement = (
-    <VoiceAgentSession
-      title="Superbot"
-      subtitle={subtitle}
-      transport={transport}
-      status={status}
-      muted={snapshot?.micMuted ?? false}
-      activity={activity}
-      error={snapshot?.error?.message}
-      transcriptItems={transcriptItems}
-      transcript={snapshot?.speaking?.text}
-      onStart={() => onStart?.()}
-      onEnd={stopVoiceConversation}
-      onMutedChange={setVoiceConversationMicMuted}
-      onInterrupt={interruptVoiceConversation}
-      onDockBack={() => dockBackSuperbot({ focusDock: true })}
-      onSendText={onSendText}
-      textInputDisabled={!onSendText}
-      primaryActionRef={primaryActionRef}
-      surface={portalTarget ? "minimal" : "card"}
-      className={portalTarget ? "h-full rounded-none border-0 shadow-none" : "max-w-md"}
-    />
-  );
-
-  if (portalTarget) {
-    return createPortal(sessionElement, portalTarget);
-  }
-
-  // Graceful fallback when browser blocks window.open popups.
   return (
-    <div
-      role="dialog"
-      aria-label="Superbot Voice Assistant"
-      data-slot="superbot-popout-fallback"
-      className="fixed right-4 bottom-4 z-50 w-[380px] max-w-[calc(100vw-2rem)]"
-    >
-      {sessionElement}
-    </div>
+    <SuperbotPopoutSession
+      onSendText={onSendText}
+      onStart={onStart}
+      portalTarget={portalTarget}
+      primaryActionRef={primaryActionRef}
+    />
   );
 }

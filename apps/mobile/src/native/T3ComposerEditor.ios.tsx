@@ -13,8 +13,14 @@ import {
   useState,
   type Ref,
 } from "react";
-import type { NativeSyntheticEvent, StyleProp, ViewProps, ViewStyle } from "react-native";
-import { StyleSheet } from "react-native";
+import type {
+  NativeSyntheticEvent,
+  StyleProp,
+  TextInputInstance,
+  ViewProps,
+  ViewStyle,
+} from "react-native";
+import { StyleSheet, TextInput } from "react-native";
 
 import {
   composerChipSizeSuffix,
@@ -37,6 +43,7 @@ import {
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
+import { hasExpoNativeView } from "./optionalNative";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
@@ -122,7 +129,9 @@ interface NativeComposerEditorProps extends ViewProps {
   ) => void;
 }
 
-const NativeView = requireNativeView<NativeComposerEditorProps>(NATIVE_MODULE_NAME);
+const NativeView = hasExpoNativeView(NATIVE_MODULE_NAME)
+  ? requireNativeView<NativeComposerEditorProps>(NATIVE_MODULE_NAME)
+  : null;
 
 // A view command rejects with "Unable to find the view" when the composer's native view is
 // unmounted, which can happen while an open question hides the composer slot. There is nothing
@@ -136,7 +145,80 @@ function basename(path: string): string {
   return separator >= 0 ? path.slice(separator + 1) : path;
 }
 
-export function ComposerEditor({
+function FallbackComposerEditor({
+  ref,
+  selection,
+  style,
+  textStyle,
+  onChangeText,
+  onSelectionChange,
+  onFocus,
+  onBlur,
+  onContentSizeChange,
+  contentInsetVertical = 0,
+  readOnly = false,
+  ...props
+}: ComposerEditorProps) {
+  const inputRef = useRef<TextInputInstance>(null);
+  const bodyText = useScaledTextRole("body");
+  const theme = useUniwindTheme();
+  const resolvedTheme = createNativeComposerTheme(theme);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => inputRef.current?.focus(),
+      blur: () => inputRef.current?.blur(),
+      setSelection: (nextSelection) =>
+        inputRef.current?.setSelection(nextSelection.start, nextSelection.end),
+      flushPendingInput: async () => {},
+    }),
+    [],
+  );
+
+  return (
+    <TextInput
+      ref={inputRef}
+      value={props.value}
+      onChangeText={onChangeText}
+      placeholder={props.placeholder}
+      placeholderTextColor={resolvedTheme.placeholder}
+      editable={(props.editable ?? true) && !readOnly}
+      multiline={props.multiline ?? true}
+      autoFocus={props.autoFocus}
+      autoCorrect={props.autoCorrect}
+      spellCheck={props.spellCheck}
+      scrollEnabled={props.scrollEnabled}
+      selection={selection}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      onSelectionChange={(event) => onSelectionChange?.(event.nativeEvent.selection)}
+      onContentSizeChange={(event) => onContentSizeChange?.(event.nativeEvent.contentSize)}
+      style={[
+        {
+          flex: 1,
+          minHeight: 0,
+          color: resolvedTheme.text,
+          fontFamily: FONT_FAMILIES.regular,
+          ...bodyText,
+          paddingVertical: contentInsetVertical,
+        },
+        style,
+        textStyle,
+      ]}
+    />
+  );
+}
+
+export function ComposerEditor(props: ComposerEditorProps) {
+  if (!NativeView) {
+    return <FallbackComposerEditor {...props} />;
+  }
+  return <NativeComposerEditor {...props} NativeComponent={NativeView} />;
+}
+
+function NativeComposerEditor({
+  NativeComponent,
   ref,
   skills = EMPTY_SKILLS,
   models = EMPTY_MODELS,
@@ -154,7 +236,9 @@ export function ComposerEditor({
   contentInsetVertical = 0,
   readResetGeneration = NO_RESET,
   ...props
-}: ComposerEditorProps) {
+}: ComposerEditorProps & {
+  readonly NativeComponent: NonNullable<typeof NativeView>;
+}) {
   const nativeRef = useRef<NativeComposerEditorRef>(null);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
@@ -343,7 +427,7 @@ export function ComposerEditor({
   const themeJson = JSON.stringify(createNativeComposerTheme(theme));
   const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
   return (
-    <NativeView
+    <NativeComponent
       ref={nativeRef}
       controlledDocumentJson={controlledDocumentJson}
       clipboardFragment={props.clipboardFragment ?? ""}

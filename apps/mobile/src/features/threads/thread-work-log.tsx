@@ -17,9 +17,20 @@ import {
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
-import { MaskedView } from "@expo/ui/community/masked-view";
+import type { MaskedView as MaskedViewType } from "@expo/ui/community/masked-view";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { isExpoGoRuntime } from "../../native/optionalNative";
+
+const OptionalMaskedView: typeof MaskedViewType | null = (() => {
+  if (isExpoGoRuntime()) return null;
+  try {
+    const mod = require("@expo/ui/community/masked-view") as typeof import("@expo/ui/community/masked-view");
+    return mod.MaskedView ?? null;
+  } catch {
+    return null;
+  }
+})();
 import { useIsFocused } from "@react-navigation/native";
 import {
   useEffect,
@@ -318,7 +329,7 @@ export function ShimmeringWorkContent(props: {
         toolIcon={props.toolIcon}
         onTextLayout={(event) => setTextWidth(event.nativeEvent.lines[0]?.width ?? 0)}
       />
-      {!reducedMotion && appIsActive && screenIsFocused && contentWidth > 0 ? (
+      {OptionalMaskedView && !reducedMotion && appIsActive && screenIsFocused && contentWidth > 0 ? (
         <NativeAnimated.View
           pointerEvents="none"
           accessible={false}
@@ -334,7 +345,7 @@ export function ShimmeringWorkContent(props: {
             transform: [{ translateX: sweepTranslateX }],
           }}
         >
-          <MaskedView
+          <OptionalMaskedView
             style={StyleSheet.absoluteFill}
             maskElement={
               <Svg width="100%" height="100%">
@@ -369,7 +380,7 @@ export function ShimmeringWorkContent(props: {
                 toolIcon={props.toolIcon}
               />
             </NativeAnimated.View>
-          </MaskedView>
+          </OptionalMaskedView>
         </NativeAnimated.View>
       ) : null}
     </View>

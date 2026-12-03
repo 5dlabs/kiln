@@ -1,3 +1,7 @@
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   AuthOrchestrationOperateScope,
@@ -7,6 +11,7 @@ import {
   VOICE_REALTIME_PATH,
   VOICE_REALTIME_MAX_COMMAND_BYTES,
   VoiceRealtimeCommand,
+  type OrchestrationMessageContext,
   type SecretReference,
   type VoiceRealtimeErrorCategory,
   type VoiceRealtimeEvent,
@@ -308,6 +313,7 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
             const bridgeEnded = yield* Deferred.make<void>();
             let activeBridge: LiveKitVoiceBridge | undefined;
             let namedSession: Awaited<ReturnType<typeof openNamedTalk>> | undefined;
+            let watchedThreadId: ThreadId | null = null;
             let activeAttemptId = `va-${NodeCrypto.randomUUID().slice(0, 12)}`;
             let selectedTransport: VoiceRealtimeTransport = "direct-elevenlabs";
             let effectiveTransport: VoiceRealtimeTransport = "direct-elevenlabs";
@@ -326,6 +332,7 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                 );
               }
               if (command.attemptId) activeAttemptId = command.attemptId;
+              watchedThreadId = command.watchedThreadId ?? null;
               yield* Effect.annotateCurrentSpan({
                 "voice.attempt_id": activeAttemptId,
                 "voice.phase": "start",
@@ -556,6 +563,10 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                         selected.target,
                         selected.title,
                         selected.modelSelection,
+                        {
+                          environmentId,
+                          getWatchedThreadId: () => watchedThreadId,
+                        },
                       ),
                       ended,
                       audit: (event, details) => {
@@ -855,6 +866,10 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                     continue;
                   }
                   if (namedSession) {
+                    if (command.type === "watch") {
+                      watchedThreadId = command.threadId;
+                      continue;
+                    }
                     if (command.type === "interrupt") {
                       namedSession.interrupt();
                       yield* send({
@@ -870,6 +885,10 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                       );
                       return;
                     }
+                    continue;
+                  }
+                  if (command.type === "watch") {
+                    watchedThreadId = command.threadId;
                     continue;
                   }
                   if (command.type === "start") {
@@ -995,10 +1014,34 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   // so a reconnect can only hear replies to what the user said there.
                   const submitResult = yield* Effect.gen(function* () {
                     if (text !== undefined) {
+                      let submittedText = text;
+                      let submittedContext: OrchestrationMessageContext | undefined;
+                      if (
+                        watchedThreadId !== null &&
+                        watchedThreadId !== threadId &&
+                        Option.isSome(environment)
+                      ) {
+                        const inspectedWatched = yield* realtime
+                          .inspect(watchedThreadId)
+                          .pipe(Effect.orElseSucceed(() => ({ status: "not-found" as const })));
+                        if (inspectedWatched.status === "ok") {
+                          const envId = yield* environment.value.getEnvironmentId;
+                          const record = threadContextRecord(
+                            { environmentId: envId, threadId: watchedThreadId },
+                            realtimeVoiceText(inspectedWatched.thread.title, 120) ||
+                              "Watched thread",
+                            { role: "watched" },
+                          );
+                          submittedText = `${text}\n\n${formatComposerContextReference(record)}`;
+                          submittedContext = { version: 1, records: [record] };
+                        }
+                      }
                       return yield* work.submit(
                         operationId,
-                        text,
+                        submittedText,
                         command.type === "submit" ? command.modelSelection : undefined,
+                        "auto",
+                        submittedContext,
                       );
                     }
                     const recovered = yield* work.recover(operationId);

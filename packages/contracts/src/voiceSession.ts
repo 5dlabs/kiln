@@ -66,12 +66,100 @@ const LiveKitProjectUrlSetting = Schema.Union([
   SecretReference,
 ]).pipe(Schema.annotateKey({ settingsSecretReference: true }));
 
+const GEMINI_LIVE_API_KEY_PATTERN = /^(?:AIza[\w-]{30,}|AQ\.[\w.-]{20,})$/;
+
+/** Validates Gemini Developer API (`AIza...`) and Google AI Studio / Vertex Express (`AQ....`) keys. */
+export function isValidGeminiLiveApiKey(value: string): boolean {
+  return GEMINI_LIVE_API_KEY_PATTERN.test(value.trim());
+}
+
+/** Official Gemini Live API prebuilt HD voices with their delivery style. */
+export const GEMINI_LIVE_VOICES = [
+  { name: "Puck", style: "Upbeat" },
+  { name: "Zephyr", style: "Bright" },
+  { name: "Charon", style: "Informative" },
+  { name: "Kore", style: "Firm" },
+  { name: "Fenrir", style: "Excitable" },
+  { name: "Leda", style: "Youthful" },
+  { name: "Orus", style: "Firm" },
+  { name: "Aoede", style: "Breezy" },
+  { name: "Callirrhoe", style: "Easy-going" },
+  { name: "Autonoe", style: "Bright" },
+  { name: "Enceladus", style: "Breathy" },
+  { name: "Iapetus", style: "Clear" },
+  { name: "Umbriel", style: "Easy-going" },
+  { name: "Algieba", style: "Smooth" },
+  { name: "Despina", style: "Smooth" },
+  { name: "Erinome", style: "Clear" },
+  { name: "Algenib", style: "Gravelly" },
+  { name: "Rasalgethi", style: "Informative" },
+  { name: "Laomedeia", style: "Upbeat" },
+  { name: "Achernar", style: "Soft" },
+  { name: "Alnilam", style: "Firm" },
+  { name: "Schedar", style: "Even" },
+  { name: "Gacrux", style: "Mature" },
+  { name: "Pulcherrima", style: "Forward" },
+  { name: "Achird", style: "Friendly" },
+  { name: "Zubenelgenubi", style: "Casual" },
+  { name: "Vindemiatrix", style: "Gentle" },
+  { name: "Sadachbia", style: "Lively" },
+  { name: "Sadaltager", style: "Knowledgeable" },
+  { name: "Sulafat", style: "Warm" },
+] as const;
+
+export const GEMINI_LIVE_VOICE_NAMES = [
+  "Puck",
+  "Zephyr",
+  "Charon",
+  "Kore",
+  "Fenrir",
+  "Leda",
+  "Orus",
+  "Aoede",
+  "Callirrhoe",
+  "Autonoe",
+  "Enceladus",
+  "Iapetus",
+  "Umbriel",
+  "Algieba",
+  "Despina",
+  "Erinome",
+  "Algenib",
+  "Rasalgethi",
+  "Laomedeia",
+  "Achernar",
+  "Alnilam",
+  "Schedar",
+  "Gacrux",
+  "Pulcherrima",
+  "Achird",
+  "Zubenelgenubi",
+  "Vindemiatrix",
+  "Sadachbia",
+  "Sadaltager",
+  "Sulafat",
+] as const;
+
+export const GeminiLiveVoice = Schema.Literals(GEMINI_LIVE_VOICE_NAMES);
+export type GeminiLiveVoice = typeof GeminiLiveVoice.Type;
+
+export const GeminiLiveVoiceSetting = Schema.Union([Schema.Literal(""), GeminiLiveVoice]);
+export type GeminiLiveVoiceSetting = typeof GeminiLiveVoiceSetting.Type;
+
+const GEMINI_LIVE_VOICE_SET: ReadonlySet<string> = new Set(GEMINI_LIVE_VOICE_NAMES);
+
+export function isValidGeminiLiveVoice(value: string): value is GeminiLiveVoice {
+  return GEMINI_LIVE_VOICE_SET.has(value);
+}
+
 export const LiveKitVoiceSettings = Schema.Struct({
   /** Default on once configured: route Realtime voice through hosted LiveKit + ElevenLabs unless explicitly turned off. */
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   projectUrl: LiveKitProjectUrlSetting.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   apiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   apiSecret: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  geminiApiKey: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  geminiVoice: GeminiLiveVoiceSetting.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 });
 export type LiveKitVoiceSettings = typeof LiveKitVoiceSettings.Type;
 
@@ -80,6 +168,8 @@ export const LiveKitVoiceSettingsPatch = Schema.Struct({
   projectUrl: Schema.optionalKey(LiveKitProjectUrlSetting),
   apiKey: Schema.optionalKey(SettingsSecretValue),
   apiSecret: Schema.optionalKey(SettingsSecretValue),
+  geminiApiKey: Schema.optionalKey(SettingsSecretValue),
+  geminiVoice: Schema.optionalKey(GeminiLiveVoiceSetting),
 });
 export type LiveKitVoiceSettingsPatch = typeof LiveKitVoiceSettingsPatch.Type;
 

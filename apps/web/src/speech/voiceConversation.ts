@@ -85,6 +85,7 @@ let active:
   | {
       readonly stop: () => void;
       readonly selectThread: (threadId: ThreadId, modelSelection?: ModelSelection) => void;
+      readonly setWatchedThread: (threadId: ThreadId | null) => void;
       readonly syncThreadModelSelection: (
         threadId: ThreadId,
         update: RealtimeVoiceModelSelectionUpdate,
@@ -190,6 +191,7 @@ export async function startVoiceConversation(input: {
   readonly grantId: string;
   readonly microphoneId: string;
   readonly realtimeThreadId?: ThreadId;
+  readonly watchedThreadId?: ThreadId | null;
   readonly realtimeModelSelection?: ModelSelection;
   readonly realtimeThreadBlockedReason?: string;
   readonly ensureRealtimeThread?: () => Promise<EnsureRealtimeThreadResult>;
@@ -201,9 +203,11 @@ export async function startVoiceConversation(input: {
   timeline?.("attempt", "client");
   let startupOperation: RealtimeVoiceStartupOperation = "audio-context";
   let stopped = false;
+  let watchedThreadId: ThreadId | null = input.watchedThreadId ?? null;
   let conversation:
     | (Pick<VoiceConversation, "feed" | "stop"> & {
         readonly selectThread?: (threadId: ThreadId, modelSelection?: ModelSelection) => void;
+        readonly setWatchedThread?: (threadId: ThreadId | null) => void;
         readonly setThreadModelSelection?: (
           threadId: ThreadId,
           update: RealtimeVoiceModelSelectionUpdate,
@@ -286,6 +290,10 @@ export async function startVoiceConversation(input: {
         realtimeBlockedReasons.delete(threadId);
       }
       conversation?.selectThread?.(threadId, modelSelection);
+    },
+    setWatchedThread: (threadId: ThreadId | null) => {
+      watchedThreadId = threadId;
+      conversation?.setWatchedThread?.(threadId);
     },
     syncThreadModelSelection: (threadId: ThreadId, next: RealtimeVoiceModelSelectionUpdate) => {
       const prevBlocked = realtimeBlockedReasons.get(threadId);
@@ -526,6 +534,7 @@ export async function startVoiceConversation(input: {
       conversation = openElevenRealtimeConversation({
         ...options,
         threadId: resolvedRealtimeThreadId,
+        ...(watchedThreadId !== null ? { watchedThreadId } : {}),
         ...(initialModelSelection ? { modelSelection: initialModelSelection } : {}),
         ...(attemptId ? { attemptId } : {}),
         onDiagnostic: (diagnostic) => {
@@ -597,6 +606,10 @@ export function stopVoiceConversation() {
 
 export function selectRealtimeVoiceThread(threadId: ThreadId, modelSelection?: ModelSelection) {
   active?.selectThread(threadId, modelSelection);
+}
+
+export function setRealtimeVoiceWatchedThread(threadId: ThreadId | null) {
+  active?.setWatchedThread(threadId);
 }
 
 export function syncRealtimeVoiceModelSelection(

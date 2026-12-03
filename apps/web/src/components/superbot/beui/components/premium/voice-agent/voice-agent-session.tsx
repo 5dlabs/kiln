@@ -24,6 +24,8 @@ export interface VoiceAgentSessionProps extends VoiceAgentProps {
   transcriptItems?: readonly VoiceTranscriptItem[] | undefined;
   /** Optional header slot (e.g., thread target selector or status badge). */
   headerSlot?: ReactNode | undefined;
+  /** Optional selectable T3 thread progress pane rendered between the Halo orb and transcript. */
+  progressSlot?: ReactNode | undefined;
   /** Optional alternate text input handler sending a message to the active thread. */
   onSendText?: ((text: string) => void | Promise<void>) | undefined;
   textInputPlaceholder?: string | undefined;
@@ -48,6 +50,7 @@ export function VoiceAgentSession({
   transcriptItems,
   error,
   headerSlot,
+  progressSlot,
   onStart,
   onEnd,
   onMutedChange,
@@ -85,7 +88,7 @@ export function VoiceAgentSession({
       data-surface="popout"
       data-status={status}
       className={cn(
-        "flex h-full min-h-[420px] w-full flex-col justify-between gap-4 p-5 text-foreground",
+        "flex h-full min-h-[420px] w-full flex-col justify-between gap-3.5 p-5 text-foreground",
         surface === "card"
           ? "rounded-3xl border border-border bg-background shadow-lg"
           : "bg-background",
@@ -114,7 +117,7 @@ export function VoiceAgentSession({
         {headerSlot}
       </header>
 
-      <div className="flex flex-col items-center justify-center py-2">
+      <div className="flex flex-col items-center justify-center py-1">
         <VoiceAgentOrb
           status={status}
           muted={muted}
@@ -125,6 +128,8 @@ export function VoiceAgentSession({
           orb={orb}
         />
       </div>
+
+      {progressSlot ? <div data-slot="voice-agent-progress-slot">{progressSlot}</div> : null}
 
       {status === "error" && error ? (
         <div
@@ -144,7 +149,7 @@ export function VoiceAgentSession({
       ) : null}
 
       {showTranscript ? (
-        <div className="flex min-h-[120px] flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/60">
+        <div className="flex min-h-[104px] flex-1 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/60">
           <div className="border-b border-border/60 px-3 py-1.5 text-2xs font-medium text-muted-foreground">
             Live transcript
           </div>

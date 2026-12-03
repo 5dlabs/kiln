@@ -263,4 +263,29 @@ describe("getLocalVoiceTranscriber", () => {
     expect(error).toMatchObject({ code: "cancelled" });
     expect(mocks.transcribe).not.toHaveBeenCalled();
   });
+
+  it("preserves native string rejection messages from iOS transcription", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.transcribe.mockRejectedValue("Invalid audio data");
+
+    const error = await transcribeOnce();
+    expect(error).toBeInstanceOf(VoiceTranscriptionError);
+    expect(error).toMatchObject({
+      code: "transcription-failed",
+      message: "Voice transcription failed: Invalid audio data",
+    });
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("rejects empty audio recordings before invoking native transcription", async () => {
+    mocks.readAudio.mockResolvedValue(new ArrayBuffer(0));
+
+    const error = await transcribeOnce();
+    expect(error).toBeInstanceOf(VoiceTranscriptionError);
+    expect(error).toMatchObject({
+      code: "transcription-failed",
+      message: "No audio was captured. Try recording again.",
+    });
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+  });
 });

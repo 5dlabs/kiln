@@ -1,5 +1,5 @@
 import * as Dialog from "./Dialog";
-import { requireNativeModule } from "expo";
+import { requireOptionalNativeModule } from "expo";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent, useId } from "react";
@@ -19,7 +19,7 @@ import {
 
 export type { VideoPreviewSource } from "../../lib/videoPreviewSource";
 
-const NativeControls = requireNativeModule<{
+const NativeControls = requireOptionalNativeModule<{
   presentVideo(
     uri: string,
     title: string,
@@ -67,6 +67,14 @@ function NativeVideoPreview(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native fullscreen video and owns its audio session and file lease until cleanup
   useEffect(() => {
+    if (!NativeControls) {
+      Dialog.alert(
+        "Video preview unavailable in Expo Go",
+        "Native video playback requires a custom T3 Code build.",
+      );
+      onRequestClose();
+      return;
+    }
     const controller = new AbortController();
     let token: ReturnType<typeof acquireAudioSession> | null = null;
     const release = () => {

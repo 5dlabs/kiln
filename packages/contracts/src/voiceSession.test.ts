@@ -8,6 +8,8 @@ import {
   decodeVoiceSessionAudioFrame,
   ElevenLabsSettings,
   encodeVoiceSessionAudioFrame,
+  isValidGeminiLiveApiKey,
+  LiveKitVoiceSettings,
   VoiceConversationGrant,
   VoiceHealthReport,
   VoiceRealtimeCommand,
@@ -30,16 +32,34 @@ it("defaults LiveKit routing to enabled and accepts LiveKit Cloud project origin
     projectUrl: "",
     apiKey: "",
     apiSecret: "",
+    geminiApiKey: "",
+    geminiVoice: "",
   });
+  expect(secretSettingsFields(LiveKitVoiceSettings)).toEqual([
+    "apiKey",
+    "apiSecret",
+    "geminiApiKey",
+  ]);
   const reference = { provider: "work", reference: "op://Work/LiveKit/key" };
   expect(
     ok(ServerSettingsPatch, {
-      liveKitVoice: { enabled: false, projectUrl: "wss://cto.livekit.cloud", apiKey: reference },
+      liveKitVoice: {
+        enabled: false,
+        projectUrl: "wss://cto.livekit.cloud",
+        apiKey: reference,
+        geminiApiKey: reference,
+        geminiVoice: "Puck",
+      },
     }),
   ).toBe(true);
-  for (const field of ["apiKey", "apiSecret"] as const) {
+  for (const field of ["apiKey", "apiSecret", "geminiApiKey"] as const) {
     expect(ok(ServerSettingsPatch, { liveKitVoice: { [field]: "inline-key" } })).toBe(true);
   }
+  expect(ok(ServerSettingsPatch, { liveKitVoice: { geminiVoice: "unknown" } })).toBe(false);
+  expect(isValidGeminiLiveApiKey("AIza" + "a".repeat(35))).toBe(true);
+  expect(isValidGeminiLiveApiKey("AQ.Ab8RN6" + "b".repeat(44))).toBe(true);
+  expect(isValidGeminiLiveApiKey("placeholder")).toBe(false);
+  expect(isValidGeminiLiveApiKey("")).toBe(false);
   for (const projectUrl of [
     "https://cto.livekit.cloud",
     "wss://cto.livekit.cloud/path",

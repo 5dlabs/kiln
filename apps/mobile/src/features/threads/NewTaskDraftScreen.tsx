@@ -29,7 +29,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { KeyboardController } from "react-native-keyboard-controller";
+import { KeyboardController } from "../../native/keyboardController";
 
 import {
   AuthOrchestrationOperateScope,

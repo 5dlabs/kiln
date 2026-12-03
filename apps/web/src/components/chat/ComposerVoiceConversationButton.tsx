@@ -143,6 +143,9 @@ export function ComposerVoiceConversationButton(props: {
                   ...(threadId
                     ? {
                         realtimeThreadId: threadId,
+                        ...(surfaceState.watchedThread?.environmentId === environmentId
+                          ? { watchedThreadId: surfaceState.watchedThread.threadId }
+                          : {}),
                         ...(modelSelection ? { realtimeModelSelection: modelSelection } : {}),
                         ...(realtimeThreadBlockedReason ? { realtimeThreadBlockedReason } : {}),
                         ...(ensureRealtimeThread ? { ensureRealtimeThread } : {}),

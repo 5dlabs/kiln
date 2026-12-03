@@ -1,6 +1,7 @@
 import { isDuoDevice } from "../../../lib/device-type";
 import { Platform } from "react-native";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../../native/native-glass";
+import { hasV5ScreensSupport } from "../../../native/optionalNative";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useDeviceType, useNativeLayoutMetrics } from "../../../native/native-layout-metrics";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
@@ -18,6 +19,7 @@ export function useSidebarWorkspaceTabs(): "picker" | "toolbar" | null {
   const deviceType = useDeviceType();
   const metrics = useNativeLayoutMetrics();
   const page = useWorkspacePage();
+  if (!hasV5ScreensSupport()) return null;
   if (Platform.OS !== "ios" || !layout.usesSplitView || page) return null;
   if (deviceType === "pad") return null;
   // Portrait Duo has no system rail; keep its tabs in the sidebar like iPad.
@@ -31,6 +33,7 @@ export function useCompactWorkspaceTabs() {
   const deviceType = useDeviceType();
   // The compact glass picker reserves the trailing edge for a separate compose button.
   return (
+    hasV5ScreensSupport() &&
     Platform.OS === "ios" &&
     deviceType !== "pad" &&
     !layout.usesSplitView &&
@@ -56,6 +59,7 @@ export function useSystemWorkspaceTabBar() {
   const sidebarTabs = useSidebarWorkspaceTabs();
   const compactTabs = useCompactWorkspaceTabs();
   return (
+    hasV5ScreensSupport() &&
     Platform.OS === "ios" &&
     deviceType !== "pad" &&
     layout.variant !== "medium" &&

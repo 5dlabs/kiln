@@ -530,3 +530,26 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+describe("superbotThreadId server setting", () => {
+  it("preserves superbotThreadId separately from legacy voiceRouterThreadId through decode, encode, and patch", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      superbotThreadId: null,
+      voiceRouterThreadId: null,
+    });
+
+    const wire = {
+      superbotThreadId: "thread-superbot-dedicated",
+      voiceRouterThreadId: "thread-legacy-voice-router",
+    };
+    const decoded = decodeServerSettings(wire);
+    expect(decoded).toMatchObject(wire);
+    expect(encodeServerSettings(decoded)).toMatchObject(wire);
+    expect(decodeServerSettingsPatch({ superbotThreadId: "thread-superbot-dedicated" })).toEqual({
+      superbotThreadId: "thread-superbot-dedicated",
+    });
+    expect(decodeServerSettingsPatch({ superbotThreadId: null })).toEqual({
+      superbotThreadId: null,
+    });
+  });
+});

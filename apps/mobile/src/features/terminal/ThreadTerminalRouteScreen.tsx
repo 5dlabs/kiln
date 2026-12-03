@@ -27,7 +27,7 @@ import {
   KeyboardController,
   KeyboardStickyView,
   useKeyboardState,
-} from "react-native-keyboard-controller";
+} from "../../native/keyboardController";
 
 import {
   ComposerToolbarButton,

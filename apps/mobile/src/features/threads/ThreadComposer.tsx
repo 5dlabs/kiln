@@ -59,6 +59,7 @@ import {
   getComposerDraftSnapshot,
   composerDraftsAtom,
   setComposerDraftText,
+  rememberComposerDraftSelection,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
@@ -119,6 +120,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { ComposerTalkBanner, ComposerTalkButton } from "../superbot/talk/ComposerTalkButton";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import {
   useThreadSettingsSheetPresentation,
@@ -671,7 +673,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
+  const handleSend = async (followUp?: ActiveTurnComposerAction, flushEditor = true) => {
     if (
       isSubmissionLocked ||
       sendBlockedReason !== null ||
@@ -686,7 +688,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
     if (inFlightThreadIdsRef.current.has(threadKey)) return;
     inFlightThreadIdsRef.current.add(threadKey);
-    await inputRef.current?.flushPendingInput();
+    if (flushEditor) await inputRef.current?.flushPendingInput();
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
@@ -897,6 +899,56 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          <ComposerTalkBanner
+            environmentId={props.environmentId}
+            projectId={props.selectedThread.projectId}
+            threadId={props.selectedThread.id}
+            isDraft={props.isDraft}
+            {...(queuedEdit === null
+              ? {
+                  composer: {
+                    text: draftMessage,
+                    onChangeText: props.onChangeDraftMessage,
+                    onChangeSelection: (selection) =>
+                      rememberComposerDraftSelection(composerDraftKey, draftMessage, selection),
+                    attachmentControl: (
+                      <ComposerAttachmentButton
+                        supportsFiles={props.serverConfig !== null}
+                        disabled={isSubmissionLocked}
+                        onPickMedia={props.onPickDraftMedia}
+                        onPickFiles={props.onPickDraftFiles}
+                      />
+                    ),
+                    attachments:
+                      stripAttachments.length > 0 ? (
+                        <ComposerAttachmentStrip
+                          environmentId={props.environmentId}
+                          attachments={stripAttachments}
+                          onRemove={isSubmissionLocked ? () => undefined : props.onRemoveDraftImage}
+                        />
+                      ) : null,
+                    hasAttachments: draftAttachments.length > 0,
+                    editable: !isSubmissionLocked,
+                    canSend,
+                    sendBlockedReason,
+                    onSend: () => {
+                      if (canSend) void handleSend(undefined, false);
+                    },
+                    modelLabel: currentModelOption?.label ?? currentModelSelection.model,
+                    onModelPress: openSettings,
+                    onExpand: async () => {
+                      await inputRef.current?.flushPendingInput();
+                      const { text } = getComposerDraftSnapshot(composerDraftKey);
+                      rememberComposerDraftSelection(composerDraftKey, text, {
+                        start: text.length,
+                        end: text.length,
+                      });
+                      Keyboard.dismiss();
+                    },
+                  },
+                }
+              : {})}
+          />
           {isExpanded ? editingAttachments : null}
           <View
             onLayout={(event) => {
@@ -1104,6 +1156,23 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   disabled={isSubmissionLocked}
                   onStart={voiceInput.start}
                   onCancel={voiceInput.cancel}
+                />
+                <ComposerTalkButton
+                  size={usesLargeControls ? "large" : "regular"}
+                  environmentId={props.environmentId}
+                  serverConfig={props.serverConfig}
+                  connected={props.connectionState === "connected"}
+                  isDraft={props.isDraft}
+                  disabled={isSubmissionLocked}
+                  onBeforeOpen={async () => {
+                    await inputRef.current?.flushPendingInput();
+                    const { text } = getComposerDraftSnapshot(composerDraftKey);
+                    rememberComposerDraftSelection(composerDraftKey, text, {
+                      start: text.length,
+                      end: text.length,
+                    });
+                    Keyboard.dismiss();
+                  }}
                 />
                 {showStopAction ? (
                   <ComposerActionButton

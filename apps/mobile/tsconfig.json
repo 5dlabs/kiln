@@ -27,6 +27,7 @@
         ]
       }
     ],
+    "paths": { "@/*": ["./*"] },
     "allowImportingTsExtensions": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,

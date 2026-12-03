@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { use, useRef, useState } from "react";
 import type { StyleProp, ViewInstance, ViewStyle } from "react-native";
 import { Pressable, ScrollView, View } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { useKeyboardState } from "../../native/keyboardController";
 
 import { useHardwareBack } from "../../lib/backHandler";
 import {

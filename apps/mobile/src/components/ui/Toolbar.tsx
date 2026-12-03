@@ -1,4 +1,4 @@
-import { GlassContainer } from "expo-glass-effect";
+import { GlassContainer } from "../../native/glassEffect";
 import { NativeHeaderToolbar } from "../../native/NativeHeaderToolbar";
 import type { ToolbarProps } from "./Toolbar.types";
 

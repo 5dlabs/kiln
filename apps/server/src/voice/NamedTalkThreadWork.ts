@@ -1,7 +1,13 @@
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import {
   CommandId,
+  type EnvironmentId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type ProjectId,
   type RunId,
   type ThreadId,
@@ -23,6 +29,10 @@ export function bindNamedTalkThreadWork(
   target: { projectId: ProjectId; threadId: ThreadId },
   title: string,
   model: ModelSelection,
+  watched?: {
+    readonly environmentId: EnvironmentId;
+    readonly getWatchedThreadId: () => ThreadId | null;
+  },
 ) {
   const work = bindVoiceThreadWork(threads, target);
   return async (
@@ -63,7 +73,25 @@ export function bindNamedTalkThreadWork(
         ? undefined
         : await Effect.runPromise(threads.getThreadEventSequence(target.threadId));
     signal.throwIfAborted();
-    const receipt = await Effect.runPromise(work.submit(operation, text, model, "immediate"));
+    let submittedText = text;
+    let submittedContext: OrchestrationMessageContext | undefined;
+    const watchedId = watched?.getWatchedThreadId() ?? null;
+    if (watched && watchedId !== null && watchedId !== target.threadId) {
+      const inspectedWatched = await Effect.runPromise(realtime.inspect(watchedId));
+      if (inspectedWatched.status === "ok") {
+        const record = threadContextRecord(
+          { environmentId: watched.environmentId, threadId: watchedId },
+          realtimeVoiceText(inspectedWatched.thread.title, 120) || "Watched thread",
+          { role: "watched" },
+        );
+        submittedText = `${text}\n\n${formatComposerContextReference(record)}`;
+        submittedContext = { version: 1, records: [record] };
+      }
+    }
+    signal.throwIfAborted();
+    const receipt = await Effect.runPromise(
+      work.submit(operation, submittedText, model, "auto", submittedContext),
+    );
     const cancelReceipt = async () => {
       if (receipt.status === "queued") {
         try {

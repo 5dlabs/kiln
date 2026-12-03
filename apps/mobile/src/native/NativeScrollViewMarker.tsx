@@ -1,8 +1,9 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { createContext, use, type ComponentProps } from "react";
-import { Platform, ScrollView, type ViewProps } from "react-native";
+import { Platform, ScrollView, View, type ViewProps } from "react-native";
 // oxlint-disable-next-line eslint/no-restricted-imports -- The wrapper every screen must use.
 import { ScrollViewMarker } from "react-native-screens";
+import { hasV5ScreensSupport } from "./optionalNative";
 import { nativeHeaderScrollEdgeEffects } from "./scrollEdgeEffects";
 
 type ScrollEdgeEffects = ComponentProps<typeof ScrollViewMarker>["scrollEdgeEffects"];
@@ -30,6 +31,9 @@ const ScrollEdgeBleed = Platform.OS === "ios" ? resolveScrollEdgeBleed() : null;
 /** Registers a screen's scroll view with its header. The only way to do so: see the lint rule. */
 export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMarker>) {
   const effects = use(NativeScrollEdgeEffectsContext);
+  if (!hasV5ScreensSupport()) {
+    return <View style={props.style}>{props.children}</View>;
+  }
   const marker = (
     <ScrollViewMarker
       {...props}
@@ -42,7 +46,7 @@ export function NativeScrollViewMarker(props: ComponentProps<typeof ScrollViewMa
 
 export function NativeScrollView(props: ComponentProps<typeof ScrollView>) {
   const scrollView = <ScrollView {...props} />;
-  return Platform.OS === "ios" ? (
+  return Platform.OS === "ios" && hasV5ScreensSupport() ? (
     <NativeScrollViewMarker style={{ flex: 1 }}>{scrollView}</NativeScrollViewMarker>
   ) : (
     scrollView

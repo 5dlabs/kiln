@@ -1,4 +1,4 @@
-import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
+import { GlassView, isGlassEffectAPIAvailable } from "../../native/glassEffect";
 import type { ReactNode, Ref } from "react";
 import {
   Platform,

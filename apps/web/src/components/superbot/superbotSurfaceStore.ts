@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   type VoiceConversationSnapshot,
@@ -15,6 +16,7 @@ export interface SuperbotSurfaceSnapshot {
   readonly transitionSeq: number;
   readonly popOutCount: number;
   readonly dockBackCount: number;
+  readonly watchedThread: ScopedThreadRef | null;
 }
 
 const INITIAL_SURFACE_SNAPSHOT: SuperbotSurfaceSnapshot = {
@@ -23,6 +25,7 @@ const INITIAL_SURFACE_SNAPSHOT: SuperbotSurfaceSnapshot = {
   transitionSeq: 0,
   popOutCount: 0,
   dockBackCount: 0,
+  watchedThread: null,
 };
 
 let surfaceState: SuperbotSurfaceSnapshot = INITIAL_SURFACE_SNAPSHOT;
@@ -120,6 +123,26 @@ export function markSuperbotPopupBlocked(blocked: boolean): void {
   if (surfaceState.popupBlocked === blocked) return;
   surfaceState = { ...surfaceState, popupBlocked: blocked };
   emit();
+}
+
+/**
+ * Selects which T3 task thread is watched in Superbot's progress pane (and acts as active
+ * implicit context for Superbot). Switching watched threads never interrupts or reconnects voice.
+ */
+export function setSuperbotWatchedThread(watchedThread: ScopedThreadRef | null): void {
+  const prev = surfaceState.watchedThread;
+  if (
+    prev?.environmentId === watchedThread?.environmentId &&
+    prev?.threadId === watchedThread?.threadId
+  ) {
+    return;
+  }
+  surfaceState = { ...surfaceState, watchedThread };
+  emit();
+}
+
+export function useSuperbotWatchedThread(): ScopedThreadRef | null {
+  return useSuperbotSurface().watchedThread;
 }
 
 export function resetSuperbotSurfaceStoreForTests(): void {

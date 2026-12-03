@@ -1,8 +1,10 @@
 import { useId, useState } from "react";
-import { Platform, View } from "react-native";
+import { Modal, Platform, Pressable, View } from "react-native";
 import { FormSheet, ScreenStack } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 
+import { AppText as Text } from "./AppText";
+import { hasV5ScreensSupport } from "../../native/optionalNative";
 import { nativeHeaderScrollEdgeEffects } from "../../native/StackHeader";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { NativeHeader, NativeScreen } from "../../native/ThemedScreenStack";
@@ -20,6 +22,43 @@ export function Sheet(props: SheetProps) {
   const close = () => {
     if (!props.dismissDisabled) setIsOpen(false);
   };
+
+  if (!hasV5ScreensSupport()) {
+    return (
+      <Modal
+        visible={isOpen}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          if (!props.dismissDisabled) {
+            setIsOpen(false);
+            props.onClose();
+          }
+        }}
+      >
+        <View className="flex-1 bg-sheet">
+          <View className="flex-row items-center justify-between border-b border-border px-4 py-3">
+            <Text className="text-base font-bold text-foreground">{props.title}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Close ${props.title}`}
+              disabled={props.dismissDisabled}
+              onPress={() => {
+                if (!props.dismissDisabled) {
+                  setIsOpen(false);
+                  props.onClose();
+                }
+              }}
+              className="rounded-full bg-surface-muted px-3 py-1.5"
+            >
+              <Text className="text-sm font-medium text-foreground">Close</Text>
+            </Pressable>
+          </View>
+          <View className="flex-1">{props.children}</View>
+        </View>
+      </Modal>
+    );
+  }
 
   return (
     <FormSheet

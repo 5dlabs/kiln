@@ -33,7 +33,7 @@ import {
   type CodexFeedbackSubmission,
   type EnvironmentThreadStatus,
 } from "@t3tools/client-runtime/state/threads";
-import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
+import { useKeyboardScrollToEnd } from "../../native/keyboardLegendList";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
@@ -98,8 +98,8 @@ import {
   KeyboardController,
   KeyboardStickyView,
   useKeyboardState,
-  useReanimatedKeyboardAnimation,
-} from "react-native-keyboard-controller";
+} from "../../native/keyboardController";
+import { useReanimatedKeyboardAnimation } from "../../native/keyboardReanimated";
 import Animated, {
   Easing,
   FadeInDown,

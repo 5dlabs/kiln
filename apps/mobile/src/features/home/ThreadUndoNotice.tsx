@@ -1,6 +1,6 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { useState } from "react";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { useKeyboardState } from "../../native/keyboardController";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
