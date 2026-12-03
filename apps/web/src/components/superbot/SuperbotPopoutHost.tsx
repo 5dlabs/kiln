@@ -54,6 +54,7 @@ import {
   dockBackSuperbot,
   mapSnapshotToVoiceAgentStatus,
   markSuperbotPopupBlocked,
+  popOutSuperbot,
   registerPopoutHostController,
   setSuperbotAppearance,
   useSuperbotActivityValue,
@@ -212,7 +213,14 @@ export function SuperbotPopoutHost(props: SuperbotPopoutHostProps) {
       },
     });
 
+    const unsubscribeMenu = window.desktopBridge?.onMenuAction((action) => {
+      if (action === "open-super-bot") {
+        popOutSuperbot();
+      }
+    });
+
     return () => {
+      unsubscribeMenu?.();
       registerPopoutHostController(null);
       syncOpenAttemptedRef.current = false;
       const existing = popupRef.current;

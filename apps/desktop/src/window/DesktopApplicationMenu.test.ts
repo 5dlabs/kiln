@@ -287,7 +287,7 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
-  it.effect("opens Super Bot from File -> Super Bot", () =>
+  it.effect("opens Superbot from File -> Superbot", () =>
     Effect.gen(function* () {
       const selectedAction = yield* Deferred.make<string>();
       const applicationMenuTemplate =
@@ -300,9 +300,9 @@ describe("DesktopApplicationMenu", () => {
       if (!Array.isArray(fileMenu?.submenu)) {
         throw new Error("Expected File menu submenu to be an array.");
       }
-      const superBotItem = fileMenu.submenu.find((item) => item.label === "Super Bot");
+      const superBotItem = fileMenu.submenu.find((item) => item.label === "Superbot");
       if (typeof superBotItem?.click !== "function") {
-        throw new Error("Expected Super Bot menu item to have a click handler.");
+        throw new Error("Expected Superbot menu item to have a click handler.");
       }
 
       superBotItem.click(

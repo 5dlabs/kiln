@@ -21,12 +21,8 @@ import { useSuperbotThread } from "../superbot/useSuperbotThread";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-function openSuperBot() {
-  if (window.desktopBridge?.openSuperBot) return void window.desktopBridge.openSuperBot();
-  // `?superbot=1` is read at page load, so it needs a new window, not a router navigation.
-  const url = new URL("/", window.location.origin);
-  url.searchParams.set("superbot", "1");
-  window.open(url.href, "t3-superbot");
+function openSuperbot() {
+  popOutSuperbot();
 }
 
 /**
@@ -53,10 +49,10 @@ export function SidebarVoiceConversation() {
       variant="ghost-muted"
       size="xs"
       className="w-full justify-start"
-      onClick={openSuperBot}
+      onClick={openSuperbot}
     >
       <ExternalLink aria-hidden="true" className="size-3.5" />
-      <span>Open Super Bot</span>
+      <span>Open Superbot</span>
     </Button>
   );
 

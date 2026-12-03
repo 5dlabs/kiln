@@ -191,14 +191,8 @@ export const make = Effect.gen(function* () {
         label: "File",
         submenu: [
           {
-            label: "Super Bot",
-            click: () =>
-              runMenuEffect(
-                "open-super-bot",
-                Effect.gen(function* () {
-                  yield* (yield* DesktopWindow.DesktopWindow).openSuperBot;
-                }),
-              ),
+            label: "Superbot",
+            click: () => runMenuEffect("open-super-bot", dispatchMenuAction("open-super-bot")),
           },
           ...(environment.platform === "darwin"
             ? []
