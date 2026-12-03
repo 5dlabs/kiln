@@ -42,6 +42,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { registerAppRendererWindow } from "./AppRendererWindows.ts";
 
 const TITLEBAR_HEIGHT = 40;
 
@@ -122,6 +123,7 @@ export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevToo
 export class DesktopWindow extends Context.Service<
   DesktopWindow,
   {
+    readonly openSuperBot: Effect.Effect<void, DesktopWindowError>;
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
@@ -400,6 +402,8 @@ export const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
+  const superBotMutex = yield* Semaphore.make(1);
+  let superBotWindow: Electron.BrowserWindow | undefined;
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
@@ -424,7 +428,13 @@ export const make = Effect.gen(function* () {
     );
 
   const currentMainWindow = electronWindow.currentMainOrFirst.pipe(Effect.flatMap(withoutSplash));
-  const focusedMainWindow = electronWindow.focusedMainOrFirst.pipe(Effect.flatMap(withoutSplash));
+  const focusedMainWindow = electronWindow.focusedMainOrFirst.pipe(
+    Effect.flatMap((focused) =>
+      Option.isSome(focused) && focused.value === superBotWindow
+        ? currentMainWindow
+        : withoutSplash(focused),
+    ),
+  );
 
   const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
     window: Electron.BrowserWindow,
@@ -1004,7 +1014,7 @@ export const make = Effect.gen(function* () {
       void runPromise(revealWhenReady);
     });
 
-    // Desktop IPC only answers the main window, so register it before its renderer can call in.
+    // Register the main window before its renderer can call desktop IPC.
     yield* electronWindow.setMain(window);
     loadApplication();
     if (environment.isDevelopment) {
@@ -1138,7 +1148,168 @@ export const make = Effect.gen(function* () {
     yield* dispatch;
   });
 
+  const openSuperBot = Effect.gen(function* () {
+    if (yield* Ref.get(desktopState.quitting)) return;
+    if (superBotWindow && !superBotWindow.isDestroyed()) {
+      yield* electronWindow.reveal(superBotWindow);
+      return;
+    }
+    const url = new URL(getDesktopUrl(environment.isDevelopment));
+    url.searchParams.set("superbot", "1");
+    const applicationUrl = url.href;
+    const iconPaths = yield* assets.iconPaths;
+    const iconOption = getIconOption(iconPaths, environment.platform);
+    const window = yield* electronWindow.create(
+      {
+        width: 640,
+        height: 820,
+        minWidth: 360,
+        minHeight: 420,
+        show: false,
+        alwaysOnTop: true,
+        autoHideMenuBar: true,
+        ...iconOption,
+        title: "Super Bot",
+        backgroundColor: getInitialWindowBackgroundColor(yield* electronTheme.shouldUseDarkColors),
+        webPreferences: {
+          preload: environment.preloadPath,
+          backgroundThrottling: false,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      },
+      { auxiliary: true },
+    );
+    superBotWindow = window;
+    const unregister = registerAppRendererWindow(window);
+    let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
+    let developmentLoadRetryIndex = 0;
+    let rendererRecoveryTimestamps: number[] = [];
+    const clearDevelopmentLoadRetry = () => {
+      if (developmentLoadRetryFiber === undefined) return;
+      const fiber = developmentLoadRetryFiber;
+      developmentLoadRetryFiber = undefined;
+      runFork(Fiber.interrupt(fiber));
+    };
+    const loadSuperBot = () => {
+      if (window.isDestroyed()) return;
+      void window.loadURL(applicationUrl).catch((cause) => {
+        void runPromise(logWindowWarning("Super Bot failed to load", { cause }));
+      });
+    };
+    const scheduleDevelopmentLoadRetry = () => {
+      if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) return undefined;
+      const retryIndex = Math.min(
+        developmentLoadRetryIndex,
+        DEVELOPMENT_LOAD_RETRY_DELAYS_MS.length - 1,
+      );
+      const retryInMs = DEVELOPMENT_LOAD_RETRY_DELAYS_MS[retryIndex] ?? 2_000;
+      developmentLoadRetryIndex += 1;
+      developmentLoadRetryFiber = runFork(
+        Effect.sleep(retryInMs).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              developmentLoadRetryFiber = undefined;
+              if (!window.isDestroyed()) loadSuperBot();
+            }),
+          ),
+        ),
+      );
+      return retryInMs;
+    };
+    window.on("closed", () => {
+      clearDevelopmentLoadRetry();
+      unregister();
+      if (superBotWindow === window) superBotWindow = undefined;
+    });
+    window.webContents.setWindowOpenHandler(({ url: target }) => {
+      if (Option.isSome(ElectronShell.parseSafeExternalUrl(target))) {
+        void runPromise(electronShell.openExternal(target));
+      }
+      return { action: "deny" };
+    });
+    window.webContents.on("will-navigate", (event, target) => {
+      if (
+        !isSameOriginRendererNavigation({
+          applicationUrl,
+          navigationUrl: target,
+        })
+      ) {
+        event.preventDefault();
+      }
+    });
+    window.webContents.on("did-finish-load", () => {
+      if (
+        environment.isDevelopment &&
+        !isSameOriginRendererNavigation({
+          applicationUrl,
+          navigationUrl: window.webContents.getURL(),
+        })
+      ) {
+        return;
+      }
+      clearDevelopmentLoadRetry();
+      developmentLoadRetryIndex = 0;
+    });
+    window.webContents.on(
+      "did-fail-load",
+      (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        if (!isMainFrame) return;
+        const retryInMs =
+          environment.isDevelopment &&
+          isRetryableDevelopmentRendererLoadFailure({
+            applicationUrl,
+            errorCode,
+            isMainFrame,
+            validatedUrl: validatedURL,
+          })
+            ? scheduleDevelopmentLoadRetry()
+            : undefined;
+        void runPromise(
+          logWindowWarning("Super Bot failed to load", {
+            errorCode,
+            errorDescription,
+            url: validatedURL,
+            ...(retryInMs === undefined ? {} : { retryInMs }),
+          }),
+        );
+      },
+    );
+    window.webContents.on("render-process-gone", (_event, details) => {
+      const recoverable =
+        details.reason === "crashed" ||
+        details.reason === "oom" ||
+        details.reason === "killed" ||
+        details.reason === "abnormal-exit";
+      runFork(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          rendererRecoveryTimestamps = rendererRecoveryTimestamps.filter(
+            (timestamp) => now - timestamp < RENDERER_RECOVERY_WINDOW_MS,
+          );
+          const shouldRecover =
+            recoverable &&
+            !window.isDestroyed() &&
+            rendererRecoveryTimestamps.length < RENDERER_RECOVERY_MAX_ATTEMPTS;
+          yield* logWindowWarning("Super Bot render process gone", {
+            reason: details.reason,
+            exitCode: details.exitCode,
+            recovering: shouldRecover,
+          });
+          if (!shouldRecover) return;
+          rendererRecoveryTimestamps.push(now);
+          yield* Effect.sleep(RENDERER_RECOVERY_RELOAD_DELAY_MS);
+          if (!window.isDestroyed()) loadSuperBot();
+        }),
+      );
+    });
+    window.once("ready-to-show", () => void runPromise(electronWindow.reveal(window)));
+    loadSuperBot();
+  }).pipe(superBotMutex.withPermits(1), Effect.withSpan("desktop.window.openSuperBot"));
+
   return DesktopWindow.of({
+    openSuperBot,
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,

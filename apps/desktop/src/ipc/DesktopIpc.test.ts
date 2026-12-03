@@ -8,10 +8,22 @@ vi.mock("electron", () => ({}));
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
+import { registerAppRendererWindow } from "../window/AppRendererWindows.ts";
 
-it.effect("answers only the main window's top frame", () =>
+it.effect("answers only registered app top frames", () =>
   Effect.gen(function* () {
     const mainFrame = {};
+    const botFrame = {};
+    let destroyed = false;
+    const unregister = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        registerAppRendererWindow({
+          isDestroyed: () => destroyed,
+          webContents: { id: 3, mainFrame: botFrame },
+        } as unknown as Electron.BrowserWindow),
+      ),
+      (release) => Effect.sync(release),
+    );
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
@@ -44,6 +56,8 @@ it.effect("answers only the main window's top frame", () =>
 
     const senders = {
       app: { sender: { id: 1 }, senderFrame: mainFrame },
+      bot: { sender: { id: 3 }, senderFrame: botFrame },
+      botSubframe: { sender: { id: 3 }, senderFrame: {} },
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
     };
@@ -60,8 +74,25 @@ it.effect("answers only the main window's top frame", () =>
     }
     assert.deepEqual(results, {
       app: ["secret", "secret"],
+      bot: ["secret", "secret"],
+      botSubframe: ["rejected", undefined],
       appSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
     });
+    destroyed = true;
+    assert.equal(
+      yield* Effect.promise(() =>
+        Promise.resolve(invoke.get("token")!(senders.bot, undefined)).catch(() => "rejected"),
+      ),
+      "rejected",
+    );
+    destroyed = false;
+    unregister();
+    assert.equal(
+      yield* Effect.promise(() =>
+        Promise.resolve(invoke.get("token")!(senders.bot, undefined)).catch(() => "rejected"),
+      ),
+      "rejected",
+    );
   }).pipe(Effect.scoped),
 );

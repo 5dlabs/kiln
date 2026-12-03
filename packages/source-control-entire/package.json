@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./shared/trailHandoff": {
+      "types": "./src/shared/trailHandoff.ts",
+      "import": "./src/shared/trailHandoff.ts"
+    },
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"

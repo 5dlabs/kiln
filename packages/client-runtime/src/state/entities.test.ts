@@ -22,6 +22,22 @@ import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 const environmentId = EnvironmentId.make("environment-v2");
 
 describe("V2 client presentation", () => {
+  it("retains a persisted handoff in the presented shell and defaults older rows to null", () => {
+    const handoff = {
+      status: "verified",
+      branch: "feature",
+      commit: "abc123",
+      trailId: "trail-123",
+      trailNumber: 123,
+      updatedAt: "2026-11-27T12:00:00.000Z",
+    } as const;
+    expect(presentThreadShell(environmentId, v2ThreadShell).entireTrailHandoff).toBeNull();
+    expect(
+      presentThreadShell(environmentId, { ...v2ThreadShell, entireTrailHandoff: handoff })
+        .entireTrailHandoff,
+    ).toEqual(handoff);
+  });
+
   it("an async question allows snooze and wakes an older snooze", () => {
     const runId = RunId.make("run-async-question");
     const running = {

@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { isAppRendererSender } from "../window/AppRendererWindows.ts";
 
 export interface DesktopIpcInvokeEvent {
   readonly sender: { readonly id: number };
@@ -63,7 +64,7 @@ export class DesktopIpcUntrustedSenderError extends Schema.TaggedError<DesktopIp
   { channel: Schema.String },
 ) {
   override get message(): string {
-    return `Rejected ${this.channel} from a sender that is not the app window.`;
+    return `Rejected ${this.channel} from a sender that is not an app window.`;
   }
 }
 
@@ -188,9 +189,10 @@ export const layer = (ipcMain: DesktopIpcMain) =>
         Effect.map(
           electronWindow.main,
           (main) =>
-            Option.isSome(main) &&
-            main.value.webContents.id === event.sender.id &&
-            main.value.webContents.mainFrame === event.senderFrame,
+            isAppRendererSender(event) ||
+            (Option.isSome(main) &&
+              main.value.webContents.id === event.sender.id &&
+              main.value.webContents.mainFrame === event.senderFrame),
         ),
       );
     }),

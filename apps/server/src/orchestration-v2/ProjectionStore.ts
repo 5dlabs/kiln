@@ -50,6 +50,7 @@ import type {
 import {
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  latestProviderTurnForAttempt,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
   OrchestrationV2CheckpointJson as OrchestrationV2CheckpointJsonSchema,
   OrchestrationV2CheckpointScopeJson as OrchestrationV2CheckpointScopeJsonSchema,
@@ -832,7 +833,7 @@ export function emptyProjection(
   event: Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
 ): OrchestrationV2ThreadProjection {
   return {
-    thread: event.payload,
+    thread: withEntireTrailHandoff(event.payload),
     runs: [],
     attempts: [],
     nodes: [],
@@ -901,7 +902,7 @@ export function applyToProjection(
     case "thread.guest-share-updated":
       return {
         ...base,
-        thread: event.payload,
+        thread: withEntireTrailHandoff(event.payload),
       };
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
@@ -909,14 +910,14 @@ export function applyToProjection(
     case "thread.pull-request-synced":
       return {
         ...base,
-        thread: event.payload,
+        thread: withEntireTrailHandoff(event.payload),
         updatedAt: event.payload.updatedAt,
       };
     case "thread.visited":
     case "thread.marked-unread":
       return {
         ...projection,
-        thread: event.payload,
+        thread: withEntireTrailHandoff(event.payload),
       };
     case "run.created":
     case "run.updated":
@@ -1072,6 +1073,7 @@ type ShellThreadRow = {
   readonly latest_run_started_at: string | null;
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
+  readonly latest_run_turn_ended: number | null;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -1239,9 +1241,16 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PullRequestThread),
 );
 
-const decodeThreadPayload = Schema.decodeUnknownEffect(
+const decodeThreadPayloadJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
+
+function withEntireTrailHandoff(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  return thread.entireTrailHandoff === undefined ? { ...thread, entireTrailHandoff: null } : thread;
+}
+const decodeThreadPayload = (json: string) =>
+  decodeThreadPayloadJson(json).pipe(Effect.map(withEntireTrailHandoff));
+
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
@@ -1643,6 +1652,10 @@ export function threadShellFromProjection(
       projection.turnItems,
       providerSession?.lastError ?? null,
     ) ?? latestUnheldRun(runs);
+  const latestTurn =
+    latestRun != null && isActivityRunForShell(latestRun)
+      ? latestProviderTurnForAttempt(projection.providerTurns, latestRun.activeAttemptId)
+      : undefined;
   const activeRun =
     runs
       .filter(isInterruptibleRunForShell)
@@ -1712,6 +1725,7 @@ export function threadShellFromProjection(
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
     pullRequests: threadPullRequestsOf(projection.thread),
+    entireTrailHandoff: projection.thread.entireTrailHandoff ?? null,
     ...(projection.thread.linkedPullRequest === undefined
       ? {}
       : { linkedPullRequest: projection.thread.linkedPullRequest }),
@@ -1737,6 +1751,11 @@ export function threadShellFromProjection(
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
     latestRunCompletedAt: latestRun?.completedAt ?? null,
+    ...(latestTurn !== undefined &&
+    latestTurn.status !== "pending" &&
+    latestTurn.status !== "running"
+      ? { latestRunTurnEnded: true }
+      : {}),
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
@@ -1880,6 +1899,7 @@ type ShellThreadState = {
   readonly latestRunStartedAt: DateTime.Utc | null;
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
+  readonly latestRunTurnEnded: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2024,6 +2044,7 @@ function shellFromState(input: {
     branch: input.state.thread.branch,
     worktreePath: input.state.thread.worktreePath,
     pullRequests: threadPullRequestsOf(input.state.thread),
+    entireTrailHandoff: input.state.thread.entireTrailHandoff ?? null,
     ...(input.state.thread.linkedPullRequest === undefined
       ? {}
       : { linkedPullRequest: input.state.thread.linkedPullRequest }),
@@ -2050,6 +2071,7 @@ function shellFromState(input: {
     latestRunStartedAt: input.state.latestRunStartedAt,
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
+    ...(input.state.latestRunTurnEnded ? { latestRunTurnEnded: true } : {}),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -6909,6 +6931,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = presented.run_id
                   AND stop_request.type = 'run_interrupt_request'
               ) AS latest_run_stop_requested,
+              CASE WHEN presented.status IN ('preparing', 'starting', 'running', 'waiting') THEN (
+                SELECT turn.status NOT IN ('pending', 'running')
+                FROM orchestration_v2_projection_provider_turns turn
+                WHERE turn.provider_thread_id = presented.provider_thread_id
+                  AND turn.run_attempt_id = json_extract(presented.payload_json, '$.activeAttemptId')
+                ORDER BY turn.ordinal DESC
+                LIMIT 1
+              ) END AS latest_run_turn_ended,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -7611,6 +7641,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunStartedAt,
           latestRunCompletedAt,
           latestRunStopRequested,
+          latestRunTurnEnded: row.latest_run_turn_ended === 1,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
