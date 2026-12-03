@@ -148,6 +148,7 @@ export interface RealtimeVoiceConversationOptions {
   readonly canSend: () => boolean;
   readonly onState: (state: VoiceConversationState) => void;
   readonly onAcknowledged: () => void;
+  readonly onNamedTurnSettled?: () => void;
   readonly newOperationId: () => string;
   readonly record: RealtimeConversationRecord;
   readonly timeline?: RealtimeVoiceTimeline;
@@ -1274,6 +1275,7 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
       if (namedAgent && event.event.type !== "session.created") {
         if (event.event.type === "t3.named-interrupted") {
           pendingNamedInterrupts = Math.max(0, pendingNamedInterrupts - 1);
+          input.onNamedTurnSettled?.();
         }
         if (
           (event.event.type === "t3.named-run" || event.event.type === "t3.named-ack") &&
@@ -1282,6 +1284,8 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
           room?.unfenceOutput?.();
           if (event.event.type === "t3.named-ack") {
             input.onAcknowledged?.();
+          } else {
+            input.onNamedTurnSettled?.();
           }
         }
         return;

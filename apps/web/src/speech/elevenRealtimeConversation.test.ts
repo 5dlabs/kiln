@@ -1804,6 +1804,8 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
     NonNullable<Parameters<typeof openElevenRealtimeConversation>[0]["connectRoom"]>
   >(() => ({ disconnect, fenceOutput, unfenceOutput }));
   const onAcknowledged = vi.fn();
+  const onNamedTurnSettled = vi.fn();
+  const onReplySpeaking = vi.fn();
   const conversation = openElevenRealtimeConversation({
     url: "wss://t3.invalid/ws/voice-realtime",
     threadId,
@@ -1812,6 +1814,8 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
     onState,
     onDiagnostic: diagnostic,
     onAcknowledged,
+    onNamedTurnSettled,
+    onReplySpeaking,
     playback: {
       enqueue: vi.fn(),
       clear: vi.fn(() => 0),
@@ -1863,10 +1867,18 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
     control.receive({ type: "provider-event", event: { type: "t3.named-run" } });
     expect(unfenceOutput).not.toHaveBeenCalled();
     expect(onAcknowledged).not.toHaveBeenCalled();
+    expect(onNamedTurnSettled).not.toHaveBeenCalled();
     control.receive({ type: "provider-event", event: { type: "t3.named-interrupted" } });
+    expect(onNamedTurnSettled).toHaveBeenCalledTimes(1);
     control.receive({ type: "provider-event", event: { type: "t3.named-ack" } });
     expect(unfenceOutput).toHaveBeenCalledOnce();
     expect(onAcknowledged).toHaveBeenCalledOnce();
+    expect(onNamedTurnSettled).toHaveBeenCalledTimes(1);
+    control.receive({ type: "provider-event", event: { type: "t3.named-run" } });
+    expect(unfenceOutput).toHaveBeenCalledTimes(2);
+    expect(onNamedTurnSettled).toHaveBeenCalledTimes(2);
+    connectRoom.mock.calls[0]![0].onReplySpeaking?.(true);
+    expect(onReplySpeaking).toHaveBeenCalledWith(true);
     connectRoom.mock.calls[0]![0].onReconnecting?.();
     expect(control.readyState).toBe(3);
     expect(createSocket).toHaveBeenCalledOnce();

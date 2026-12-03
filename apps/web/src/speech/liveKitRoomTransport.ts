@@ -23,6 +23,7 @@ export interface ConnectLiveKitRoomInput {
   readonly onReconnecting?: () => void;
   readonly onReconnected?: () => void;
   readonly onAudioPlaying?: () => void;
+  readonly onReplySpeaking?: (speaking: boolean) => void;
   readonly onError: (message: string) => void;
   readonly onAutoplayBlocked?: () => void;
 }
@@ -37,8 +38,15 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
   let outputFenced = false;
   let micMuted = false;
   let speakerMuted = false;
+  let replySpeaking = false;
   let publishedTrack: MediaStreamTrack | undefined;
   const attached = new Set<{ track: RemoteAudioTrack; element: HTMLMediaElement }>();
+
+  const setReplySpeaking = (speaking: boolean) => {
+    if (replySpeaking === speaking) return;
+    replySpeaking = speaking;
+    input.onReplySpeaking?.(speaking);
+  };
 
   const applyOutputFence = (element: HTMLMediaElement) => {
     element.muted = outputFenced || speakerMuted;
@@ -59,6 +67,7 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
 
   const fenceOutput = () => {
     outputFenced = true;
+    setReplySpeaking(false);
     for (const entry of attached) {
       applyOutputFence(entry.element);
     }
@@ -103,6 +112,7 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
     if (closed) return;
     closed = true;
     outputFenced = true;
+    setReplySpeaking(false);
     detachAll();
     if (publishedTrack) {
       publishedTrack.stop();
@@ -176,7 +186,30 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
         attached.delete(entry);
       }
     }
+    if (attached.size === 0) {
+      setReplySpeaking(false);
+    }
   });
+
+  if (input.onReplySpeaking) {
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      setReplySpeaking(
+        !closed &&
+          !outputFenced &&
+          attached.size > 0 &&
+          speakers.some(
+            (speaker) =>
+              speaker !== room.localParticipant &&
+              [...speaker.audioTrackPublications.values()].some(
+                (publication) =>
+                  publication.trackName === input.outputTrack &&
+                  publication.track !== undefined &&
+                  [...attached].some((entry) => entry.track === publication.track),
+              ),
+          ),
+      );
+    });
+  }
 
   room.on(RoomEvent.Reconnecting, () => input.onReconnecting?.());
   room.on(RoomEvent.Reconnected, () => input.onReconnected?.());

@@ -65,6 +65,8 @@ export interface VoiceConversationSnapshot extends VoiceConversationState {
   readonly environmentId: EnvironmentId;
   /** The last turn was handed to the voice thread and nothing has answered yet. */
   readonly acknowledged: boolean;
+  /** True while the remote LiveKit Named Talk agent track is actively speaking. */
+  readonly replySpeaking?: boolean;
   readonly micMuted?: boolean;
   readonly speakerMuted?: boolean;
   readonly attemptId?: string;
@@ -408,6 +410,7 @@ export async function startVoiceConversation(input: {
   let sinkController: { readonly setSpeakerMuted: (muted: boolean) => void } | undefined;
   let micMuted = false;
   let speakerMuted = false;
+  let namedReplySpeaking = false;
   let transcriptEntries: Array<VoiceTranscriptEntry> = [];
   let lastFinalHeard = "";
   let activeAssistantEntryId: string | null = null;
@@ -450,6 +453,7 @@ export async function startVoiceConversation(input: {
     stopped = true;
     activeRoom = undefined;
     sinkController = undefined;
+    namedReplySpeaking = false;
     if (wasActive) {
       liveInputLevel = 0;
       liveOutputLevel = 0;
@@ -551,6 +555,7 @@ export async function startVoiceConversation(input: {
       sinkController?.setSpeakerMuted(muted);
       activeRoom?.setSpeakerMuted?.(muted);
       if (muted) liveOutputLevel = 0;
+      else if (namedReplySpeaking) liveOutputLevel = 0.45;
       if (snapshot && isCurrent()) publish({ ...snapshot, speakerMuted });
     },
     setGeminiVoice: (voice: GeminiLiveVoiceSetting) => {
@@ -732,7 +737,7 @@ export async function startVoiceConversation(input: {
           }
         }
       } else {
-        liveOutputLevel = 0;
+        liveOutputLevel = namedReplySpeaking && !speakerMuted ? 0.45 : 0;
         if (activeAssistantEntryId !== null) {
           const finalId = activeAssistantEntryId;
           activeAssistantEntryId = null;
@@ -757,6 +762,7 @@ export async function startVoiceConversation(input: {
       },
       onState: (state) => {
         if (state.phase === "ended" || state.phase === "failed") {
+          namedReplySpeaking = false;
           node.disconnect();
           node.port.close();
         }
@@ -767,6 +773,7 @@ export async function startVoiceConversation(input: {
           ...state,
           environmentId: input.environmentId,
           acknowledged: answered ? false : (snapshot?.acknowledged ?? false),
+          ...(namedReplySpeaking ? { replySpeaking: true } : {}),
           micMuted,
           speakerMuted,
           transcript: transcriptEntries,
@@ -794,6 +801,16 @@ export async function startVoiceConversation(input: {
           if (!isCurrent()) return;
           realtimeDiagnostic = diagnostic;
           if (snapshot) publish({ ...snapshot, realtimeDiagnostic });
+        },
+        onNamedTurnSettled: () => {
+          if (!isCurrent()) return;
+          if (snapshot?.acknowledged) publish({ ...snapshot, acknowledged: false });
+        },
+        onReplySpeaking: (speaking) => {
+          if (!isCurrent() || namedReplySpeaking === speaking) return;
+          namedReplySpeaking = speaking;
+          liveOutputLevel = speaking && !speakerMuted ? 0.45 : 0;
+          if (snapshot) publish({ ...snapshot, replySpeaking: speaking });
         },
         microphoneStream: stream,
         onRoomConnection: (room) => {

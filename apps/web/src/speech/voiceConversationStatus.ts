@@ -32,6 +32,7 @@ export function voiceConversationStatus(
       tone: snapshot.speaking.priority === "question" ? "attention" : "live",
       detail: snapshot.speaking.text,
     };
+  if (snapshot.replySpeaking) return { label: "Speaking", tone: "live", detail: "" };
   if (snapshot.acknowledged) return { label: "Heard you", tone: "live", detail: snapshot.heard };
   const waiting =
     snapshot.queued > 0

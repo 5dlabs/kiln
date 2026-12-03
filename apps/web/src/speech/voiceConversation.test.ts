@@ -11,6 +11,8 @@ type CapturedSession = {
   readonly attemptId: string | undefined;
   readonly onState: (state: VoiceConversationState) => void;
   readonly onAcknowledged: () => void;
+  readonly onNamedTurnSettled: () => void;
+  readonly onReplySpeaking: (speaking: boolean) => void;
   readonly onDiagnostic: (diagnostic: {
     readonly attemptId: string;
     readonly stage?: "control" | "named-dispatch";
@@ -50,6 +52,8 @@ vi.mock("./elevenRealtimeConversation", () => ({
     readonly attemptId?: string;
     readonly onState: (state: VoiceConversationState) => void;
     readonly onAcknowledged: () => void;
+    readonly onNamedTurnSettled?: () => void;
+    readonly onReplySpeaking?: (speaking: boolean) => void;
     readonly onDiagnostic?: CapturedSession["onDiagnostic"];
     readonly onTarget?: CapturedSession["onTarget"];
     readonly onTransport?: CapturedSession["onTransport"];
@@ -64,6 +68,8 @@ vi.mock("./elevenRealtimeConversation", () => ({
       attemptId: input.attemptId,
       onState: input.onState,
       onAcknowledged: input.onAcknowledged,
+      onNamedTurnSettled: input.onNamedTurnSettled ?? (() => undefined),
+      onReplySpeaking: input.onReplySpeaking ?? (() => undefined),
       onDiagnostic: input.onDiagnostic ?? (() => undefined),
       onTarget: input.onTarget ?? (() => undefined),
       onTransport: input.onTransport ?? (() => undefined),
@@ -87,6 +93,7 @@ vi.mock("./elevenRealtimeConversation", () => ({
   },
 }));
 
+import { mapSnapshotToVoiceAgentStatus } from "../components/superbot/superbotSurfaceStore";
 import {
   getVoiceConversationLevels,
   getVoiceConversationSnapshot,
@@ -338,5 +345,50 @@ describe("voiceConversation reconnect and stale first-session isolation", () => 
     expect(createdGainNodes[0]?.gain.value).toBe(1);
     expect(roomSpeakerMuted).toHaveBeenLastCalledWith(false);
     expect(session.stopCalls).toBe(0);
+  });
+
+  it("clears Thinking when a Named Talk turn settles and tracks LiveKit remote speaking state", async () => {
+    const environmentId = EnvironmentId.make("env-named-lifecycle");
+    const superbotThreadId = ThreadId.make("thread-superbot-named");
+    const prepared = {} as PreparedConnection;
+
+    await startVoiceConversation({
+      prepared,
+      environmentId,
+      grantId: "grant-named-lifecycle",
+      microphoneId: "",
+      realtimeThreadId: superbotThreadId,
+      requireNamedAgent: true,
+    });
+    const session = captured[0]!;
+    session.onState({
+      ...INITIAL_VOICE_CONVERSATION_STATE,
+      phase: "live",
+    });
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("listening");
+
+    // Server accepted the user turn -> Thinking
+    session.onAcknowledged();
+    expect(getVoiceConversationSnapshot()?.acknowledged).toBe(true);
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("thinking");
+
+    // Gemini Live speaks a short plan/progress update while T3 is still working -> Speaking, then back to Thinking
+    session.onReplySpeaking(true);
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("speaking");
+    expect(getVoiceConversationLevels().outputLevel).toBeGreaterThan(0);
+    session.onReplySpeaking(false);
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("thinking");
+    expect(getVoiceConversationLevels().outputLevel).toBe(0);
+
+    // T3 turn settles (t3.named-run / t3.named-interrupted) -> acknowledged clears so UI returns to Listening
+    session.onNamedTurnSettled();
+    expect(getVoiceConversationSnapshot()?.acknowledged).toBe(false);
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("listening");
+
+    // Final audio plays -> Speaking -> settles cleanly back to Listening
+    session.onReplySpeaking(true);
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("speaking");
+    session.onReplySpeaking(false);
+    expect(mapSnapshotToVoiceAgentStatus(getVoiceConversationSnapshot())).toBe("listening");
   });
 });

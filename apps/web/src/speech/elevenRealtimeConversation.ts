@@ -39,6 +39,8 @@ export function openElevenRealtimeConversation(input: {
   readonly canSend: () => boolean;
   readonly onState: (state: VoiceConversationState) => void;
   readonly onAcknowledged: () => void;
+  readonly onNamedTurnSettled?: () => void;
+  readonly onReplySpeaking?: (speaking: boolean) => void;
   readonly newOperationId: () => string;
   readonly record: RealtimeConversationRecord;
   readonly timeline?: RealtimeVoiceTimeline;
@@ -46,7 +48,14 @@ export function openElevenRealtimeConversation(input: {
   readonly createSocket?: (url: string, protocols?: string[]) => WebSocket;
   readonly connectRoom?: typeof connectLiveKitRoom;
 }): RealtimeVoiceConversation {
-  const { microphoneStream, createSocket, connectRoom, onRoomConnection, ...shared } = input;
+  const {
+    microphoneStream,
+    createSocket,
+    connectRoom,
+    onRoomConnection,
+    onReplySpeaking,
+    ...shared
+  } = input;
   return openRealtimeVoiceConversation({
     ...shared,
     ...(createSocket
@@ -63,6 +72,7 @@ export function openElevenRealtimeConversation(input: {
       const connector = connectRoom ?? connectLiveKitRoom;
       const connection = connector({
         ...roomInput,
+        ...(onReplySpeaking ? { onReplySpeaking } : {}),
         microphoneStream: microphoneStream as MediaStream,
       });
       onRoomConnection?.(connection);

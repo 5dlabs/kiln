@@ -243,7 +243,7 @@ export function mapSnapshotToVoiceAgentStatus(
   if (snapshot.phase === "connecting") return "connecting";
   if (snapshot.phase === "failed") return "error";
   if (snapshot.phase === "ended") return "ended";
-  if (snapshot.speaking !== null) return "speaking";
+  if (snapshot.speaking !== null || snapshot.replySpeaking) return "speaking";
   if (snapshot.acknowledged && !snapshot.userSpeaking) return "thinking";
   return "listening";
 }
