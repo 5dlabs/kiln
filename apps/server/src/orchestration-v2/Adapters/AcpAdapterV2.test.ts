@@ -531,7 +531,6 @@ const makePromptInactivityHarness = Effect.fnUntraced(function* (input: {
     flavor: {
       driver: ACP_TEST_DRIVER,
       capabilities: AcpProviderCapabilitiesV2,
-      promptInactivityTimeout: "15 minutes",
       makeRuntime: makeMockRuntime({
         childProcessSpawner,
         mockAgentPath: yield* path.fromFileUrl(
@@ -4054,6 +4053,7 @@ describe("AcpAdapterV2", () => {
       const [silent, next] = yield* harness.terminals(2);
       assert.equal(silent?.status, "failed");
       assert.include(silent?.failure?.message, "15 minutes");
+      assert.equal(silent?.failure?.code, "t3_provider_stall");
       assert.equal(next?.status, "completed");
       assert.lengthOf(harness.natives, 2);
     }).pipe(Effect.provide(layerTest), Effect.scoped),

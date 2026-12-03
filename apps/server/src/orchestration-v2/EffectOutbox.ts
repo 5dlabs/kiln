@@ -35,6 +35,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
+    reason: Schema.optional(Schema.Literal("t3_provider_stall")),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),

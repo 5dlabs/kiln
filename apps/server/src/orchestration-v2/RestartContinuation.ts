@@ -22,6 +22,7 @@ import {
   cancelledTurnItemWork,
   continuationFailedBeforePrompt,
   isAwaitedWork,
+  isCurrentProviderInactivityRetry,
   isRestartContinuationSource,
   cancelledBeforeStart,
   isRestartNoteSource,
@@ -183,7 +184,12 @@ export function restartContinuationRun(
 }
 
 export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
-  function* (input: { readonly threadId: ThreadId; readonly sourceRunId: RunId }) {
+  function* (input: {
+    readonly threadId: ThreadId;
+    readonly sourceRunId: RunId;
+    readonly reason?: "t3_provider_stall" | undefined;
+  }) {
+    const isInactivityRetry = input.reason === "t3_provider_stall";
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
@@ -192,7 +198,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
+      {
+        messageIds: [messageId],
+        turnItemTypes: isInactivityRetry ? ["secret_request", "error"] : ["secret_request"],
+      },
     );
     if (
       !resolveProjectSettings(enabled, projection.thread.projectId).settings
@@ -203,15 +212,15 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (
       !source ||
-      !(
-        isRestartContinuationSource(source, projection.providerTurns) ||
-        continuationFailedBeforePrompt(source, projection.providerTurns)
-      ) ||
+      !(isInactivityRetry
+        ? isCurrentProviderInactivityRetry(source, projection)
+        : isRestartContinuationSource(source, projection.providerTurns) ||
+          continuationFailedBeforePrompt(source, projection.providerTurns)) ||
       restartContinuationBlocked(
         projection,
         source,
         yield* DateTime.now,
-        isRestartNoteSource(source, projection.providerTurns),
+        isInactivityRetry || isRestartNoteSource(source, projection.providerTurns),
       )
     )
       return;
@@ -317,7 +326,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           outcome: "updated",
           summary: note.settled
             ? "T3 Code restarted and stopped background work"
-            : "T3 Code restarted and resumed this turn",
+            : isInactivityRetry
+              ? "T3 Code retried this turn after the provider stopped responding"
+              : "T3 Code restarted and resumed this turn",
           detail: text,
         },
         attachments: [],
