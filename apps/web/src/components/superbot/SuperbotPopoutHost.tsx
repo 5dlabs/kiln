@@ -38,7 +38,7 @@ import {
   syncRealtimeVoiceModelSelection,
   useVoiceConversation,
 } from "../../speech/voiceConversation";
-import { useThreadProjection } from "../../state/entities";
+import { useThreadProjection, useVisibleThreadShells } from "../../state/entities";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadEnvironment } from "../../state/threads";
@@ -372,10 +372,13 @@ function SuperbotPopoutContent({
   });
   const selectedTask = useSelectedSuperbotTask();
   const appearance = useSuperbotAppearance();
-  const superbotThreadIdsByProject = useEnvironmentSettings(
-    activeEnvironmentId,
-    (settings) => settings.superbotThreadIdsByProject,
-  );
+  const settingsForScope = useEnvironmentSettings(activeEnvironmentId, (settings) => ({
+    superbotThreadId: settings.superbotThreadId,
+    voiceRouterThreadId: settings.voiceRouterThreadId,
+    superbotThreadIdsByProject: settings.superbotThreadIdsByProject,
+  }));
+  const superbotThreadIdsByProject = settingsForScope.superbotThreadIdsByProject;
+  const visibleThreadsForScope = useVisibleThreadShells(activeEnvironmentId);
   const projectScopeStorageKey =
     activeEnvironmentId !== null ? `t3:superbot:projectScope:${activeEnvironmentId}` : null;
   const [preferredProjectScope, setPreferredProjectScope] = useState<ProjectId | "all" | null>(
@@ -398,19 +401,28 @@ function SuperbotPopoutContent({
     }
     return null;
   })();
-  const liveVoiceTargetProjectId: ProjectId | null =
-    snapshot && (snapshot.phase === "live" || snapshot.phase === "connecting")
-      ? voiceTargetProjectId
-      : null;
   const selectedTaskConfiguredProjectId: ProjectId | null =
     selectedTask?.projectId && superbotThreadIdsByProject?.[selectedTask.projectId]
       ? selectedTask.projectId
       : null;
+  const fallbackActiveProjectId: ProjectId | null = (() => {
+    if (!superbotThreadIdsByProject) return null;
+    const activeIds = new Set(visibleThreadsForScope.map((thread) => thread.id));
+    const legacyGlobalId =
+      settingsForScope.superbotThreadId ?? settingsForScope.voiceRouterThreadId ?? null;
+    if (legacyGlobalId !== null && activeIds.has(legacyGlobalId)) return null;
+    for (const [projectId, threadId] of Object.entries(superbotThreadIdsByProject)) {
+      if (activeIds.has(threadId)) return projectId as ProjectId;
+    }
+    return null;
+  })();
   const effectiveProjectId: ProjectId | null =
-    liveVoiceTargetProjectId ??
-    (preferredProjectScope === "all"
+    preferredProjectScope === "all"
       ? null
-      : (preferredProjectScope ?? selectedTaskConfiguredProjectId));
+      : (preferredProjectScope ??
+        voiceTargetProjectId ??
+        selectedTaskConfiguredProjectId ??
+        fallbackActiveProjectId);
   const [sendError, setSendError] = useState<string | null>(null);
   const [selectedModelOverride, setSelectedModelOverride] = useState<ModelSelection | null>(null);
   const [pendingGeminiVoice, setPendingGeminiVoice] = useState<{

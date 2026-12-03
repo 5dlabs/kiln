@@ -33,6 +33,28 @@ export function projectSuperbotThreadTitle(projectTitle: string): string {
   return trimmed.length > 0 ? `Superbot · ${trimmed}` : "Superbot";
 }
 
+function preferredSuperbotModelSelection(
+  providers: ReadonlyArray<ServerProvider>,
+): ModelSelection | null {
+  for (const provider of providers) {
+    if (!provider.enabled || provider.status === "disabled" || provider.models.length === 0) {
+      continue;
+    }
+    if (provider.kind !== "antigravity") continue;
+    const neon =
+      provider.models.find((candidate) => candidate.slug === "gemini-4-neon") ??
+      provider.models.find((candidate) => candidate.isDefault) ??
+      provider.models[0];
+    if (neon) {
+      return {
+        instanceId: provider.instanceId,
+        model: neon.slug,
+      };
+    }
+  }
+  return null;
+}
+
 function fallbackProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
 ): ModelSelection | null {
@@ -96,6 +118,7 @@ const make = Effect.gen(function* () {
 
       const providers = yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []));
       const modelSelection =
+        preferredSuperbotModelSelection(providers) ??
         input.defaultModelSelection ??
         current.defaultModelSelection ??
         current.fallbackModelSelection ??

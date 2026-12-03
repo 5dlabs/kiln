@@ -51,6 +51,10 @@ it("gives the durable Superbot thread routing rules and prohibits legacy voice_s
   expect(superbotRealtime.text).toContain("Gemini Live");
   expect(superbotRealtime.text).toContain("Superbot starting.");
   expect(superbotRealtime.text).toContain("Superbot ending.");
+  expect(superbotRealtime.text).toContain("claude-opus-5-5");
+  expect(superbotRealtime.text).toContain("gemini-4-neon");
+  expect(superbotRealtime.text).toContain("run_workflow");
+  expect(superbotRealtime.text).toContain("multiple subagents per thread");
   expect(superbotRealtime.text).toContain("`t3_thread_send`");
   expect(superbotRealtime.text).toContain("mode: 'queue'");
   expect(superbotRealtime.text).toContain("`t3_thread_launch`");
