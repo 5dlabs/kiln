@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationV2ShellSnapshot,
+  type ProjectId,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -35,20 +36,22 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
+  collectConfiguredSuperbotThreadIds,
   readCachedSuperbotThreadId,
   resolveSuperbotConversationThreadId,
   SUPERBOT_THREAD_STORAGE_PREFIX,
+  superbotThreadScopeKey,
 } from "./superbotTaskContext";
 
 export { readCachedSuperbotThreadId, SUPERBOT_THREAD_STORAGE_PREFIX };
 
-const provisioningByEnv = new Map<EnvironmentId, Promise<ThreadId | null>>();
+const provisioningByScope = new Map<string, Promise<ThreadId | null>>();
 let provisionedSnapshot: Readonly<Record<string, ThreadId>> = {};
 const provisionedListeners = new Set<() => void>();
 
-function setProvisionedSuperbotThreadId(environmentId: EnvironmentId, threadId: ThreadId): void {
-  if (provisionedSnapshot[environmentId] === threadId) return;
-  provisionedSnapshot = { ...provisionedSnapshot, [environmentId]: threadId };
+function setProvisionedSuperbotThreadId(scopeKey: string, threadId: ThreadId): void {
+  if (provisionedSnapshot[scopeKey] === threadId) return;
+  provisionedSnapshot = { ...provisionedSnapshot, [scopeKey]: threadId };
   for (const listener of provisionedListeners) listener();
 }
 
@@ -64,17 +67,22 @@ function getProvisionedSnapshot(): Readonly<Record<string, ThreadId>> {
 }
 
 export function resetProvisionedSuperbotThreadsForTests(): void {
-  provisioningByEnv.clear();
+  provisioningByScope.clear();
   if (Object.keys(provisionedSnapshot).length === 0) return;
   provisionedSnapshot = {};
   for (const listener of provisionedListeners) listener();
 }
 
-export function writeCachedSuperbotThreadId(environmentId: EnvironmentId, threadId: ThreadId): void {
-  setProvisionedSuperbotThreadId(environmentId, threadId);
+export function writeCachedSuperbotThreadId(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  projectId?: ProjectId | null | undefined,
+): void {
+  const scopeKey = superbotThreadScopeKey(environmentId, projectId);
+  setProvisionedSuperbotThreadId(scopeKey, threadId);
   if (typeof window === "undefined") return;
   try {
-    window.localStorage?.setItem(`${SUPERBOT_THREAD_STORAGE_PREFIX}${environmentId}`, threadId);
+    window.localStorage?.setItem(`${SUPERBOT_THREAD_STORAGE_PREFIX}${scopeKey}`, threadId);
   } catch {
     // Ignore restricted storage contexts.
   }
@@ -89,10 +97,11 @@ const EMPTY_SNAPSHOT_ATOM = Atom.make<OrchestrationV2ShellSnapshot | null>(null)
 
 export function useSuperbotThread(input: {
   readonly environmentId: EnvironmentId | null;
+  readonly projectId?: ProjectId | null | undefined;
   readonly selectedModelOverride?: ModelSelection | null | undefined;
   readonly onError?: ((message: string) => void) | undefined;
 }) {
-  const { environmentId, selectedModelOverride = null, onError } = input;
+  const { environmentId, projectId = null, selectedModelOverride = null, onError } = input;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
@@ -148,18 +157,40 @@ export function useSuperbotThread(input: {
     (shellSnapshot?.archivedThreads ?? []).map((thread) => thread.id),
   );
 
-  // One stable, identifiable T3/SQLite Super Thread independent of both the picked task
-  // and whichever regular task thread is currently open in the main workspace.
+  // Resolve the active project scope: explicit `projectId`, or auto-bind to a single project
+  // when that project already has a dedicated per-project Superbot thread configured.
+  const singleProjectId =
+    shellSnapshot?.projects.length === 1 ? (shellSnapshot.projects[0]?.id ?? null) : null;
+  const scopedProjectId: ProjectId | null =
+    projectId !== null
+      ? projectId
+      : singleProjectId !== null &&
+          serverSettings?.superbotThreadIdsByProject?.[singleProjectId] !== undefined
+        ? singleProjectId
+        : null;
+  const scopeKey =
+    environmentId === null ? null : superbotThreadScopeKey(environmentId, scopedProjectId);
   const cachedSuperbotThreadId =
-    environmentId === null
+    environmentId === null || scopeKey === null
       ? null
-      : (readCachedSuperbotThreadId(environmentId) ?? provisionedByEnv[environmentId] ?? null);
+      : (readCachedSuperbotThreadId(environmentId, scopedProjectId) ??
+        provisionedByEnv[scopeKey] ??
+        null);
   const conversationThreadId = resolveSuperbotConversationThreadId({
+    projectId: scopedProjectId,
+    superbotThreadIdsByProject: serverSettings?.superbotThreadIdsByProject,
     superbotThreadId: serverSettings?.superbotThreadId,
     provisionedThreadId: cachedSuperbotThreadId,
     voiceRouterThreadId: serverSettings?.voiceRouterThreadId,
     unavailableThreadIds: archivedThreadIds,
   });
+  const configuredSuperbotThreadIds = new Set<ThreadId>(
+    collectConfiguredSuperbotThreadIds(serverSettings),
+  );
+  if (conversationThreadId !== null) configuredSuperbotThreadIds.add(conversationThreadId);
+  for (const threadId of Object.values(provisionedByEnv)) {
+    configuredSuperbotThreadIds.add(threadId);
+  }
   const conversationThreadRef =
     environmentId !== null && conversationThreadId !== null
       ? { environmentId, threadId: conversationThreadId }
@@ -170,7 +201,7 @@ export function useSuperbotThread(input: {
       ? undefined
       : activeThreads.find((thread) => thread.id === conversationThreadId);
 
-  const fallbackProjectId = shellSnapshot?.projects[0]?.id ?? null;
+  const fallbackProjectId = scopedProjectId ?? shellSnapshot?.projects[0]?.id ?? null;
   const resolvedDefaultModelSelection =
     serverSettings?.defaultModelSelection ??
     serverSettings?.fallbackModelSelection ??
@@ -185,18 +216,20 @@ export function useSuperbotThread(input: {
 
   const ensureSuperbotThread = async (): Promise<ThreadId | null> => {
     if (conversationThreadId !== null) return conversationThreadId;
-    if (environmentId === null || !canOperate || serverSettings === null) {
+    if (environmentId === null || scopeKey === null || !canOperate || serverSettings === null) {
       onError?.("Connect to an environment before starting a Superbot conversation.");
       return null;
     }
 
-    const existingPromise = provisioningByEnv.get(environmentId);
+    const existingPromise = provisioningByScope.get(scopeKey);
     if (existingPromise) return existingPromise;
 
     const envId = environmentId;
+    const targetProjectId = scopedProjectId;
+    const key = scopeKey;
     const promise = (async (): Promise<ThreadId | null> => {
       try {
-        let hostProjectId = shellSnapshot?.projects[0]?.id ?? null;
+        let hostProjectId = targetProjectId ?? shellSnapshot?.projects[0]?.id ?? null;
         if (hostProjectId === null) {
           const scratchResult = await openScratchProject({ environmentId: envId, input: {} });
           if (AsyncResult.isSuccess(scratchResult)) {
@@ -218,13 +251,22 @@ export function useSuperbotThread(input: {
           onError?.("Configure a default model before starting a Superbot conversation.");
           return null;
         }
+        const projectTitle =
+          targetProjectId !== null
+            ? (shellSnapshot?.projects.find((project) => project.id === targetProjectId)?.title ??
+              "")
+            : "";
+        const threadTitle =
+          targetProjectId !== null && projectTitle.trim().length > 0
+            ? `Superbot · ${projectTitle.trim()}`
+            : "Superbot";
         const createdThreadId = ThreadId.make(randomUUID());
         const createResult = await createThread({
           environmentId: envId,
           input: {
             threadId: createdThreadId,
             projectId: hostProjectId,
-            title: "Superbot",
+            title: threadTitle,
             modelSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
@@ -241,17 +283,23 @@ export function useSuperbotThread(input: {
           );
           return null;
         }
-        writeCachedSuperbotThreadId(envId, createdThreadId);
+        writeCachedSuperbotThreadId(envId, createdThreadId, targetProjectId);
         if (canWriteSettings) {
-          void updateEnvironmentSettings({ superbotThreadId: createdThreadId });
+          await Promise.resolve(
+            targetProjectId !== null
+              ? updateEnvironmentSettings({
+                  superbotThreadIdsByProject: { [targetProjectId]: createdThreadId },
+                })
+              : updateEnvironmentSettings({ superbotThreadId: createdThreadId }),
+          );
         }
         return createdThreadId;
       } finally {
-        provisioningByEnv.delete(envId);
+        provisioningByScope.delete(key);
       }
     })();
 
-    provisioningByEnv.set(envId, promise);
+    provisioningByScope.set(key, promise);
     return promise;
   };
 
@@ -259,13 +307,13 @@ export function useSuperbotThread(input: {
     if (conversationThreadId !== null) {
       return { ok: true, threadId: conversationThreadId };
     }
-    if (environmentId === null || !canOperate || serverSettings === null) {
+    if (environmentId === null || scopeKey === null || !canOperate || serverSettings === null) {
       return {
         ok: false,
         message: "Connect to an environment before starting a Superbot conversation.",
       };
     }
-    const existingPromise = provisioningByEnv.get(environmentId);
+    const existingPromise = provisioningByScope.get(scopeKey);
     if (existingPromise) {
       const resolved = await existingPromise;
       return resolved !== null
@@ -337,9 +385,7 @@ export function useSuperbotThread(input: {
       ...(useRealtime && provisionalThreadId !== null
         ? {
             realtimeThreadId: provisionalThreadId,
-            ...(effectiveModelSelection
-              ? { realtimeModelSelection: effectiveModelSelection }
-              : {}),
+            ...(effectiveModelSelection ? { realtimeModelSelection: effectiveModelSelection } : {}),
             ...(effectiveNamedTalk ? { requireNamedAgent: true } : {}),
             ...(targetThreadId === null
               ? { ensureRealtimeThread: ensureRealtimeSuperbotThread }
@@ -367,6 +413,8 @@ export function useSuperbotThread(input: {
     namedTalkSupported,
     activeThreads,
     archivedThreadIds,
+    configuredSuperbotThreadIds,
+    scopedProjectId,
     conversationThreadId,
     conversationProjection,
     conversationShell,

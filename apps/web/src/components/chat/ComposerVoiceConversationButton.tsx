@@ -66,6 +66,10 @@ export function ComposerVoiceConversationButton(props: {
     environmentId,
     (settings) => settings.superbotThreadId,
   );
+  const superbotThreadIdsByProject = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.superbotThreadIdsByProject,
+  );
   const voiceThreadId = useEnvironmentSettings(
     environmentId,
     (settings) => settings.voiceRouterThreadId,
@@ -76,7 +80,18 @@ export function ComposerVoiceConversationButton(props: {
   const grant = useVoiceConversationGrant();
   const microphoneId = useClientSettings().voiceMicrophone;
   const conversation = useVoiceConversation();
-  const superbot = useSuperbotThread({ environmentId });
+  const initialSuperbot = useSuperbotThread({ environmentId });
+  const currentChatProjectId =
+    props.threadId !== undefined
+      ? (initialSuperbot.activeThreads.find((thread) => thread.id === props.threadId)?.projectId ??
+        null)
+      : null;
+  const scopedProjectId =
+    currentChatProjectId !== null &&
+    superbotThreadIdsByProject?.[currentChatProjectId] !== undefined
+      ? currentChatProjectId
+      : null;
+  const superbot = useSuperbotThread({ environmentId, projectId: scopedProjectId });
   if (!supported) return null;
 
   const running = conversation?.phase === "connecting" || conversation?.phase === "live";
@@ -155,7 +170,12 @@ export function ComposerVoiceConversationButton(props: {
                 const launchContextThread = superbot.activeThreads.find(
                   (thread) =>
                     thread.id === props.threadId &&
-                    isEligibleSuperbotTaskThread(thread, environmentId, durableSuperbotThreadId),
+                    isEligibleSuperbotTaskThread(
+                      thread,
+                      environmentId,
+                      durableSuperbotThreadId,
+                      superbot.configuredSuperbotThreadIds,
+                    ),
                 );
                 if (launchContextThread) {
                   selectSuperbotTask({

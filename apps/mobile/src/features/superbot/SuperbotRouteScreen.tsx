@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -104,6 +105,7 @@ export function SuperbotRouteScreen() {
   const threads = useThreadShells();
   const serverConfigs = useServerConfigs();
   const [watchedKey, setWatchedKey] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
   const [activeTab, setActiveTab] = useState<SuperbotPaneTab>("superbot");
 
   const environmentLabelById = useMemo(() => {
@@ -114,13 +116,40 @@ export function SuperbotRouteScreen() {
     return map;
   }, [presentationById]);
 
-  const { superbotThread, watchableThreads } = useMemo(
+  const effectiveProjectId = useMemo(() => {
+    if (
+      selectedProjectId !== null &&
+      projects.some((project) => project.id === selectedProjectId)
+    ) {
+      return selectedProjectId;
+    }
+    if (projects.length === 1) {
+      const onlyProject = projects[0]!;
+      const hasPerProject =
+        serverConfigs.get(onlyProject.environmentId)?.settings.superbotThreadIdsByProject?.[
+          onlyProject.id
+        ] !== undefined;
+      if (hasPerProject) return onlyProject.id;
+    }
+    return null;
+  }, [projects, selectedProjectId, serverConfigs]);
+
+  const { superbotThread, watchableThreads: allWatchableThreads } = useMemo(
     () =>
       resolveDedicatedSuperbotOwner({
         threads,
         serverConfigs,
+        projectId: effectiveProjectId,
       }),
-    [threads, serverConfigs],
+    [threads, serverConfigs, effectiveProjectId],
+  );
+
+  const watchableThreads = useMemo(
+    () =>
+      effectiveProjectId === null
+        ? allWatchableThreads
+        : allWatchableThreads.filter((thread) => thread.projectId === effectiveProjectId),
+    [allWatchableThreads, effectiveProjectId],
   );
 
   const watchedThread =
@@ -144,6 +173,49 @@ export function SuperbotRouteScreen() {
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        {projects.length > 0 ? (
+          <View className="flex-row flex-wrap gap-2">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: effectiveProjectId === null }}
+              onPress={() => {
+                setSelectedProjectId(null);
+                setWatchedKey(null);
+              }}
+              className={`rounded-full border px-3 py-1 ${
+                effectiveProjectId === null
+                  ? "border-accent bg-accent/15"
+                  : "border-border-subtle bg-grouped-card"
+              }`}
+            >
+              <Text textRole="caption" className="font-t3-medium text-foreground">
+                All projects
+              </Text>
+            </Pressable>
+            {projects.map((project) => {
+              const selected = effectiveProjectId === project.id;
+              return (
+                <Pressable
+                  key={`${project.environmentId}:${project.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setSelectedProjectId(project.id);
+                    setWatchedKey(null);
+                  }}
+                  className={`rounded-full border px-3 py-1 ${
+                    selected ? "border-accent bg-accent/15" : "border-border-subtle bg-grouped-card"
+                  }`}
+                >
+                  <Text textRole="caption" className="font-t3-medium text-foreground">
+                    {project.title}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
         <SuperbotPaneTabs
           activeTab={activeTab}
           hasWatchedTask={watchedThread !== null}

@@ -1660,7 +1660,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
 
     // 3. Re-tapping while connecting focuses the existing popup without duplicate windows/sessions.
     const focusBeforeRetap = popups[0]!.focus.mock.calls.length;
-    await userEvent.click(screen.getByRole("button", { name: "Open Superbot" }));
+    await userEvent.click(screen.getByLabelText("Open Superbot"));
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(harnessState.startVoiceConversation).toHaveBeenCalledTimes(1);
     expect(harnessState.stopVoiceConversation).not.toHaveBeenCalled();
@@ -1716,7 +1716,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     });
     expect(harnessState.stopVoiceConversation).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByRole("button", { name: "Open Superbot" }));
+    await userEvent.click(screen.getByLabelText("Open Superbot"));
     expect(getSuperbotSurfaceSnapshot().surface).toBe("popout");
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(harnessState.startVoiceConversation).toHaveBeenCalledTimes(2);
@@ -2025,6 +2025,67 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     await vi.waitFor(() => {
       expect(updatesFeed.getAttribute("data-paused")).toBe("false");
       expect(updatesFeed.querySelectorAll('[data-slot="superbot-update-tile"]').length).toBe(2);
+    });
+  });
+
+  it("switches Superbot conversation and transcript cleanly when changing the active Project scope", async () => {
+    using _scope = scopedPopoutHostTest();
+
+    const projectAlpha = PROJECT_MONO;
+    const projectBeta = ProjectId.make("project:beta");
+    const superAlphaId = ThreadId.make("thread:superbot-alpha");
+    const superBetaId = ThreadId.make("thread:superbot-beta");
+
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      superbotThreadId: SUPERBOT_THREAD_ID,
+      superbotThreadIdsByProject: {
+        [projectAlpha]: superAlphaId,
+        [projectBeta]: superBetaId,
+      },
+    };
+    harnessState.serverSettings = settings;
+    harnessState.serverSettingsAtom = Atom.make<ServerSettings | null>(settings);
+    harnessState.snapshotAtom = Atom.make({
+      projects: [
+        { id: projectAlpha, title: "Alpha", workspaceRoot: "/tmp/alpha" },
+        { id: projectBeta, title: "Beta", workspaceRoot: "/tmp/beta" },
+      ],
+      archivedThreads: [],
+    });
+    harnessState.durableMessagesByThread.set(superAlphaId, [
+      { id: "a1", role: "assistant", text: "Alpha isolated Superbot reply", streaming: false },
+    ]);
+    harnessState.durableMessagesByThread.set(superBetaId, [
+      { id: "b1", role: "assistant", text: "Beta isolated Superbot reply", streaming: false },
+    ]);
+
+    popOutSuperbot();
+    await using screen = await render(<SuperbotPopoutHost />);
+
+    const selector = screen.container.querySelector<HTMLSelectElement>(
+      '[data-slot="superbot-project-selector"]',
+    )!;
+    await userEvent.selectOptions(selector, projectAlpha);
+    await vi.waitFor(() => {
+      expect(
+        screen.container
+          .querySelector('[data-slot="superbot-session-container"]')
+          ?.getAttribute("data-superbot-thread-id"),
+      ).toBe(superAlphaId);
+      expect(screen.container.textContent).toContain("Alpha isolated Superbot reply");
+      expect(screen.container.textContent).not.toContain("Beta isolated Superbot reply");
+    });
+
+    await userEvent.selectOptions(selector, projectBeta);
+    await vi.waitFor(() => {
+      expect(
+        screen.container
+          .querySelector('[data-slot="superbot-session-container"]')
+          ?.getAttribute("data-superbot-thread-id"),
+      ).toBe(superBetaId);
+      expect(screen.container.textContent).toContain("Beta isolated Superbot reply");
+      expect(screen.container.textContent).not.toContain("Alpha isolated Superbot reply");
     });
   });
 });

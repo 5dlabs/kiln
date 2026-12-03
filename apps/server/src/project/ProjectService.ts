@@ -510,7 +510,19 @@ export const make = Effect.gen(function* () {
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
     if (projectThreads.length > 0 && input.force !== true) {
-      return yield* new ProjectNotEmptyError({ projectId });
+      const configuredProjectSuperbotId = yield* serverSettings.getSettings.pipe(
+        Effect.map((current) => current.superbotThreadIdsByProject?.[projectId] ?? null),
+        Effect.orElseSucceed(() => null),
+      );
+      const hasUserThreads = projectThreads.some(
+        (thread) =>
+          thread.id !== configuredProjectSuperbotId ||
+          thread.latestRunId !== null ||
+          thread.latestVisibleMessage !== null,
+      );
+      if (hasUserThreads) {
+        return yield* new ProjectNotEmptyError({ projectId });
+      }
     }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
@@ -530,15 +542,20 @@ export const make = Effect.gen(function* () {
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
-    serverSettings.updateSettings({ projectSettingsOverrides: { [projectId]: null } }).pipe(
-      Effect.asVoid,
-      Effect.catchCause((cause) =>
-        Effect.logWarning(
-          `Failed to clear settings overrides for deleted project ${projectId}.`,
-          cause,
+    serverSettings
+      .updateSettings({
+        projectSettingsOverrides: { [projectId]: null },
+        superbotThreadIdsByProject: { [projectId]: null },
+      })
+      .pipe(
+        Effect.asVoid,
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            `Failed to clear settings overrides for deleted project ${projectId}.`,
+            cause,
+          ),
         ),
-      ),
-    );
+      );
 
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {

@@ -79,7 +79,15 @@ export function SidebarVoiceConversation() {
           <div className="min-w-0">
             <p className="truncate font-medium">Superbot popped out</p>
             <p className="truncate text-2xs text-muted-foreground">
-              {snapshot.micMuted ? "Mic muted" : status === "speaking" ? "Speaking" : "Mic live"}
+              {status === "connecting"
+                ? "Connecting…"
+                : status === "error"
+                  ? "Needs attention"
+                  : snapshot.micMuted
+                    ? "Mic muted"
+                    : status === "speaking"
+                      ? "Speaking"
+                      : "Mic live"}
             </p>
             <div className="mt-1 flex items-center">
               <VoiceAgentTransportBadge transport={transport} compact />

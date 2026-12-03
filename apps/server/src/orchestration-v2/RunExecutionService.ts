@@ -41,6 +41,7 @@ import * as Stream from "effect/Stream";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
+import { isConfiguredSuperbotThreadId } from "@t3tools/shared/superbotTaskPicker";
 import * as ServerSettings from "../serverSettings.ts";
 import { withVoiceRouterBrief } from "../voice/routerBrief.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -1866,9 +1867,9 @@ export const layer: Layer.Layer<
           key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
           text: entry.text,
         }));
-        const configuredSuperbotThreadId = yield* serverSettings.getSettings.pipe(
-          Effect.map((current) => current.superbotThreadId),
-          Effect.orElseSucceed(() => null),
+        const isSuperbotThread = yield* serverSettings.getSettings.pipe(
+          Effect.map((current) => isConfiguredSuperbotThreadId(current, input.run.threadId)),
+          Effect.orElseSucceed(() => false),
         );
         const turnInput = {
           appThread: input.appThread,
@@ -1888,9 +1889,7 @@ export const layer: Layer.Layer<
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
           message: withVoiceRouterBrief(input.message, {
-            isSuperbotThread:
-              configuredSuperbotThreadId !== null &&
-              input.run.threadId === configuredSuperbotThreadId,
+            isSuperbotThread,
           }),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,

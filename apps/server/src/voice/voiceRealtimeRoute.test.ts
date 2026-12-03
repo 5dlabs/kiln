@@ -5144,18 +5144,23 @@ it.live(
 );
 
 it.live(
-  "treats active supervised worker threads as busy so Named Talk defers idle timeout while spawned work is running",
+  "authorizes per-project Superbot threads, rejects regular task threads, and scopes supervised-worker isBusy checks to the active project",
   () =>
     Effect.gen(function* () {
+      const projectAlpha = ProjectId.make("project-alpha-busy");
+      const projectBeta = ProjectId.make("project-beta-busy");
       const primary = ThreadId.make("thread-superbot-busy-check");
+      const regularTask = ThreadId.make("thread-regular-alpha");
       const environmentId = EnvironmentId.make("env-busy-check");
       const model = { provider: "codex" as const, model: "gpt-5.4-mini" };
-      let workerActiveRunId: RunId | null = RunId.make("run-worker-1");
+      let alphaWorkerActiveRunId: RunId | null = RunId.make("run-worker-alpha-1");
+      let betaWorkerActiveRunId: RunId | null = RunId.make("run-worker-beta-1");
       let capturedIsBusy: (() => Promise<boolean> | boolean) | undefined;
 
       const serverSettings = yield* ServerSettings.ServerSettingsService.pipe(
         Effect.provide(
           ServerSettings.ServerSettingsService.layerTest({
+            superbotThreadIdsByProject: { [projectAlpha]: primary },
             liveKitVoice: {
               enabled: true,
               projectUrl: "wss://busy-check.livekit.cloud",
@@ -5198,14 +5203,29 @@ it.live(
             ),
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: (id) =>
-                Effect.succeed({ ...(shell(id) as object), modelSelection: model } as never),
+                Effect.succeed({
+                  ...(shell(id) as object),
+                  projectId: projectAlpha,
+                  modelSelection: model,
+                } as never),
               getProjectThreadRecords: () =>
                 Effect.succeed({ runs: [{ status: "completed" }] } as never),
               getShellSnapshot: () =>
                 Effect.succeed({
                   schemaVersion: 1,
                   snapshotSequence: 1,
-                  threads: [{ id: ThreadId.make("worker-1"), activeRunId: workerActiveRunId }],
+                  threads: [
+                    {
+                      id: ThreadId.make("worker-alpha-1"),
+                      projectId: projectAlpha,
+                      activeRunId: alphaWorkerActiveRunId,
+                    },
+                    {
+                      id: ThreadId.make("worker-beta-1"),
+                      projectId: projectBeta,
+                      activeRunId: betaWorkerActiveRunId,
+                    },
+                  ],
                   archivedThreads: [],
                 } as never),
             }),
@@ -5241,6 +5261,27 @@ it.live(
       const { port } = (yield* HttpServer.HttpServer).address as NetAddress.InetAddress;
       const wsUrl = `ws://127.0.0.1:${port}${VOICE_REALTIME_PATH}`;
 
+      const rejected = connection(wsUrl);
+      yield* Effect.promise(() => rejected.opened);
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          rejected.send({
+            type: "start",
+            threadId: regularTask,
+            attemptId: "attempt-regular-alpha",
+          });
+          expect(yield* Effect.promise(() => rejected.next())).toMatchObject({
+            type: "error",
+            stage: "thread-resolution",
+            category: "thread-ineligible",
+          });
+        }),
+        Effect.promise(async () => {
+          rejected.socket.close();
+          await rejected.closed;
+        }),
+      );
+
       const live = connection(wsUrl);
       yield* Effect.promise(() => live.opened);
       yield* Effect.ensuring(
@@ -5253,7 +5294,9 @@ it.live(
           expect(capturedIsBusy).toBeDefined();
           expect(yield* Effect.promise(() => Promise.resolve(capturedIsBusy!()))).toBe(true);
 
-          workerActiveRunId = null;
+          // Beta is still running, but Alpha's supervised workers finished -> Alpha Superbot is idle.
+          alphaWorkerActiveRunId = null;
+          expect(betaWorkerActiveRunId).not.toBeNull();
           expect(yield* Effect.promise(() => Promise.resolve(capturedIsBusy!()))).toBe(false);
         }),
         Effect.promise(async () => {

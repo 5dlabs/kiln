@@ -535,11 +535,16 @@ describe("superbotThreadId server setting", () => {
   it("preserves superbotThreadId separately from legacy voiceRouterThreadId through decode, encode, and patch", () => {
     expect(decodeServerSettings({})).toMatchObject({
       superbotThreadId: null,
+      superbotThreadIdsByProject: {},
       voiceRouterThreadId: null,
     });
 
     const wire = {
       superbotThreadId: "thread-superbot-dedicated",
+      superbotThreadIdsByProject: {
+        "proj-alpha": "thread-superbot-alpha",
+        "proj-beta": "thread-superbot-beta",
+      },
       voiceRouterThreadId: "thread-legacy-voice-router",
     };
     const decoded = decodeServerSettings(wire);
@@ -547,6 +552,19 @@ describe("superbotThreadId server setting", () => {
     expect(encodeServerSettings(decoded)).toMatchObject(wire);
     expect(decodeServerSettingsPatch({ superbotThreadId: "thread-superbot-dedicated" })).toEqual({
       superbotThreadId: "thread-superbot-dedicated",
+    });
+    expect(
+      decodeServerSettingsPatch({
+        superbotThreadIdsByProject: {
+          "proj-alpha": "thread-superbot-alpha",
+          "proj-beta": null,
+        },
+      }),
+    ).toEqual({
+      superbotThreadIdsByProject: {
+        "proj-alpha": "thread-superbot-alpha",
+        "proj-beta": null,
+      },
     });
     expect(decodeServerSettingsPatch({ superbotThreadId: null })).toEqual({
       superbotThreadId: null,

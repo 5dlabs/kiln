@@ -29,6 +29,7 @@ import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
+import { isConfiguredSuperbotThreadId } from "@t3tools/shared/superbotTaskPicker";
 import * as ServerSettings from "../serverSettings.ts";
 
 /** A spoken summary needs the gist; the voice thread reads the rest when asked. */
@@ -154,11 +155,12 @@ const make = Effect.gen(function* () {
     childThreadId?: ThreadId,
   ) {
     const current = yield* settings.getSettings;
-    const router = current.voiceRouterThreadId;
+    const router =
+      current.superbotThreadIdsByProject?.[thread.projectId] ?? current.voiceRouterThreadId;
     if (
       router === null ||
       thread.id === router ||
-      thread.id === current.superbotThreadId ||
+      isConfiguredSuperbotThreadId(current, thread.id) ||
       thread.id === current.voiceWatchdogThreadId ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null
@@ -264,7 +266,8 @@ const make = Effect.gen(function* () {
       asked?.createdBy === "agent" &&
       asked.creationSource === "mcp" &&
       (asked.senderThreadId === router ||
-        (current.superbotThreadId !== null && asked.senderThreadId === current.superbotThreadId))
+        (asked.senderThreadId !== undefined &&
+          isConfiguredSuperbotThreadId(current, asked.senderThreadId)))
     ) {
       return;
     }

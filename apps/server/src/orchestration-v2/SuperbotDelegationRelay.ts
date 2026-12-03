@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { looksLikeSecret } from "../memory/secretFilter.ts";
 import { forkParked } from "../serverActivation.ts";
+import { isConfiguredSuperbotThreadId } from "@t3tools/shared/superbotTaskPicker";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -87,10 +88,7 @@ const make = Effect.gen(function* () {
 
   const isOriginatingSuperThread = Effect.fnUntraced(function* (senderThreadId: ThreadId) {
     const current = yield* settings.getSettings;
-    if (
-      senderThreadId !== current.superbotThreadId &&
-      senderThreadId !== current.voiceRouterThreadId
-    ) {
+    if (!isConfiguredSuperbotThreadId(current, senderThreadId)) {
       return false;
     }
     const originating = yield* projections

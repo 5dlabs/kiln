@@ -1,8 +1,12 @@
-import { resolveSuperbotConversationThreadId as resolveSharedSuperbotConversationThreadId } from "@t3tools/shared/superbotTaskPicker";
+import {
+  collectConfiguredSuperbotThreadIds,
+  resolveSuperbotConversationThreadId as resolveSharedSuperbotConversationThreadId,
+} from "@t3tools/shared/superbotTaskPicker";
 import {
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerConfig,
   type ServerProvider,
@@ -14,6 +18,7 @@ import { resolveSuperbotThreads, type SuperbotWorkspaceThread } from "./superbot
 type SuperbotSettingsLike = Pick<ServerConfig["settings"], "voiceRouterThreadId"> & {
   /** Forward-compatible with canonical `ServerSettings.superbotThreadId` owned by server/shared. */
   readonly superbotThreadId?: ThreadId | null;
+  readonly superbotThreadIdsByProject?: Readonly<Record<string, ThreadId>>;
 };
 
 type SuperbotServerConfigLike = {
@@ -43,6 +48,8 @@ export interface SuperbotHarnessModelOption {
  * Pins Superbot to its configured Super Thread and never falls back to an ordinary task thread.
  */
 export function resolveSuperbotConversationThreadId(input: {
+  readonly projectId?: ProjectId | null;
+  readonly superbotThreadIdsByProject?: Readonly<Record<string, ThreadId>> | null;
   readonly superbotThreadId?: ThreadId | null;
   readonly provisionedThreadId?: ThreadId | null;
   readonly voiceRouterThreadId?: ThreadId | null;
@@ -55,6 +62,8 @@ export function resolveSuperbotConversationThreadId(input: {
         ? new Set(input.unavailableThreadIds)
         : undefined;
   return resolveSharedSuperbotConversationThreadId({
+    projectId: input.projectId ?? null,
+    superbotThreadIdsByProject: input.superbotThreadIdsByProject ?? null,
     superbotThreadId: input.superbotThreadId ?? null,
     provisionedThreadId: input.provisionedThreadId ?? null,
     voiceRouterThreadId: input.voiceRouterThreadId ?? null,
@@ -63,14 +72,17 @@ export function resolveSuperbotConversationThreadId(input: {
 }
 
 /**
- * Resolves the configured dedicated Superbot conversation id for an environment, preferring
- * `superbotThreadId` from the shared contract and falling back to legacy `voiceRouterThreadId`.
+ * Resolves the configured dedicated Superbot conversation id for an environment (or specific
+ * project when `projectId` is given), falling back to legacy `voiceRouterThreadId` in global scope.
  */
 export function resolveConfiguredSuperbotThreadId(
   settings: SuperbotSettingsLike | null | undefined,
+  projectId?: ProjectId | null,
 ): ThreadId | null {
   if (!settings) return null;
   return resolveSuperbotConversationThreadId({
+    projectId: projectId ?? null,
+    superbotThreadIdsByProject: settings.superbotThreadIdsByProject ?? null,
     superbotThreadId: settings.superbotThreadId ?? null,
     voiceRouterThreadId: settings.voiceRouterThreadId ?? null,
   });
@@ -83,19 +95,28 @@ export function resolveConfiguredSuperbotThreadId(
 export function resolveDedicatedSuperbotOwner<T extends SuperbotWorkspaceThread>(input: {
   readonly threads: ReadonlyArray<T>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, SuperbotServerConfigLike>;
+  readonly projectId?: ProjectId | null;
 }): DedicatedSuperbotOwner<T> {
   const voiceRouterThreadIdsByEnv = new Map<EnvironmentId, ThreadId | null>();
+  const allConfiguredSuperbotByEnv = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
   for (const [envId, config] of input.serverConfigs) {
-    voiceRouterThreadIdsByEnv.set(envId, resolveConfiguredSuperbotThreadId(config.settings));
+    voiceRouterThreadIdsByEnv.set(
+      envId,
+      resolveConfiguredSuperbotThreadId(config.settings, input.projectId ?? null),
+    );
+    allConfiguredSuperbotByEnv.set(envId, collectConfiguredSuperbotThreadIds(config.settings));
   }
   const resolved = resolveSuperbotThreads({
     threads: input.threads,
     voiceRouterThreadIdsByEnv,
   });
+  const watchableThreads = resolved.watchableThreads.filter(
+    (thread) => !allConfiguredSuperbotByEnv.get(thread.environmentId)?.has(thread.id),
+  );
   return {
     superbotThread: resolved.isDedicatedSuperThread ? resolved.superbotThread : null,
     isDedicatedSuperThread: resolved.isDedicatedSuperThread,
-    watchableThreads: resolved.watchableThreads,
+    watchableThreads,
   };
 }
 

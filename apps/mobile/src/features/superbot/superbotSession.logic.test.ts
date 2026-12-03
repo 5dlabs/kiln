@@ -1,6 +1,7 @@
 import type { SuperbotWorkspaceThread } from "@t3tools/client-runtime/voice-conversation";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ServerConfig,
@@ -327,5 +328,49 @@ describe("Superbot independent T3 harness/model selection", () => {
     ).toEqual(override);
     expect(isSameSuperbotModelSelection(override, superbotThread.modelSelection)).toBe(false);
     expect(formatSuperbotModelLabel(override, providers)).toBe("Claude · Opus 4.6");
+  });
+
+  it("isolates per-project Superbot owners and excludes all project Superbot threads from watchable tasks", () => {
+    const projectAlpha = ProjectId.make("project-alpha");
+    const projectBeta = ProjectId.make("project-beta");
+    const superAlpha = ThreadId.make("thread-super-alpha");
+    const superBeta = ThreadId.make("thread-super-beta");
+
+    const threads = [
+      threadFixture({ id: superAlpha, title: "Superbot · Alpha" }),
+      threadFixture({ id: superBeta, title: "Superbot · Beta" }),
+      threadFixture({ id: THREAD_TASK_1, title: "Build API" }),
+    ];
+    const serverConfigs = new Map([
+      [
+        ENV_A,
+        {
+          settings: {
+            superbotThreadId: THREAD_SUPER,
+            voiceRouterThreadId: null,
+            superbotThreadIdsByProject: {
+              [projectAlpha]: superAlpha,
+              [projectBeta]: superBeta,
+            },
+          },
+        },
+      ],
+    ]);
+
+    const alphaOwner = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs,
+      projectId: projectAlpha,
+    });
+    expect(alphaOwner.superbotThread?.id).toBe(superAlpha);
+    expect(alphaOwner.watchableThreads.map((t) => t.id)).toEqual([THREAD_TASK_1]);
+
+    const betaOwner = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs,
+      projectId: projectBeta,
+    });
+    expect(betaOwner.superbotThread?.id).toBe(superBeta);
+    expect(betaOwner.watchableThreads.map((t) => t.id)).toEqual([THREAD_TASK_1]);
   });
 });

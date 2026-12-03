@@ -2,10 +2,12 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildSuperbotTurnPayload,
+  collectConfiguredSuperbotThreadIds,
   DEFAULT_SUPERBOT_TASK_FILTER,
   deriveSuperbotProjectFilters,
   deriveSuperbotStatusFilters,
   filterSuperbotTaskOptions,
+  isConfiguredSuperbotThreadId,
   resolveSuperbotConversationThreadId,
   resolveSuperbotTaskPickerState,
   type SuperbotTaskProjectLike,
@@ -255,5 +257,60 @@ describe("shared superbotTaskPicker contract & test vectors", () => {
         voiceRouterThreadId: null,
       }),
     ).toBeNull();
+  });
+
+  it("isolates per-project Superbot thread identity and excludes all configured Superbot threads from task options", () => {
+    const webSuperbot = ThreadId.make("thread:superbot-web");
+    const monoSuperbot = ThreadId.make("thread:superbot-mono");
+    const byProject = {
+      [PROJECT_WEB]: webSuperbot,
+      [PROJECT_MONO]: monoSuperbot,
+    };
+
+    expect(
+      resolveSuperbotConversationThreadId({
+        projectId: PROJECT_WEB,
+        superbotThreadIdsByProject: byProject,
+        superbotThreadId: SUPERBOT_THREAD,
+        voiceRouterThreadId: VOICE_ROUTER,
+      }),
+    ).toBe(webSuperbot);
+
+    // Project without an entry must never leak global or another project's Superbot thread.
+    expect(
+      resolveSuperbotConversationThreadId({
+        projectId: PROJECT_EMPTY,
+        superbotThreadIdsByProject: byProject,
+        superbotThreadId: SUPERBOT_THREAD,
+        voiceRouterThreadId: VOICE_ROUTER,
+      }),
+    ).toBeNull();
+
+    const settings = {
+      superbotThreadId: SUPERBOT_THREAD,
+      voiceRouterThreadId: VOICE_ROUTER,
+      superbotThreadIdsByProject: byProject,
+    };
+    expect(isConfiguredSuperbotThreadId(settings, webSuperbot)).toBe(true);
+    expect(isConfiguredSuperbotThreadId(settings, monoSuperbot)).toBe(true);
+    expect(isConfiguredSuperbotThreadId(settings, THREAD_RUNNING_WEB)).toBe(false);
+
+    const excluded = collectConfiguredSuperbotThreadIds(settings);
+    const picker = resolveSuperbotTaskPickerState({
+      environmentId: ENV_LOCAL,
+      canRead: true,
+      shellStatus: "ready",
+      hasShellSnapshot: true,
+      activeThreads: [
+        makeThread({ id: webSuperbot, projectId: PROJECT_WEB, title: "Superbot · t3code" }),
+        makeThread({ id: monoSuperbot, projectId: PROJECT_MONO, title: "Superbot · monorepo" }),
+        makeThread({ id: THREAD_RUNNING_WEB, projectId: PROJECT_WEB, title: "Build feature" }),
+      ],
+      projects: PROJECTS,
+      selected: null,
+      conversationThreadId: webSuperbot,
+      excludedThreadIds: excluded,
+    });
+    expect(picker.options.map((option) => option.threadId)).toEqual([THREAD_RUNNING_WEB]);
   });
 });

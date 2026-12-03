@@ -180,12 +180,14 @@ export function isEligibleSuperbotTaskThread(
   thread: SuperbotTaskThreadLike,
   environmentId: EnvironmentId,
   conversationThreadId: ThreadId | null | undefined,
+  excludedThreadIds?: ReadonlySet<ThreadId> | undefined,
 ): boolean {
   if (thread.environmentId !== environmentId) return false;
   if (thread.archivedAt !== null) return false;
   if (thread.lineage.sideChat === true) return false;
   if (thread.source && isProviderNativeSubagentThread(thread.source)) return false;
   if (conversationThreadId && thread.id === conversationThreadId) return false;
+  if (excludedThreadIds?.has(thread.id)) return false;
   return true;
 }
 
@@ -199,6 +201,7 @@ export function resolveSuperbotTaskPickerState(input: {
   readonly archivedThreadIds?: ReadonlySet<ThreadId> | undefined;
   readonly selected: SuperbotTaskSelection | null;
   readonly conversationThreadId?: ThreadId | null | undefined;
+  readonly excludedThreadIds?: ReadonlySet<ThreadId> | undefined;
 }): SuperbotTaskPickerState {
   const {
     environmentId,
@@ -210,6 +213,7 @@ export function resolveSuperbotTaskPickerState(input: {
     archivedThreadIds,
     selected,
     conversationThreadId,
+    excludedThreadIds,
   } = input;
 
   if (!canRead) {
@@ -252,7 +256,9 @@ export function resolveSuperbotTaskPickerState(input: {
   }
 
   const options: SuperbotTaskOption[] = activeThreads
-    .filter((thread) => isEligibleSuperbotTaskThread(thread, environmentId, conversationThreadId))
+    .filter((thread) =>
+      isEligibleSuperbotTaskThread(thread, environmentId, conversationThreadId, excludedThreadIds),
+    )
     .map((thread) => {
       const projectId = thread.projectId ?? null;
       const projectName = projectId === null ? null : (projectNameById.get(projectId) ?? projectId);
@@ -428,18 +434,61 @@ export function filterSuperbotTaskOptions(
   };
 }
 
+export interface SuperbotThreadSettingsLike {
+  readonly superbotThreadId?: ThreadId | null | undefined;
+  readonly voiceRouterThreadId?: ThreadId | null | undefined;
+  readonly superbotThreadIdsByProject?: Readonly<Record<string, ThreadId>> | null | undefined;
+}
+
+/** Collects every configured global and per-project Superbot thread ID for an environment. */
+export function collectConfiguredSuperbotThreadIds(
+  settings: SuperbotThreadSettingsLike | null | undefined,
+): ReadonlySet<ThreadId> {
+  const ids = new Set<ThreadId>();
+  if (!settings) return ids;
+  if (settings.superbotThreadId) ids.add(settings.superbotThreadId);
+  if (settings.voiceRouterThreadId) ids.add(settings.voiceRouterThreadId);
+  if (settings.superbotThreadIdsByProject) {
+    for (const threadId of Object.values(settings.superbotThreadIdsByProject)) {
+      if (threadId) ids.add(threadId);
+    }
+  }
+  return ids;
+}
+
+export function isConfiguredSuperbotThreadId(
+  settings: SuperbotThreadSettingsLike | null | undefined,
+  threadId: ThreadId,
+): boolean {
+  if (!settings) return false;
+  if (settings.superbotThreadId === threadId || settings.voiceRouterThreadId === threadId) {
+    return true;
+  }
+  if (settings.superbotThreadIdsByProject) {
+    for (const configured of Object.values(settings.superbotThreadIdsByProject)) {
+      if (configured === threadId) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Resolves the stable, identifiable Super Thread ID for Superbot's durable conversation.
- * Never uses the live voice `realtimeTarget.threadId`, so switching voice targets or
- * picking task threads never hijacks or resets Superbot's own conversation thread.
+ * When `projectId` is provided, resolves strictly to that project's isolated Superbot thread
+ * (never leaking another project's or the legacy global Superbot thread into the project).
  */
 export function resolveSuperbotConversationThreadId(input: {
+  readonly projectId?: ProjectId | null | undefined;
+  readonly superbotThreadIdsByProject?: Readonly<Record<string, ThreadId>> | null | undefined;
   readonly superbotThreadId: ThreadId | null | undefined;
   readonly provisionedThreadId?: ThreadId | null | undefined;
   readonly voiceRouterThreadId?: ThreadId | null | undefined;
   readonly unavailableThreadIds?: ReadonlySet<ThreadId> | undefined;
 }): ThreadId | null {
-  const candidates = [input.superbotThreadId, input.provisionedThreadId, input.voiceRouterThreadId];
+  const candidates =
+    input.projectId != null
+      ? [input.superbotThreadIdsByProject?.[input.projectId], input.provisionedThreadId]
+      : [input.superbotThreadId, input.provisionedThreadId, input.voiceRouterThreadId];
   for (const candidate of candidates) {
     if (candidate == null) continue;
     if (input.unavailableThreadIds?.has(candidate)) continue;

@@ -1,11 +1,13 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import {
   buildSuperbotTurnPayload,
+  collectConfiguredSuperbotThreadIds,
   DEFAULT_SUPERBOT_TASK_FILTER,
   deriveSuperbotProjectFilters,
   deriveSuperbotStatusFilters,
   deriveSuperbotTaskProgress,
   filterSuperbotTaskOptions,
+  isConfiguredSuperbotThreadId,
   isEligibleSuperbotTaskThread,
   resolveSuperbotConversationThreadId,
   resolveSuperbotTaskPickerState,
@@ -27,11 +29,13 @@ import { useSyncExternalStore } from "react";
 
 export {
   buildSuperbotTurnPayload,
+  collectConfiguredSuperbotThreadIds,
   DEFAULT_SUPERBOT_TASK_FILTER,
   deriveSuperbotProjectFilters,
   deriveSuperbotStatusFilters,
   deriveSuperbotTaskProgress,
   filterSuperbotTaskOptions,
+  isConfiguredSuperbotThreadId,
   isEligibleSuperbotTaskThread,
   resolveSuperbotConversationThreadId,
   resolveSuperbotTaskPickerState,
@@ -140,10 +144,21 @@ export function resetSuperbotTaskContextForTests(): void {
 
 export const SUPERBOT_THREAD_STORAGE_PREFIX = "t3:superbot-thread-id:v1:";
 
-export function readCachedSuperbotThreadId(environmentId: EnvironmentId | null): ThreadId | null {
+export function superbotThreadScopeKey(
+  environmentId: EnvironmentId,
+  projectId?: ProjectId | null | undefined,
+): string {
+  return projectId != null ? `${environmentId}:project:${projectId}` : environmentId;
+}
+
+export function readCachedSuperbotThreadId(
+  environmentId: EnvironmentId | null,
+  projectId?: ProjectId | null | undefined,
+): ThreadId | null {
   if (environmentId === null || typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage?.getItem(`${SUPERBOT_THREAD_STORAGE_PREFIX}${environmentId}`);
+    const key = superbotThreadScopeKey(environmentId, projectId);
+    const raw = window.localStorage?.getItem(`${SUPERBOT_THREAD_STORAGE_PREFIX}${key}`);
     return raw && raw.trim().length > 0 ? (raw.trim() as ThreadId) : null;
   } catch {
     return null;

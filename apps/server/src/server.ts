@@ -51,6 +51,7 @@ import * as ElevenLabsVoice from "./voice/ElevenLabsVoice.ts";
 import * as VoiceSessionService from "./voice/VoiceSessionService.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
 import * as SuperbotDelegationRelay from "./orchestration-v2/SuperbotDelegationRelay.ts";
+import * as SuperbotProjectInitializer from "./orchestration-v2/SuperbotProjectInitializer.ts";
 import * as VoiceWatch from "./voice/VoiceWatch.ts";
 import * as VoiceWatchdog from "./voice/VoiceWatchdog.ts";
 import { voiceRealtimeRouteLayer } from "./voice/voiceRealtimeRoute.ts";
@@ -677,6 +678,11 @@ const layerSuperbotDelegationRelay = SuperbotDelegationRelay.layer.pipe(
   Layer.provide(layerServerSettings),
 );
 
+const layerSuperbotProjectInitializer = SuperbotProjectInitializer.layer.pipe(
+  Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(layerServerSettings),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   HeldHooksWaker.layer,
@@ -721,6 +727,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(
     SuperbotDelegationRelay.SuperbotDelegationRelay.pipe(Effect.flatMap((relay) => relay.start())),
   ).pipe(Layer.provide(layerSuperbotDelegationRelay)),
+  Layer.effectDiscard(
+    SuperbotProjectInitializer.SuperbotProjectInitializer.pipe(
+      Effect.flatMap((initializer) => initializer.start()),
+    ),
+  ).pipe(Layer.provide(layerSuperbotProjectInitializer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,

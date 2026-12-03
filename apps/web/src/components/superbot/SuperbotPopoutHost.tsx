@@ -390,6 +390,7 @@ function SuperbotPopoutContent({
     providers,
     activeThreads,
     archivedThreadIds,
+    configuredSuperbotThreadIds,
     conversationThreadId,
     conversationProjection,
     effectiveModelSelection,
@@ -397,6 +398,7 @@ function SuperbotPopoutContent({
     startSuperbotVoice,
   } = useSuperbotThread({
     environmentId: activeEnvironmentId,
+    projectId: preferredProjectId,
     selectedModelOverride,
     onError: setSendError,
   });
@@ -468,6 +470,7 @@ function SuperbotPopoutContent({
     archivedThreadIds,
     selected: selectedTask,
     conversationThreadId,
+    excludedThreadIds: configuredSuperbotThreadIds,
   });
 
   const selectedRegularTask =
@@ -667,6 +670,28 @@ function SuperbotPopoutContent({
             onAppearanceChange={setSuperbotAppearance}
             onProjectScopeChange={(nextProjectId) => {
               setPreferredProjectId(nextProjectId);
+              setSelectedModelOverride(null);
+              if (
+                nextProjectId !== null &&
+                selectedRegularTask !== null &&
+                selectedRegularTask.projectId !== nextProjectId
+              ) {
+                selectSuperbotTask(null);
+              }
+              if (snapshot && (snapshot.phase === "live" || snapshot.phase === "connecting")) {
+                const nextThreadId =
+                  nextProjectId !== null
+                    ? (serverSettings?.superbotThreadIdsByProject?.[nextProjectId] ?? null)
+                    : (serverSettings?.superbotThreadId ??
+                      serverSettings?.voiceRouterThreadId ??
+                      null);
+                if (
+                  snapshot.realtimeTarget?.threadId !== undefined &&
+                  snapshot.realtimeTarget.threadId !== nextThreadId
+                ) {
+                  stopVoiceConversation();
+                }
+              }
             }}
             onSelectTask={(next) => {
               setSendError(null);

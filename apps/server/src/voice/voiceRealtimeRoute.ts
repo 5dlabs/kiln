@@ -469,8 +469,13 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                 phase: "start",
               });
               const selected = yield* resolve(command.threadId);
-              const { elevenLabs, liveKitVoice, superbotThreadId, voiceRouterThreadId } =
-                yield* settings.getSettings;
+              const {
+                elevenLabs,
+                liveKitVoice,
+                superbotThreadId,
+                superbotThreadIdsByProject,
+                voiceRouterThreadId,
+              } = yield* settings.getSettings;
               if (!namedTalk && (elevenLabs.apiKey === "" || !elevenLabs.voiceId))
                 return yield* new VoiceSessionError({ reason: "not-configured" });
               if (
@@ -679,9 +684,13 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   return yield* new VoiceSessionError({ reason: "livekit-unavailable" });
                 }
                 const environmentId = yield* environment.value.getEnvironmentId;
-                const configuredSuperbotCandidates = [superbotThreadId, voiceRouterThreadId].filter(
-                  (id): id is ThreadId => id !== null,
-                );
+                const projectSuperbotThreadId =
+                  superbotThreadIdsByProject?.[selected.target.projectId] ?? null;
+                const configuredSuperbotCandidates = [
+                  projectSuperbotThreadId,
+                  superbotThreadId,
+                  voiceRouterThreadId,
+                ].filter((id): id is ThreadId => id !== null);
                 let activeConfiguredSuperbotThreadId: ThreadId | null = null;
                 for (const candidate of configuredSuperbotCandidates) {
                   if (candidate === selected.target.threadId) {
@@ -788,11 +797,25 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                               );
                             if (targetBusy) return true;
                             if (typeof threads.getShellSnapshot !== "function") return false;
+                            const scopedProjectId =
+                              projectSuperbotThreadId !== null &&
+                              selected.target.threadId === projectSuperbotThreadId
+                                ? selected.target.projectId
+                                : null;
                             return yield* threads
-                              .getShellSnapshot({ location: "active", unsettledOnly: true })
+                              .getShellSnapshot({
+                                location: "active",
+                                ...(scopedProjectId !== null ? { projectId: scopedProjectId } : {}),
+                                unsettledOnly: true,
+                              })
                               .pipe(
                                 Effect.map((snapshot) =>
-                                  snapshot.threads.some((thread) => thread.activeRunId !== null),
+                                  snapshot.threads.some(
+                                    (thread) =>
+                                      thread.activeRunId !== null &&
+                                      (scopedProjectId === null ||
+                                        thread.projectId === scopedProjectId),
+                                  ),
                                 ),
                                 Effect.orElseSucceed(() => false),
                               );
