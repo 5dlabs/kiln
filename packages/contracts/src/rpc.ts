@@ -177,6 +177,8 @@ import {
   OpenClawDecisionInput,
   OpenClawDecisionCatalog,
   OpenClawDecisionError,
+  OpenClawDecisionWriteInput,
+  OpenClawDecisionWriteResult,
 } from "./openClawDecision.ts";
 import {
   OpenClawCredentialError,
@@ -540,6 +542,7 @@ export const WS_METHODS = {
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   serverUpdateSettings: "server.updateSettings",
   serverReadOpenClawDecision: "server.readOpenClawDecision",
+  serverWriteOpenClawDecision: "server.writeOpenClawDecision",
   serverManageOpenClawCredential: "server.manageOpenClawCredential",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -884,6 +887,12 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
 const WsServerReadOpenClawDecisionRpc = Rpc.make(WS_METHODS.serverReadOpenClawDecision, {
   payload: OpenClawDecisionInput,
   success: OpenClawDecisionCatalog,
+  error: Schema.Union([OpenClawDecisionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerWriteOpenClawDecisionRpc = Rpc.make(WS_METHODS.serverWriteOpenClawDecision, {
+  payload: OpenClawDecisionWriteInput,
+  success: OpenClawDecisionWriteResult,
   error: Schema.Union([OpenClawDecisionError, EnvironmentAuthorizationError]),
 });
 
@@ -2159,6 +2168,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsServerReadOpenClawDecisionRpc,
+  WsServerWriteOpenClawDecisionRpc,
   WsServerManageOpenClawCredentialRpc,
   WsPeerLinksListRpc,
   WsPeerLinksLinkRpc,

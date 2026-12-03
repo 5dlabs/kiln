@@ -103,6 +103,7 @@ describe("RPC scope middleware", () => {
     WS_METHODS.serverRetryResourceTelemetry,
     WS_METHODS.serverManageOpenClawCredential,
     WS_METHODS.serverReadOpenClawDecision,
+    WS_METHODS.serverWriteOpenClawDecision,
   ] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
@@ -133,7 +134,12 @@ describe("RPC scope middleware", () => {
                 Effect.sync(() => handled.push("credential")).pipe(Effect.andThen(Effect.never)),
               ),
               group.toLayerHandler(WS_METHODS.serverReadOpenClawDecision, () =>
-                Effect.sync(() => handled.push("decision")).pipe(Effect.andThen(Effect.never)),
+                Effect.sync(() => handled.push("decision-read")).pipe(Effect.andThen(Effect.never)),
+              ),
+              group.toLayerHandler(WS_METHODS.serverWriteOpenClawDecision, () =>
+                Effect.sync(() => handled.push("decision-write")).pipe(
+                  Effect.andThen(Effect.never),
+                ),
               ),
               RpcAuthorization.layer(scopes),
             ),
@@ -158,6 +164,16 @@ describe("RPC scope middleware", () => {
           yield* client[WS_METHODS.serverReadOpenClawDecision]({ profile: "test-profile" }).pipe(
             Effect.flip,
           ),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* client[WS_METHODS.serverWriteOpenClawDecision]({
+            profile: "test-profile",
+            expectedProfile: "test-profile",
+            decisionModel: "openrouter/liquid/d1.2-ultra",
+            baseHash: "hash-1",
+            catalogFingerprint: "cat-1",
+            profileFingerprint: "prof-1",
+          }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
         expect(handled).toEqual([]);
       }).pipe(Effect.scoped),

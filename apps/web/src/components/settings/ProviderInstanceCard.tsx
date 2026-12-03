@@ -1373,6 +1373,7 @@ export function ProviderInstanceCard({
         <OpenClawDecisionSection
           key={`${environmentId}/${instanceId}`}
           environmentId={environmentId}
+          readOnly={readOnly || instanceLocks?.wholeEnvironment === true}
         />
       ) : null}
 
