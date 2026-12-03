@@ -158,6 +158,24 @@ describe("thread workflows", () => {
     },
   );
 
+  it("does not expose manual send-now for unheld auto-draining queued runs on an idle thread", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      runs: [
+        { id: "previous", status: "completed", ordinal: 1 },
+        { id: "queued", status: "queued", userMessageId: "message", ordinal: 2 },
+      ],
+      messages: [{ id: "message", text: "Auto-dispatched next" }],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.isHeld).toBe(false);
+    expect(state.canSendNow).toBe(false);
+    expect(state.canPromoteToSteer).toBe(false);
+  });
+
   it.each(["preparing", "starting", "running", "waiting"])(
     "does not offer send now while a turn is %s",
     (status) => {

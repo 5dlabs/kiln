@@ -1,8 +1,9 @@
 import { requireNativeView } from "expo";
 import type { PropsWithChildren } from "react";
-import type { NativeSyntheticEvent, ViewProps } from "react-native";
+import { View, type NativeSyntheticEvent, type ViewProps } from "react-native";
 
 import type { HardwareKeyboardCommand } from "../features/keyboard/hardwareKeyboardCommands";
+import { hasExpoNativeView } from "./optionalNative";
 
 interface NativeKeyboardCommandsProps extends ViewProps {
   readonly enabledCommands: ReadonlyArray<HardwareKeyboardCommand>;
@@ -11,7 +12,9 @@ interface NativeKeyboardCommandsProps extends ViewProps {
   ) => void;
 }
 
-const NativeKeyboardCommands = requireNativeView<NativeKeyboardCommandsProps>("T3KeyboardCommands");
+const NativeKeyboardCommands = hasExpoNativeView("T3KeyboardCommands")
+  ? requireNativeView<NativeKeyboardCommandsProps>("T3KeyboardCommands")
+  : null;
 
 export function T3KeyboardCommands(
   props: PropsWithChildren<{
@@ -19,6 +22,9 @@ export function T3KeyboardCommands(
     readonly onCommand: (command: HardwareKeyboardCommand) => void;
   }>,
 ) {
+  if (!NativeKeyboardCommands) {
+    return <View style={{ flex: 1 }}>{props.children}</View>;
+  }
   return (
     <NativeKeyboardCommands
       onCommand={(event) => props.onCommand(event.nativeEvent.command)}

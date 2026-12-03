@@ -140,30 +140,48 @@ export const generateDpopProofKeyPair = Effect.fn("dpop.generateDpopProofKeyPair
   },
 );
 
+const readDpopProofKeyPair = Effect.fn("dpop.readDpopProofKeyPair")(function* (): Effect.fn.Return<
+  DpopProofKeyPair | null,
+  CloudDpopError
+> {
+  const stored = yield* Effect.tryPromise({
+    try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
+    catch: cloudDpopError("Could not read the DPoP proof key."),
+  });
+  if (!stored) return null;
+  const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
+    Effect.mapError(cloudDpopError("Stored DPoP proof key is invalid.")),
+  );
+  const { d, ...publicJwk } = storedPrivateJwk;
+  const matches = yield* Effect.tryPromise({
+    try: async () =>
+      (await nativeDpopKeys()).dpopKeyMatches(
+        base64UrlToBytes(d),
+        uncompressedPublicKeyFromJwk(publicJwk),
+      ),
+    catch: cloudDpopError("Stored DPoP proof key is invalid."),
+  });
+  if (!matches) {
+    return yield* new CloudDpopError({ message: "Stored DPoP proof key is invalid." });
+  }
+  return { privateJwk: storedPrivateJwk, publicJwk };
+});
+
+export async function readExistingDpopThumbprint(): Promise<string | null> {
+  return Effect.runPromise(
+    readDpopProofKeyPair().pipe(
+      Effect.flatMap((key) =>
+        key === null ? Effect.succeed(null) : DpopProof.thumbprint(key.publicJwk),
+      ),
+      Effect.provide(layer),
+    ),
+  );
+}
+
 export const loadOrCreateDpopProofKeyPair = Effect.fn("dpop.loadOrCreateDpopProofKeyPair")(
   function* (): Effect.fn.Return<DpopProofKeyPair, CloudDpopError> {
-    const stored = yield* Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(DPOP_PROOF_KEY_STORAGE_KEY),
-      catch: cloudDpopError("Could not read the DPoP proof key."),
-    });
-    if (stored) {
-      const storedPrivateJwk = yield* decodeDpopPrivateJwkJson(stored).pipe(
-        Effect.mapError(cloudDpopError("Stored DPoP proof key is invalid.")),
-      );
-      const { d, ...publicJwk } = storedPrivateJwk;
-      const matches = yield* Effect.tryPromise({
-        try: async () =>
-          (await nativeDpopKeys()).dpopKeyMatches(
-            base64UrlToBytes(d),
-            uncompressedPublicKeyFromJwk(publicJwk),
-          ),
-        catch: cloudDpopError("Stored DPoP proof key is invalid."),
-      });
-      if (!matches) {
-        return yield* new CloudDpopError({ message: "Stored DPoP proof key is invalid." });
-      }
-      return { privateJwk: storedPrivateJwk, publicJwk };
-    }
+    const stored = yield* readDpopProofKeyPair();
+    if (stored !== null) return stored;
     const generated = yield* generateDpopProofKeyPair();
     const encodedPrivateJwk = yield* encodeDpopPrivateJwkJson(generated.privateJwk).pipe(
       Effect.mapError(cloudDpopError("Could not encode the DPoP proof key.")),

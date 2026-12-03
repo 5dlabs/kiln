@@ -1803,6 +1803,7 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
   const connectRoom = vi.fn<
     NonNullable<Parameters<typeof openElevenRealtimeConversation>[0]["connectRoom"]>
   >(() => ({ disconnect, fenceOutput, unfenceOutput }));
+  const onAcknowledged = vi.fn();
   const conversation = openElevenRealtimeConversation({
     url: "wss://t3.invalid/ws/voice-realtime",
     threadId,
@@ -1810,7 +1811,7 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
     canSend: () => true,
     onState,
     onDiagnostic: diagnostic,
-    onAcknowledged: vi.fn(),
+    onAcknowledged,
     playback: {
       enqueue: vi.fn(),
       clear: vi.fn(() => 0),
@@ -1861,9 +1862,11 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
     expect(fenceOutput).toHaveBeenCalledOnce();
     control.receive({ type: "provider-event", event: { type: "t3.named-run" } });
     expect(unfenceOutput).not.toHaveBeenCalled();
+    expect(onAcknowledged).not.toHaveBeenCalled();
     control.receive({ type: "provider-event", event: { type: "t3.named-interrupted" } });
     control.receive({ type: "provider-event", event: { type: "t3.named-ack" } });
     expect(unfenceOutput).toHaveBeenCalledOnce();
+    expect(onAcknowledged).toHaveBeenCalledOnce();
     connectRoom.mock.calls[0]![0].onReconnecting?.();
     expect(control.readyState).toBe(3);
     expect(createSocket).toHaveBeenCalledOnce();
@@ -1871,4 +1874,92 @@ it("opens the named Talk room from the desktop adapter and leaves turn submissio
     conversation.stop();
   }
   expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("fails closed against direct ElevenLabs, LiveKit bridge, Chirp, and fixture fallbacks when requireNamedAgent is enabled", () => {
+  const threadId = ThreadId.make("named-only-thread");
+  for (const fallbackFrame of [
+    {
+      type: "ready" as const,
+      value: "ek_should_never_connect",
+      threadId,
+      selectedTransport: "direct-elevenlabs" as const,
+      effectiveTransport: "direct-elevenlabs" as const,
+    },
+    {
+      type: "room-ready" as const,
+      url: "wss://fixture.livekit.cloud",
+      token: "fixture-bridge-token",
+      threadId,
+      inputTrack: "t3-voice-input",
+      outputTrack: "t3-voice-output",
+      selectedTransport: "livekit" as const,
+      effectiveTransport: "livekit" as const,
+    },
+    {
+      type: "room-ready" as const,
+      url: "wss://fixture.livekit.cloud",
+      token: "fixture-chirp-token",
+      threadId,
+      inputTrack: "t3-voice-input",
+      outputTrack: "roomio_audio",
+      namedAgent: true,
+      namedSpeechMode: "google-split" as const,
+      selectedTransport: "livekit" as const,
+      effectiveTransport: "livekit" as const,
+    },
+    {
+      type: "room-ready" as const,
+      url: "wss://fixture.livekit.cloud",
+      token: "fixture-local-token",
+      threadId,
+      inputTrack: "t3-voice-input",
+      outputTrack: "roomio_audio",
+      namedAgent: true,
+      namedSpeechMode: "fixture" as const,
+      selectedTransport: "livekit" as const,
+      effectiveTransport: "livekit" as const,
+    },
+  ]) {
+    const control = new FakeSocket();
+    const createSocket = vi.fn(() => control as unknown as WebSocket);
+    const connectRoom = vi.fn();
+    const onState = vi.fn();
+    const conversation = openElevenRealtimeConversation({
+      url: "ws://127.0.0.1/ws/voice-realtime",
+      threadId,
+      requireNamedAgent: true,
+      canSend: () => true,
+      onState,
+      onAcknowledged: vi.fn(),
+      playback: {
+        enqueue: vi.fn(),
+        clear: vi.fn(() => 0),
+        reset: vi.fn(),
+        isDrained: vi.fn(() => true),
+        adjustVolume: vi.fn(() => 1),
+      },
+      microphoneStream: {} as MediaStream,
+      newOperationId: () => "named-only-op",
+      record: openRealtimeConversationRecord(makeStorage(), "named-only", () => 0),
+      createSocket,
+      connectRoom,
+    });
+    try {
+      control.onopen?.();
+      control.receive(fallbackFrame);
+      expect(onState.mock.lastCall?.[0]).toMatchObject({
+        phase: "failed",
+        error: {
+          message: expect.stringContaining(
+            "fallback to ElevenLabs, Chirp, or fixtures is disabled",
+          ),
+        },
+      });
+      expect(createSocket).toHaveBeenCalledOnce();
+      expect(connectRoom).not.toHaveBeenCalled();
+    } finally {
+      conversation.stop();
+    }
+  }
 });

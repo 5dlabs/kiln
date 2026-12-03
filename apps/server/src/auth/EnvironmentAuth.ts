@@ -3,6 +3,7 @@ import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   type AuthAccessTokenResult,
   type AuthBrowserSessionResult,
@@ -15,6 +16,8 @@ import {
   type AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
+  type EnvironmentId,
+  IsoDateTime,
   type ServerAuthDescriptor,
   type ServerAuthSessionMethod,
   type AuthWebSocketTicketResult,
@@ -30,6 +33,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -50,9 +54,25 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+import {
+  DEV_NAMED_TALK_PREAPPROVAL_TTL_MS,
+  hasStrictPairedNamedTalkScopes,
+  PAIRED_NAMED_TALK_SUBJECT,
+} from "../voice/NamedLiveKitTalk.ts";
+import {
+  consumeDevNamedTalkPairingOptIn,
+  removeDevNamedTalkPairingOptIn,
+  revokeDevNamedTalkStateForSession,
+  revokeDevNamedTalkStateForSessionUnlocked,
+  withNamedTalkSessionLock,
+  writeDevNamedTalkPreApproval,
+} from "../voice/namedTalkIngress.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
+export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
+export const NAMED_TALK_TICKET_REPLAY_MARKER_PREFIX = "voice-named-talk-jti-";
+export const NAMED_TALK_TICKET_TTL = Duration.seconds(45);
 
 export interface IssuedPairingLink {
   readonly id: string;
@@ -93,6 +113,11 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  readonly webSocketTicket?: {
+    readonly audience?: AuthWebSocketTicketUse;
+    readonly tokenId?: string;
+    readonly environmentId?: EnvironmentId;
+  };
 }
 
 const serverAuthInternalErrorContext = {
@@ -540,7 +565,10 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly issueWebSocketTicket: (
       session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
-      input?: { readonly use?: AuthWebSocketTicketUse },
+      input?: {
+        readonly use?: AuthWebSocketTicketUse;
+        readonly proofKeyThumbprint?: string;
+      },
     ) => Effect.Effect<AuthWebSocketTicketResult, ServerAuthInternalError>;
     readonly issueStartupPairingUrl: (
       baseUrl: string,
@@ -723,6 +751,7 @@ export const make = Effect.gen(function* () {
   const descriptor = yield* policy.getDescriptor();
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const currentEnvironmentId = sessions.environmentId;
   const devAuth = resolveReusableDevAuth(config);
 
   const authenticateToken = (
@@ -828,8 +857,40 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const getSessionState: EnvironmentAuth["Service"]["getSessionState"] = (request) =>
-    authenticateRequest(request).pipe(
+  const redactedForwardedProto = (
+    request: HttpServerRequest.HttpServerRequest,
+  ): "https" | "http" | "other" | "none" => {
+    const raw = request.headers["x-forwarded-proto"]?.trim().toLowerCase();
+    if (!raw) return "none";
+    if (raw === "https") return "https";
+    if (raw === "http") return "http";
+    return "other";
+  };
+
+  const getSessionState: EnvironmentAuth["Service"]["getSessionState"] = (request) => {
+    const credentialSource = resolveRequestCredential(request)?.source ?? "none";
+    const forwardedProto = redactedForwardedProto(request);
+    const hasCfRay =
+      typeof request.headers["cf-ray"] === "string" && request.headers["cf-ray"].trim().length > 0;
+    return authenticateRequest(request).pipe(
+      Effect.tap((session) => {
+        const canRead = session.scopes.includes(AuthOrchestrationReadScope);
+        const canOperate = session.scopes.includes(AuthOrchestrationOperateScope);
+        if (session.subject !== CLOUD_CONNECT_SUBJECT && canRead && canOperate) {
+          return Effect.void;
+        }
+        return Effect.logInfo("Environment auth session state reconciled", {
+          environmentId: currentEnvironmentId,
+          authenticated: true,
+          subject: session.subject,
+          sessionMethod: session.method,
+          canRead,
+          canOperate,
+          credentialSource,
+          forwardedProto,
+          hasCfRay,
+        });
+      }),
       Effect.map(
         (session) =>
           ({
@@ -840,14 +901,28 @@ export const make = Effect.gen(function* () {
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
           }) satisfies AuthSessionState,
       ),
-      Effect.catchIf(isServerAuthCredentialError, () =>
-        Effect.succeed({
-          authenticated: false,
-          auth: descriptor,
-        } satisfies AuthSessionState),
+      Effect.catchIf(isServerAuthCredentialError, (error) =>
+        (credentialSource !== "none"
+          ? Effect.logWarning("Environment auth session state unauthenticated", {
+              environmentId: currentEnvironmentId,
+              authenticated: false,
+              credentialSource,
+              failureReason: serverAuthCredentialReason(error),
+              dpopFailureReason: serverAuthDpopFailureReason(error) ?? null,
+              forwardedProto,
+              hasCfRay,
+            })
+          : Effect.void
+        ).pipe(
+          Effect.as({
+            authenticated: false,
+            auth: descriptor,
+          } satisfies AuthSessionState),
+        ),
       ),
       Effect.withSpan("EnvironmentAuth.getSessionState"),
     );
+  };
 
   const createBrowserSession: EnvironmentAuth["Service"]["createBrowserSession"] = Effect.fn(
     "EnvironmentAuth.createBrowserSession",
@@ -913,7 +988,7 @@ export const make = Effect.gen(function* () {
 
   type ResolvedBootstrapGrant = Pick<
     PairingGrantStore.BootstrapGrant,
-    "scopes" | "subject" | "label"
+    "pairingLinkId" | "scopes" | "subject" | "label"
   > & {
     readonly method: PairingGrantStore.BootstrapGrant["method"] | "reusable-dev-token";
   };
@@ -975,7 +1050,7 @@ export const make = Effect.gen(function* () {
             if (grantedScopes.length === 0) {
               return yield* new ServerAuthScopeNotGrantedError({});
             }
-            return yield* sessions
+            const session = yield* sessions
               .issue({
                 method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
                 subject: grant.subject,
@@ -997,6 +1072,46 @@ export const make = Effect.gen(function* () {
                   (cause) => new ServerAuthAuthenticatedAccessTokenIssueError({ cause }),
                 ),
               );
+            if (grant.pairingLinkId !== undefined) {
+              const optIn = yield* consumeDevNamedTalkPairingOptIn(
+                secretStore,
+                grant.pairingLinkId,
+              ).pipe(Effect.orElseSucceed(() => null));
+              if (
+                optIn !== null &&
+                grant.subject === PAIRED_NAMED_TALK_SUBJECT &&
+                hasStrictPairedNamedTalkScopes(grantedScopes)
+              ) {
+                const now = yield* DateTime.now;
+                const optInExpiresMs = Date.parse(optIn.expiresAt);
+                if (
+                  optIn.environmentId === currentEnvironmentId &&
+                  optIn.pairingLinkId === grant.pairingLinkId &&
+                  Number.isFinite(optInExpiresMs) &&
+                  optInExpiresMs > now.epochMilliseconds
+                ) {
+                  const preApprovalExpiresMs = Math.min(
+                    now.epochMilliseconds + DEV_NAMED_TALK_PREAPPROVAL_TTL_MS,
+                    session.expiresAt.epochMilliseconds,
+                  );
+                  if (preApprovalExpiresMs > now.epochMilliseconds) {
+                    yield* withNamedTalkSessionLock(
+                      secretStore,
+                      session.sessionId,
+                      writeDevNamedTalkPreApproval(secretStore, {
+                        version: 1,
+                        environmentId: currentEnvironmentId,
+                        sessionId: session.sessionId,
+                        expiresAt: IsoDateTime.make(
+                          DateTime.formatIso(DateTime.makeUnsafe(preApprovalExpiresMs)),
+                        ),
+                      }),
+                    ).pipe(Effect.ignore);
+                  }
+                }
+              }
+            }
+            return session;
           }),
         ),
         Effect.flatMap((session) =>
@@ -1090,6 +1205,9 @@ export const make = Effect.gen(function* () {
 
   const revokePairingLink: EnvironmentAuth["Service"]["revokePairingLink"] = (id) =>
     bootstrapCredentials.revoke(id).pipe(
+      Effect.tap((revoked) =>
+        revoked ? removeDevNamedTalkPairingOptIn(secretStore, id) : Effect.void,
+      ),
       Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokePairingLink"),
     );
@@ -1131,16 +1249,46 @@ export const make = Effect.gen(function* () {
     );
 
   const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
-    sessions.revoke(sessionId).pipe(
+    withNamedTalkSessionLock(
+      secretStore,
+      sessionId,
+      Effect.gen(function* () {
+        const revoked = yield* sessions.revoke(sessionId);
+        const now = yield* DateTime.now;
+        yield* revokeDevNamedTalkStateForSessionUnlocked(
+          secretStore,
+          sessionId,
+          IsoDateTime.make(DateTime.formatIso(now)),
+        );
+        return revoked;
+      }),
+    ).pipe(
       Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokeSession"),
     );
 
-  const revokeOtherSessionsExcept = (sessionId: AuthSessionId) =>
-    sessions.revokeAllExcept(sessionId).pipe(
-      Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"),
-    );
+  const revokeOtherSessionsExcept = Effect.fn("EnvironmentAuth.revokeOtherSessionsExcept")(
+    function* (sessionId: AuthSessionId) {
+      const otherSessionIds = yield* sessions.listActive().pipe(
+        Effect.map((active) =>
+          active.filter((entry) => entry.sessionId !== sessionId).map((entry) => entry.sessionId),
+        ),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<AuthSessionId>),
+      );
+      const revokedCount = yield* sessions.revokeAllExcept(sessionId);
+      if (otherSessionIds.length > 0) {
+        const now = yield* DateTime.now;
+        const revokedAt = IsoDateTime.make(DateTime.formatIso(now));
+        yield* Effect.forEach(
+          otherSessionIds,
+          (otherId) => revokeDevNamedTalkStateForSession(secretStore, otherId, revokedAt),
+          { concurrency: "unbounded", discard: true },
+        );
+      }
+      return revokedCount;
+    },
+    Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
+  );
 
   const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) =>
     createPairingLink({
@@ -1228,14 +1376,57 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
 
-  // Only the RPC socket's ticket is bound to the client's proof key. The media
-  // routes reuse one ticket across <img>, EventSource and several sockets, and
-  // each of those would need its own single-use proof.
+  // RPC and `voice-named-talk` tickets are bound to the client's DPoP proof key.
+  // `voice-named-talk` tickets are additionally short-lived, bound to this environment,
+  // and atomically single-use via durable replay markers. Media routes reuse one ticket
+  // across <img>, EventSource and several sockets, so legacy media remains unchanged.
   const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
     session,
     input,
-  ) =>
-    sessions
+  ) => {
+    if (input?.use === "voice-named-talk") {
+      if (
+        session.proofKeyThumbprint &&
+        input.proofKeyThumbprint &&
+        session.proofKeyThumbprint !== input.proofKeyThumbprint
+      ) {
+        return Effect.fail(
+          new ServerAuthWebSocketTokenIssueError({
+            cause: "voice-named-talk WebSocket ticket proof key thumbprint mismatch.",
+          }),
+        );
+      }
+      const effectiveProofKeyThumbprint =
+        session.proofKeyThumbprint ?? input.proofKeyThumbprint?.trim();
+      if (!effectiveProofKeyThumbprint) {
+        return Effect.fail(
+          new ServerAuthWebSocketTokenIssueError({
+            cause: "voice-named-talk WebSocket ticket requires a DPoP proof key thumbprint.",
+          }),
+        );
+      }
+      return sessions
+        .issueWebSocketToken(session.sessionId, {
+          ttl: NAMED_TALK_TICKET_TTL,
+          audience: "voice-named-talk",
+          proofKeyThumbprint: effectiveProofKeyThumbprint,
+          environmentId: currentEnvironmentId,
+          singleUse: true,
+        })
+        .pipe(
+          Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
+          Effect.map(
+            (issued) =>
+              ({
+                ticket: Redacted.make(issued.token),
+                expiresAt: DateTime.toUtc(issued.expiresAt),
+              }) satisfies AuthWebSocketTicketResult,
+          ),
+          Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
+        );
+    }
+
+    return sessions
       .issueWebSocketToken(session.sessionId, {
         ...(input?.use ? { audience: input.use } : {}),
         ...(input?.use === "rpc" && session.proofKeyThumbprint
@@ -1253,16 +1444,59 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("EnvironmentAuth.issueWebSocketTicket"),
       );
+  };
 
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = (
     request,
   ) =>
     authenticateRequest(request).pipe(Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"));
 
+  const consumeSingleUseNamedTalkTicket = Effect.fn("EnvironmentAuth.consumeSingleUseNamedTalkTicket")(
+    function* (sessionId: AuthSessionId, tokenId: string) {
+      const replayKey = yield* digest
+        .digest(Digest.sha256, new TextEncoder().encode(`${currentEnvironmentId}:${tokenId}`))
+        .pipe(
+          Effect.map(Base64Url.encode),
+          Effect.mapError((cause) => new ServerAuthDpopReplayKeyCalculationError({ cause })),
+        );
+      const consumedAt = yield* DateTime.now;
+      yield* secretStore
+        .create(
+          `${NAMED_TALK_TICKET_REPLAY_MARKER_PREFIX}${replayKey}`,
+          new TextEncoder().encode(
+            [
+              `environmentId=${currentEnvironmentId}`,
+              `sessionId=${sessionId}`,
+              `jti=${tokenId}`,
+              `consumedAt=${DateTime.formatIso(consumedAt)}`,
+            ].join("\n"),
+          ),
+        )
+        .pipe(
+          Effect.mapError((error): ServerAuthInvalidCredentialError | ServerAuthInternalError =>
+            ServerSecretStore.isSecretAlreadyExistsError(error)
+              ? new ServerAuthInvalidCredentialError({
+                  diagnostic: "Single-use Named Talk WebSocket ticket was already consumed.",
+                  dpopFailureReason: "replay",
+                  cause: error,
+                })
+              : new ServerAuthDpopReplayStateRecordError({ cause: error }),
+          ),
+        );
+    },
+  );
+
   const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {
       const url = requestUrl(request);
       if (Option.isSome(url)) {
+        const wsTickets = url.value.searchParams.getAll("wsTicket");
+        const dpopParams = url.value.searchParams.getAll("dpop");
+        if (wsTickets.length > 1 || dpopParams.length > 1) {
+          return yield* new ServerAuthInvalidCredentialError({
+            diagnostic: "Duplicate WebSocket authentication query parameters are not allowed.",
+          });
+        }
         const query = yield* decodeWebSocketUpgradeQuery(
           Object.fromEntries(url.value.searchParams),
         ).pipe(Effect.orDie);
@@ -1271,7 +1505,30 @@ export const make = Effect.gen(function* () {
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
             .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
-          if (session.audience !== undefined && session.audience !== use) {
+          if (use === "voice-named-talk") {
+            if (session.audience !== "voice-named-talk") {
+              return yield* new ServerAuthInvalidCredentialError({
+                diagnostic: "Named Talk upgrade requires a dedicated voice-named-talk ticket.",
+              });
+            }
+            const allowedPrincipal =
+              (session.subject === CLOUD_CONNECT_SUBJECT &&
+                session.method === "dpop-access-token") ||
+              (session.subject === "one-time-token" &&
+                (session.method === "bearer-access-token" ||
+                  session.method === "dpop-access-token"));
+            if (
+              !session.tokenId ||
+              session.environmentId !== currentEnvironmentId ||
+              !session.proofKeyThumbprint ||
+              !allowedPrincipal
+            ) {
+              return yield* new ServerAuthInvalidCredentialError({
+                diagnostic:
+                  "Named Talk WebSocket ticket failed environment, session, or proof-key binding.",
+              });
+            }
+          } else if (session.audience !== undefined && session.audience !== use) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
             });
@@ -1297,6 +1554,9 @@ export const make = Effect.gen(function* () {
               Effect.provideService(Digest.Digest, digest),
             );
           }
+          if (use === "voice-named-talk" && session.tokenId) {
+            yield* consumeSingleUseNamedTalkTicket(session.sessionId, session.tokenId);
+          }
           return {
             sessionId: session.sessionId,
             subject: session.subject,
@@ -1306,8 +1566,21 @@ export const make = Effect.gen(function* () {
               ? { proofKeyThumbprint: session.proofKeyThumbprint }
               : {}),
             ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+            ...(session.audience || session.tokenId || session.environmentId
+              ? {
+                  webSocketTicket: {
+                    ...(session.audience ? { audience: session.audience } : {}),
+                    ...(session.tokenId ? { tokenId: session.tokenId } : {}),
+                    ...(session.environmentId ? { environmentId: session.environmentId } : {}),
+                  },
+                }
+              : {}),
           };
         }
+      }
+
+      if (use === "voice-named-talk") {
+        return yield* new ServerAuthMissingCredentialError({});
       }
 
       return yield* authenticateRequest(request);

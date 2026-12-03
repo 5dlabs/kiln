@@ -1,6 +1,7 @@
 // @effect-diagnostics globalTimers:off - imperative WebSocket and LiveKit callbacks own and clear their connect and response deadlines.
 import {
   VoiceRealtimeEvent,
+  type GeminiLiveVoiceSetting,
   type ModelSelection,
   type ThreadId,
   type VoiceRealtimeCommand,
@@ -130,6 +131,8 @@ export interface RealtimeVoiceConversationOptions {
   readonly attemptId?: string;
   /** When true, fail closed unless the server provisions LiveKit transport. */
   readonly requireLiveKit?: boolean;
+  /** When true, fail closed unless the server provisions a named LiveKit Talk agent (no ElevenLabs fallback). */
+  readonly requireNamedAgent?: boolean;
   /** When true, fail closed on undecodable `/ws/voice-realtime` control frames. */
   readonly strictControlFrames?: boolean;
   readonly onDiagnostic?: (diagnostic: RealtimeVoiceDiagnostic) => void;
@@ -1040,6 +1043,12 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
     }
     const event = decoded.value;
     if (event.type === "ready") {
+      if (input.requireNamedAgent) {
+        return finish(
+          "control-rejected",
+          "Named LiveKit Talk (Gemini Live) is required; fallback to ElevenLabs, Chirp, or fixtures is disabled.",
+        );
+      }
       if (input.requireLiveKit) {
         return finish("control-rejected", "Realtime voice requires LiveKit transport.");
       }
@@ -1117,11 +1126,20 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
       )
         return finish("control-rejected", "The voice session answered for a different attempt.");
       if (
-        input.requireLiveKit &&
+        (input.requireLiveKit || input.requireNamedAgent) &&
         event.effectiveTransport !== undefined &&
         event.effectiveTransport !== "livekit"
       ) {
         return finish("control-rejected", "Realtime voice requires LiveKit transport.");
+      }
+      if (
+        input.requireNamedAgent &&
+        (event.namedAgent !== true || event.namedSpeechMode !== "gemini-live")
+      ) {
+        return finish(
+          "control-rejected",
+          "Named LiveKit Talk (Gemini Live) is required; fallback to ElevenLabs, Chirp, or fixtures is disabled.",
+        );
       }
       namedAgent = event.namedAgent === true;
       transport = "livekit";
@@ -1260,8 +1278,12 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
         if (
           (event.event.type === "t3.named-run" || event.event.type === "t3.named-ack") &&
           pendingNamedInterrupts === 0
-        )
+        ) {
           room?.unfenceOutput?.();
+          if (event.event.type === "t3.named-ack") {
+            input.onAcknowledged?.();
+          }
+        }
         return;
       }
       if (transport !== "livekit") return;
@@ -1434,6 +1456,10 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
       if (muted) {
         input.onInputLevel?.(0);
       }
+    },
+    setGeminiVoice(voice: GeminiLiveVoiceSetting) {
+      if (closed || transport !== "livekit" || !namedAgent) return;
+      sendControl({ type: "set-voice", voice });
     },
     interrupt(reason: "manual-stop" | "speech-barge-in" = "manual-stop") {
       if (closed) return;

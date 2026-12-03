@@ -373,43 +373,73 @@ Add `--signed` after configuring the platform credentials in the
 [release runbook](./release.md). macOS passkeys need a signed, provisioned app; follow the
 [Connect setup](./connect-setup.md#desktop-passkeys) for local signing and renderer HMR.
 
-### Named LiveKit Talk on a local Dev desktop
+### Named LiveKit Talk on a local Dev session (Gemini Live only)
 
-Named Talk is an opt-in for one loopback-only Dev desktop backend and one chat. Keep the
-existing worker in registration-only mode until the fixture checks and handoff are approved.
-The named route uses the existing authenticated media WebSocket. The worker receives a
-room-bound grant over a private Unix socket and does not need a T3 bearer token.
+Named Talk is an opt-in for any loopback-only local Dev backend (`vp run dev` or `vp run dev:desktop`)
+and any authorized eligible chat in that environment — no fixed pilot thread is required.
+When enabled on a Dev server, **Gemini Live through the named worker (`t3-superbot-local`) is the
+only supported path**. The server, worker, and renderer all fail closed rather than falling back to
+ElevenLabs (direct or LiveKit bridge), Chirp (`google-split`), or `fixture`.
 
-For an approved handoff, configure an absolute, short socket directory owned by the Dev user
-with mode `0700`. Use the same `T3_DEV_NAMED_TALK_SOCKET_DIR` and private 64-character
-lowercase hex `T3_DEV_NAMED_TALK_WORKER_KEY` on both processes. Set
-`T3_DEV_NAMED_TALK_THREAD_ID` on the backend. On the worker set the matching
-`T3_AUTHORIZED_THREAD_IDS` to that single chat, `T3_DEV_NAMED_TALK_ENVIRONMENT_ID` to the
-Dev server’s persisted environment ID, and `LIVEKIT_AGENT_NAME=t3-superbot-local`. Use the
-same LiveKit project on both processes and keep speech on the fixture provider for offline
-acceptance. Start the replacement only after the registration-only worker has stopped.
-Reload only the Dev desktop backend after its named-worker configuration is in place.
+For iPhone testing from a local Dev desktop owner session, open **Settings → Connections →
+Authorized clients → Create link** and enable **Allow automatic Named Talk enrollment**. To have
+Desktop create an HTTPS address for you, select a **Temporary HTTPS route** duration. Desktop must
+already have a Cloudflare connector available and permit remote clients. Scan the resulting code
+from T3 mobile (use **Add route** if the environment is already saved). The one-time pairing code
+still expires independently of the selected route. Choose **Stop route** in Connections to close
+it early. This is a development-only direct route, not T3 Connect or an Expo bundle tunnel.
 
-An eligible chat uses its saved model. Opening Talk for another chat or selecting a different
-model rejects the attempt. Worker failure closes the attempt and never selects another route.
-Compare the renderer’s attempt ID and startup stage with the server’s named dispatch,
-worker authentication, and T3 run receipts. Those receipts omit speech and credentials.
+The named route uses the existing authenticated media WebSocket (`AuthOrchestrationReadScope` +
+`AuthOrchestrationOperateScope`). Each Talk attempt mints a fresh single-use room, correlation ID,
+and private Unix-socket grant scoped exclusively to the caller’s authorized thread and saved model.
+The worker never holds a T3 bearer token (`T3_AUTH_TOKEN` must remain unset) and cannot cross threads,
+models, or concurrent attempts.
 
-To roll back, stop the named worker and remove the named Talk variables from the Dev backend
-before its next approved reload. The existing Talk settings select the previous route again.
+For an approved cutover:
+1. Build the server bundle first if running `dev:desktop` (`vp --filter t3 run build`), because
+   Electron’s desktop backend executes `apps/server/dist/bin.mjs`.
+2. Create an absolute, short socket directory owned by the Dev user with mode `0700`
+   (for example `/tmp/t3-named-talk`), and generate a private 64-character lowercase hex
+   `T3_DEV_NAMED_TALK_WORKER_KEY` shared only between the Dev backend and worker (never exposed to
+   the renderer).
+3. Configure the **Gemini Live API key** directly in **T3 Settings → Voice → LiveKit Realtime**
+   (stored write-only in `ServerSecretStore` on the Dev server, or optionally linked to a
+   1Password secret reference in Settings → Secrets). Because the Dev server delivers the key
+   per-session over the authenticated `0700`/`0600` Unix-socket grant, launching the worker does
+   not require `op run` or `T3_GOOGLE_SPEECH_API_KEY` in the worker environment. Rotating or
+   removing the key in Settings → Voice takes effect on the next Talk session without restarting
+   the worker.
+4. Stop any existing fixture/registration-only `t3-superbot-local` worker before starting the
+   replacement so LiveKit never dispatches to a stale worker.
+5. Start the named worker with LiveKit credentials (via environment or local LiveKit CLI config
+   for the same project as the Dev server), setting:
+   - `LIVEKIT_AGENT_NAME=t3-superbot-local`
+   - `T3_SPEECH_PROVIDER=gemini-live`
+   - `SUPERBOT_ALLOW_METERED_SPEECH=1`
+   - `T3_DEV_NAMED_TALK_SOCKET_DIR=<private-0700-dir>`
+   - `T3_DEV_NAMED_TALK_WORKER_KEY=<64-hex-key>`
+   - `T3_DEV_NAMED_TALK_ENVIRONMENT_ID=<persisted-dev-environment-id>`
+   - Ensure `T3_AUTH_TOKEN` is unset (and `T3_GOOGLE_SPEECH_API_KEY` is not needed).
+6. Reload/restart only the Dev backend (during a safe window when no active runs would be
+   interrupted) with matching `T3_DEV_NAMED_TALK_SOCKET_DIR` and `T3_DEV_NAMED_TALK_WORKER_KEY`
+   (and optionally `T3_DEV_NAMED_TALK_SPEECH_MODE=gemini-live`). Confirm
+   `/.well-known/t3/environment` reports `capabilities.voiceNamedTalk: true`.
 
-The opt-in `T3_SPEECH_PROVIDER=google-split` mode uses the Google Developer API
-`gemini-3.5-transcribe-live` for input only and Cloud TTS `en-US-Chirp3-HD-Charon`
-for output. It requires the existing, separately authorized `T3_GOOGLE_SPEECH_API_KEY`
-binding and `T3_GOOGLE_SPEECH_ADC_PATH` pointing to an existing ADC configuration with
-Cloud TTS access. The worker does not use ambient Google credentials or open a provider
-connection at registration. Keep `SUPERBOT_ALLOW_METERED_SPEECH` unset until real provider
-use is approved. A configured speech mode and a named dispatch do not imply playback.
-The renderer reports separately when its unmuted audio element is advancing and inbound RTP reports audio energy. This does not establish that sound reached the speakers.
+Any authorized, non-archived, non-deleted, regular chat uses its saved model. Selecting an unsaved
+model, an ineligible thread (archived, deleted, side chat, or provider subagent), a concurrent
+second attempt, a missing/invalid Gemini Live API key, or a worker running in
+`fixture`/`google-split`/ElevenLabs mode fails closed with a clear error and never falls back.
+Compare the renderer’s attempt ID, route badge (`t3-superbot-local · Gemini 3.8 Live configured`),
+and startup stage with the server’s named dispatch, worker authentication, and T3 run receipts.
+Those receipts omit speech and credentials.
+
+To roll back, stop the named worker and remove all `T3_DEV_NAMED_TALK_*` variables from the Dev
+backend before its next approved reload.
 
 The `gemini-live` mode uses Gemini Transcribe Live for microphone input and an isolated
-`gemini-3.8-live` session to narrate each completed T3 result. It uses the existing
-`T3_GOOGLE_SPEECH_API_KEY` binding. After the worker accepts an utterance, a separate
+`gemini-3.8-live` session to narrate each completed T3 result using the Gemini Live API key
+configured in T3 Settings and delivered exclusively through the authenticated per-session Unix-socket
+grant (never via LiveKit dispatch metadata or browser/remote responses). After the worker accepts an utterance, a separate
 tool-free Gemini Live session receives only the fixed acknowledgment request, “I heard you.”
 T3 can start the work while this session runs. Before playing any acknowledgment audio, the
 worker checks the full output transcript and sends the same bounded PCM to

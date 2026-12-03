@@ -11,7 +11,9 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -24,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
+import { isDevNamedTalkEnvironment } from "../voice/NamedLiveKitTalk.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -211,12 +214,18 @@ export const make = Effect.gen(function* () {
   const namedTalkDirectory = yield* Config.String("T3_DEV_NAMED_TALK_SOCKET_DIR").pipe(
     Config.withDefault(""),
   );
+  const namedTalkWorkerKeyPresent = yield* Config.Redacted("T3_DEV_NAMED_TALK_WORKER_KEY").pipe(
+    Config.option,
+    Effect.map((value) => Option.isSome(value) && Redacted.value(value.value).trim() !== ""),
+  );
+  const namedTalkSpeechMode = yield* Config.String("T3_DEV_NAMED_TALK_SPEECH_MODE").pipe(
+    Config.withDefault(""),
+  );
   const voiceNamedTalk =
-    namedTalkDirectory !== "" &&
-    serverConfig.mode === "desktop" &&
-    serverConfig.devUrl !== undefined &&
-    ["127.0.0.1", "::1", "localhost"].includes(serverConfig.host ?? "") &&
-    !serverConfig.tailscaleServeEnabled;
+    (namedTalkDirectory.trim() !== "" ||
+      namedTalkWorkerKeyPresent ||
+      namedTalkSpeechMode.trim() !== "") &&
+    isDevNamedTalkEnvironment(serverConfig);
 
   const databaseMigration = databaseMigrationHead(serverConfig.dbPath);
   const descriptor: ExecutionEnvironmentDescriptor = {

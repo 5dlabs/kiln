@@ -21,6 +21,7 @@ import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-typ
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
+import { ConnectionDeviceProofDetails } from "./ConnectionDeviceProofDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { environmentStatusText } from "./environmentStatusText";
@@ -207,6 +208,9 @@ export function ConnectionEnvironmentRow(props: {
               hostLabel={props.environment.environmentLabel}
               diagnosis={diagnosis}
             />
+          ) : null}
+          {__DEV__ && enabled && props.environment.connectionState === "connected" ? (
+            <ConnectionDeviceProofDetails environmentId={props.environment.environmentId} />
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">

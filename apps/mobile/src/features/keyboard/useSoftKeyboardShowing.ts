@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
+import { KeyboardController, KeyboardEvents } from "../../native/keyboardController";
 
 // `useKeyboardState` only flips on willShow and didHide. This follows the will-events, so a
 // layout that makes room for the keyboard gives it back as soon as the keyboard starts hiding.

@@ -6,6 +6,7 @@ import {
   type AuthClientSession,
   type AuthEnvironmentScope,
   AuthWebSocketTicketUse,
+  EnvironmentId,
   RuntimeMode,
   type ServerAuthSessionMethod,
 } from "@t3tools/contracts";
@@ -64,6 +65,8 @@ export interface VerifiedSession {
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
   readonly audience?: AuthWebSocketTicketUse;
+  readonly tokenId?: string;
+  readonly environmentId?: EnvironmentId;
 }
 
 export type SessionCredentialChange =
@@ -231,6 +234,19 @@ export class WebSocketSessionRevokedError extends Schema.TaggedError<WebSocketSe
   }
 }
 
+export class WebSocketTokenEnvironmentMismatchError extends Schema.TaggedError<WebSocketTokenEnvironmentMismatchError>()(
+  "WebSocketTokenEnvironmentMismatchError",
+  {
+    sessionId: AuthSessionId,
+    expectedEnvironmentId: EnvironmentId,
+    actualEnvironmentId: EnvironmentId,
+  },
+) {
+  override get message(): string {
+    return "Websocket token environment does not match this environment.";
+  }
+}
+
 export const SessionCredentialInvalidError = Schema.Union([
   MalformedSessionTokenError,
   InvalidSessionTokenSignatureError,
@@ -246,6 +262,7 @@ export const SessionCredentialInvalidError = Schema.Union([
   UnknownWebSocketSessionError,
   WebSocketSessionExpiredError,
   WebSocketSessionRevokedError,
+  WebSocketTokenEnvironmentMismatchError,
 ]);
 export type SessionCredentialInvalidError = typeof SessionCredentialInvalidError.Type;
 export const isSessionCredentialInvalidError = Schema.is(SessionCredentialInvalidError);
@@ -371,6 +388,7 @@ export type SessionCredentialError = typeof SessionCredentialError.Type;
 export class SessionStore extends Context.Service<
   SessionStore,
   {
+    readonly environmentId: EnvironmentId;
     readonly cookieName: string;
     readonly legacyCookieName: string | undefined;
     readonly issue: (input?: {
@@ -392,6 +410,8 @@ export class SessionStore extends Context.Service<
         readonly ttl?: Duration.Duration;
         readonly audience?: AuthWebSocketTicketUse;
         readonly proofKeyThumbprint?: string;
+        readonly environmentId?: EnvironmentId;
+        readonly singleUse?: boolean;
       },
     ) => Effect.Effect<
       {
@@ -448,6 +468,8 @@ const WebSocketClaims = Schema.Struct({
   v: Schema.Literal(1),
   kind: Schema.Literal("websocket"),
   sid: AuthSessionId,
+  jti: Schema.optionalKey(Schema.String),
+  env: Schema.optionalKey(EnvironmentId),
   aud: Schema.optionalKey(AuthWebSocketTicketUse),
   jkt: Schema.optionalKey(Schema.String),
   iat: Schema.Number,
@@ -856,10 +878,18 @@ const make = Effect.gen(function* () {
     const expiresAt = DateTime.add(issuedAt, {
       milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_WEBSOCKET_TOKEN_TTL),
     });
+    const jti =
+      input?.singleUse || input?.audience === "voice-named-talk"
+        ? yield* random
+            .uuidV4()
+            .pipe(Effect.mapError((cause) => new WebSocketTokenIssueError({ sessionId, cause })))
+        : undefined;
     const claims: WebSocketClaims = {
       v: 1,
       kind: "websocket",
       sid: sessionId,
+      ...(jti ? { jti } : {}),
+      ...(input?.environmentId ? { env: input.environmentId } : {}),
       ...(input?.audience ? { aud: input.audience } : {}),
       ...(input?.proofKeyThumbprint ? { jkt: input.proofKeyThumbprint } : {}),
       iat: issuedAt.epochMilliseconds,
@@ -903,6 +933,21 @@ const make = Effect.gen(function* () {
     );
     if (claims.sid.startsWith(REUSABLE_DEV_SESSION_PREFIX) && claims.sid !== devAuth?.sessionId) {
       return yield* new UnknownWebSocketSessionError({ sessionId: claims.sid });
+    }
+    if (claims.env !== undefined && claims.env !== cookieInput.environmentId) {
+      return yield* new WebSocketTokenEnvironmentMismatchError({
+        sessionId: claims.sid,
+        expectedEnvironmentId: cookieInput.environmentId,
+        actualEnvironmentId: claims.env,
+      });
+    }
+    if (
+      claims.aud === "voice-named-talk" &&
+      (!claims.jti || !claims.env || !claims.jkt)
+    ) {
+      return yield* new InvalidWebSocketTokenPayloadError({
+        cause: "voice-named-talk ticket requires jti, env, and jkt claims.",
+      });
     }
 
     const observedAt = yield* DateTime.now;
@@ -955,6 +1000,8 @@ const make = Effect.gen(function* () {
       scopes: row.value.scopes,
       ...(claims.aud ? { audience: claims.aud } : {}),
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+      ...(claims.jti ? { tokenId: claims.jti } : {}),
+      ...(claims.env ? { environmentId: claims.env } : {}),
     } satisfies VerifiedWebSocketTicket;
   });
 
@@ -1099,6 +1146,7 @@ const make = Effect.gen(function* () {
   });
 
   return SessionStore.of({
+    environmentId: cookieInput.environmentId,
     cookieName,
     legacyCookieName,
     issue,

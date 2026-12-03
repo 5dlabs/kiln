@@ -6,14 +6,19 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { VoiceConversationSnapshot } from "../../speech/voiceConversation";
 import { VoiceAgentDock } from "./beui/components/premium/voice-agent/voice-agent-dock";
 import { VoiceAgentSession } from "./beui/components/premium/voice-agent/voice-agent-session";
+import { SuperbotOpenGlyph } from "./SuperbotOpenGlyph";
 import {
   dockBackSuperbot,
+  getSuperbotAppearance,
   getSuperbotSurfaceSnapshot,
   mapSnapshotToVoiceAgentStatus,
+  nextSuperbotVoiceContextSeq,
   popOutSuperbot,
   registerDockFocusTarget,
+  registerPopoutHostController,
   resetSuperbotSurfaceStoreForTests,
   resolveSuperbotTransportBadge,
+  setSuperbotAppearance,
 } from "./superbotSurfaceStore";
 
 afterEach(() => {
@@ -59,6 +64,8 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
     expect(dockHtml).toContain('data-slot="halo-orb-glow"');
     expect(dockHtml).toContain('data-slot="halo-orb-rim"');
     expect(dockHtml).toContain("Pop out Voice Assistant");
+    expect(dockHtml).toContain('aria-label="End call"');
+    expect(dockHtml).not.toContain(">Stop</span>");
 
     const sessionHtml = renderToStaticMarkup(
       createElement(VoiceAgentSession, {
@@ -81,11 +88,33 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
     expect(sessionHtml).toContain('data-slot="voice-agent-session"');
     expect(sessionHtml).toContain('data-appearance="halo"');
     expect(sessionHtml).toContain('data-slot="halo-orb-glow"');
-    expect(sessionHtml).toContain("Dock back");
-    expect(sessionHtml).toContain("Stop speaking");
+    expect(sessionHtml).toContain('aria-label="Dock back into T3"');
+    expect(sessionHtml).toContain('aria-label="Stop speaking"');
+    expect(sessionHtml).toContain('aria-label="End call"');
+    expect(sessionHtml).not.toContain(">Dock back</span>");
+    expect(sessionHtml).not.toContain(">Stop speaking</span>");
+    expect(sessionHtml).not.toContain(">End call</span>");
     expect(sessionHtml).toContain("Check the build status.");
     expect(sessionHtml).toContain("The build is green.");
     expect(sessionHtml).toContain('aria-label="Send a text message to Superbot"');
+
+    const idleSessionHtml = renderToStaticMarkup(
+      createElement(VoiceAgentSession, {
+        title: "Superbot",
+        status: "idle",
+        onStart: () => undefined,
+        onEnd: () => undefined,
+        onDockBack: () => undefined,
+      }),
+    );
+    expect(idleSessionHtml).toContain('aria-label="Talk"');
+    expect(idleSessionHtml).not.toContain('title="');
+    expect(idleSessionHtml).not.toContain(">Talk</span>");
+
+    const openGlyphHtml = renderToStaticMarkup(createElement(SuperbotOpenGlyph));
+    expect(openGlyphHtml).toContain('data-slot="superbot-open-glyph"');
+    expect(openGlyphHtml).toContain('data-glyph="superbot-01-open"');
+    expect(openGlyphHtml).toContain('aria-hidden="true"');
   });
 
   it("maps live, speaking, thinking, connecting, error, and ended snapshots accurately", () => {
@@ -109,7 +138,10 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
 
   it("transfers active surface cleanly across rapid Pop out and Dock back transitions without duplicating ownership and restores keyboard focus", async () => {
     const dockFocus = vi.fn();
+    const openOrFocus = vi.fn();
+    const focus = vi.fn();
     registerDockFocusTarget(dockFocus);
+    registerPopoutHostController({ openOrFocus, focus });
 
     expect(getSuperbotSurfaceSnapshot().surface).toBe("docked");
 
@@ -120,9 +152,14 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
       popOutCount: 1,
       dockBackCount: 0,
     });
-    // Idempotent second popOut call does not increment or duplicate
+    expect(openOrFocus).toHaveBeenCalledTimes(1);
+    expect(focus).not.toHaveBeenCalled();
+
+    // Idempotent second popOut call focuses the existing popout without incrementing or duplicating
     popOutSuperbot();
     expect(getSuperbotSurfaceSnapshot().popOutCount).toBe(1);
+    expect(openOrFocus).toHaveBeenCalledTimes(1);
+    expect(focus).toHaveBeenCalledTimes(1);
 
     dockBackSuperbot();
     expect(getSuperbotSurfaceSnapshot()).toMatchObject({
@@ -134,6 +171,7 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
     expect(dockFocus).toHaveBeenCalledTimes(1);
 
     popOutSuperbot();
+    expect(openOrFocus).toHaveBeenCalledTimes(2);
     dockBackSuperbot();
     await Promise.resolve();
     expect(getSuperbotSurfaceSnapshot()).toMatchObject({
@@ -323,5 +361,22 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
     expect(sessionHtml).toContain('data-transport-state="livekit"');
     expect(sessionHtml).toContain('data-effective-transport="livekit"');
     expect(sessionHtml).toContain("LiveKit Cloud · ElevenLabs voice");
+  });
+
+  it("defaults presence appearance to orb, switches to mascot without disturbing surface state, and increments contextSeq monotonically", () => {
+    expect(getSuperbotAppearance()).toBe("orb");
+    const before = getSuperbotSurfaceSnapshot();
+    setSuperbotAppearance("mascot");
+    expect(getSuperbotAppearance()).toBe("mascot");
+    expect(getSuperbotSurfaceSnapshot()).toEqual(before);
+
+    setSuperbotAppearance("orb");
+    expect(getSuperbotAppearance()).toBe("orb");
+
+    expect(nextSuperbotVoiceContextSeq()).toBe(1);
+    expect(nextSuperbotVoiceContextSeq()).toBe(2);
+    resetSuperbotSurfaceStoreForTests();
+    expect(getSuperbotAppearance()).toBe("orb");
+    expect(nextSuperbotVoiceContextSeq()).toBe(1);
   });
 });

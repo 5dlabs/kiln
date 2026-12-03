@@ -2,7 +2,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -10,8 +10,10 @@ import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type AuthClientSession,
+  type AuthNamedTalkPairedDeviceState,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
+  type TemporaryTalkRoute,
   type AdvertisedEndpoint,
   type DesktopServerExposureState,
   type DesktopWslState,
@@ -25,10 +27,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
+import { useNowSecond } from "../../hooks/useNowSecond";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
+  formatAccessTimestamp,
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
   resolveLocalVersionStatusLabel,
@@ -318,9 +323,20 @@ function ConnectionsSettingsContent({
     ReadonlyMap<string, string>
   >(() => new Map());
   const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
+  const [temporaryTalkRoutesByLink, setTemporaryTalkRoutesByLink] = useState<
+    ReadonlyMap<string, TemporaryTalkRoute>
+  >(() => new Map());
+  const [activeTemporaryTalkRoute, setActiveTemporaryTalkRoute] = useState<
+    TemporaryTalkRoute | undefined
+  >();
   const handlePairingLinkCreated = (created: AuthPairingCredentialResult) => {
     setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
     setNewestPairingLinkId(created.id);
+    const route = created.temporaryTalkRoute;
+    if (route) {
+      setTemporaryTalkRoutesByLink((current) => new Map(current).set(created.id, route));
+      setActiveTemporaryTalkRoute(route);
+    }
   };
   const [revokingDesktopPairingLinkId, setRevokingDesktopPairingLinkId] = useState<string | null>(
     null,
@@ -394,6 +410,9 @@ function ConnectionsSettingsContent({
         })
       : null,
   );
+  const stopTemporaryTalkRoute = useAtomCommand(authEnvironment.stopTemporaryTalkRoute, {
+    reportFailure: false,
+  });
   const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
     reportFailure: false,
   });
@@ -401,6 +420,20 @@ function ConnectionsSettingsContent({
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
+  const listNamedTalkDevices = useAtomCommand(authEnvironment.listNamedTalkDevices, {
+    reportFailure: false,
+  });
+  const approveNamedTalkDevice = useAtomCommand(authEnvironment.approveNamedTalkDevice, {
+    reportFailure: false,
+  });
+  const revokeNamedTalkDevice = useAtomCommand(authEnvironment.revokeNamedTalkDevice, {
+    reportFailure: false,
+  });
+  const [namedTalkOwnerAuthorized, setNamedTalkOwnerAuthorized] = useState(false);
+  const [namedTalkDevicesBySessionId, setNamedTalkDevicesBySessionId] = useState<
+    ReadonlyMap<string, AuthNamedTalkPairedDeviceState>
+  >(() => new Map());
+  const [updatingNamedTalkSessionId, setUpdatingNamedTalkSessionId] = useState<string | null>(null);
   const desktopNetworkAccess = useEnvironmentQuery(
     showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
   );
@@ -644,6 +677,102 @@ function ConnectionsSettingsContent({
       );
     }
     setIsRevokingOtherDesktopClients(false);
+  };
+
+  const refreshNamedTalkDevices = useCallback(async () => {
+    if (!showsAccess || !canWriteAccess || !isPrimaryAccess || accessEnvironmentId === null) {
+      setNamedTalkOwnerAuthorized(false);
+      setNamedTalkDevicesBySessionId(new Map());
+      return;
+    }
+    const result = await listNamedTalkDevices({ environmentId: accessEnvironmentId, input: null });
+    if (result._tag === "Success") {
+      setNamedTalkOwnerAuthorized(result.value.ownerAuthorized);
+      setActiveTemporaryTalkRoute(result.value.temporaryTalkRoute);
+      setNamedTalkDevicesBySessionId(
+        new Map(result.value.devices.map((device) => [device.sessionId, device])),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      setNamedTalkOwnerAuthorized(false);
+      setNamedTalkDevicesBySessionId(new Map());
+    }
+  }, [accessEnvironmentId, canWriteAccess, isPrimaryAccess, listNamedTalkDevices, showsAccess]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads local-owner Named Talk paired device statuses when Access settings are visible
+  useEffect(() => {
+    void refreshNamedTalkDevices();
+  }, [refreshNamedTalkDevices, desktopClientSessions.length]);
+
+  const handleApproveNamedTalkDevice = async (
+    sessionId: ServerClientSessionRecord["sessionId"],
+    enrollmentId: string,
+  ) => {
+    if (
+      accessEnvironmentId === null ||
+      !readEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope)
+    )
+      return;
+    setUpdatingNamedTalkSessionId(sessionId);
+    setDesktopAccessManagementMutationError(null);
+    const result = await approveNamedTalkDevice({
+      environmentId: accessEnvironmentId,
+      input: { sessionId, enrollmentId },
+    });
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: "Named Talk approved",
+        description: `Authorized this device for Named Talk via ${result.value.allowedHost}.`,
+      });
+      await refreshNamedTalkDevices();
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      const message = error instanceof Error ? error.message : "Failed to approve Named Talk.";
+      setDesktopAccessManagementMutationError(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not approve Named Talk",
+          description: message,
+        }),
+      );
+    }
+    setUpdatingNamedTalkSessionId(null);
+  };
+
+  const handleRevokeNamedTalkDevice = async (sessionId: ServerClientSessionRecord["sessionId"]) => {
+    if (
+      accessEnvironmentId === null ||
+      !readEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope)
+    )
+      return;
+    setUpdatingNamedTalkSessionId(sessionId);
+    setDesktopAccessManagementMutationError(null);
+    const result = await revokeNamedTalkDevice({
+      environmentId: accessEnvironmentId,
+      input: { sessionId },
+    });
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: "Named Talk revoked",
+        description:
+          "This paired device can no longer start remote Named Talk without new approval.",
+      });
+      await refreshNamedTalkDevices();
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      const message = error instanceof Error ? error.message : "Failed to revoke Named Talk.";
+      setDesktopAccessManagementMutationError(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not revoke Named Talk",
+          description: message,
+        }),
+      );
+    }
+    setUpdatingNamedTalkSessionId(null);
   };
 
   const handleSetSavedBackendEnabled = async (environmentId: EnvironmentId, enabled: boolean) => {
@@ -1040,6 +1169,7 @@ function ConnectionsSettingsContent({
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
+      temporaryTalkRoutesByLink={temporaryTalkRoutesByLink}
       sharedPairingLinkId={newestPairingLinkId}
       clientSessions={clientSessions}
       revokingPairingLinkId={revokingDesktopPairingLinkId}
@@ -1047,6 +1177,12 @@ function ConnectionsSettingsContent({
       onRevokePairingLink={handleRevokeDesktopPairingLink}
       onRevokeClientSession={handleRevokeDesktopClientSession}
       canRevoke={canWriteAccess}
+      namedTalkDevicesBySessionId={namedTalkDevicesBySessionId}
+      updatingNamedTalkSessionId={updatingNamedTalkSessionId}
+      onApproveNamedTalkDevice={(sessionId, enrollmentId) =>
+        void handleApproveNamedTalkDevice(sessionId, enrollmentId)
+      }
+      onRevokeNamedTalkDevice={(sessionId) => void handleRevokeNamedTalkDevice(sessionId)}
     />
   );
   const renderAuthorizedClients = () => (
@@ -1256,6 +1392,33 @@ function ConnectionsSettingsContent({
             ) : null}
           </SettingsSection>
 
+          {namedTalkOwnerAuthorized && activeTemporaryTalkRoute ? (
+            <TemporaryTalkRouteRow
+              key={activeTemporaryTalkRoute.id}
+              route={activeTemporaryTalkRoute}
+              onStop={async () => {
+                if (accessEnvironmentId === null) return false;
+                const routeId = activeTemporaryTalkRoute.id;
+                const result = await stopTemporaryTalkRoute({
+                  environmentId: accessEnvironmentId,
+                  input: { id: routeId },
+                });
+                if (result._tag !== "Success") return false;
+                setActiveTemporaryTalkRoute((current) =>
+                  current?.id === routeId ? undefined : current,
+                );
+                for (const [linkId, route] of temporaryTalkRoutesByLink) {
+                  if (route.id === routeId)
+                    setCreatedPairingCredentials((current) => {
+                      const next = new Map(current);
+                      next.delete(linkId);
+                      return next;
+                    });
+                }
+                return true;
+              }}
+            />
+          ) : null}
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"
@@ -1274,6 +1437,7 @@ function ConnectionsSettingsContent({
                   <AuthorizedClientsHeaderAction
                     environmentId={accessEnvironmentId}
                     delegatableScopes={currentSessionScopes ?? []}
+                    canOptInNamedTalk={namedTalkOwnerAuthorized}
                     onPairingLinkCreated={handlePairingLinkCreated}
                     clientSessions={
                       canReadAccess &&
@@ -1652,5 +1816,46 @@ function ConnectionsSettingsContent({
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
     </SettingsPageContainer>
+  );
+}
+
+function TemporaryTalkRouteRow({
+  route,
+  onStop,
+}: {
+  route: TemporaryTalkRoute;
+  onStop: () => Promise<boolean>;
+}) {
+  const now = useNowSecond();
+  const [stopping, setStopping] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (route.expiresAt.epochMilliseconds <= now) return null;
+  return (
+    <SettingsRow
+      title="Temporary HTTPS Talk route"
+      description={
+        failed
+          ? "Could not stop the route. Try again."
+          : `Expires ${formatAccessTimestamp(DateTime.formatIso(route.expiresAt))}`
+      }
+      control={
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={stopping}
+          onClick={() => {
+            setStopping(true);
+            void onStop()
+              .then(
+                (stopped) => setFailed(!stopped),
+                () => setFailed(true),
+              )
+              .finally(() => setStopping(false));
+          }}
+        >
+          {stopping ? "Stopping…" : "Stop route"}
+        </Button>
+      }
+    />
   );
 }

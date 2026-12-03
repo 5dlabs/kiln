@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./superbotTaskPicker": {
+      "types": "./src/superbotTaskPicker.ts",
+      "import": "./src/superbotTaskPicker.ts"
+    },
     "./pullRequestAnchor": {
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"

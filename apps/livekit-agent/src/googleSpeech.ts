@@ -3,6 +3,7 @@ import { TextToSpeechClient } from "@google-cloud/text-to-speech";
 import { GoogleGenAI, Modality, type LiveServerMessage } from "@google/genai";
 import { stt, tts, type AudioBuffer, type APIConnectOptions } from "@livekit/agents";
 import { AudioFrame } from "@livekit/rtc-node";
+import { isValidGeminiLiveApiKey } from "@t3tools/contracts";
 import { registerRedactedSecret } from "./diagnostics.ts";
 
 export const TRANSCRIBE_MODEL = "gemini-3.5-transcribe-live";
@@ -11,13 +12,17 @@ const INPUT_RATE = 16000;
 const OUTPUT_RATE = 24000;
 const NO_RETRY = { maxRetry: 0, retryIntervalMs: 0, timeoutMs: 15_000 };
 
-export function geminiSpeechKey(env: NodeJS.ProcessEnv) {
-  const geminiKey = env.T3_GOOGLE_SPEECH_API_KEY?.trim() ?? "";
-  if (!/^(?:AIza[\w-]{30,}|AQ\.[\w.-]{20,})$/.test(geminiKey)) {
+export function validateGeminiSpeechKey(raw: string | undefined): string {
+  const geminiKey = raw?.trim() ?? "";
+  if (!isValidGeminiLiveApiKey(geminiKey)) {
     throw new Error("Google speech requires the approved Gemini key.");
   }
   registerRedactedSecret(geminiKey);
   return geminiKey;
+}
+
+export function geminiSpeechKey(env: NodeJS.ProcessEnv) {
+  return validateGeminiSpeechKey(env.T3_GOOGLE_SPEECH_API_KEY);
 }
 
 export function googleSpeechCredentials(env: NodeJS.ProcessEnv) {

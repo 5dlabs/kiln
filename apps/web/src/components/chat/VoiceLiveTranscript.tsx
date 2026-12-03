@@ -2,6 +2,8 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useVoiceConversation } from "../../speech/voiceConversation";
+import { useSuperbotSurface } from "../superbot/superbotSurfaceStore";
+import { readCachedSuperbotThreadId } from "../superbot/superbotTaskContext";
 
 /**
  * Words being spoken right now, shown at the foot of the chat while a conversation is on. They
@@ -13,14 +15,29 @@ export function VoiceLiveTranscript(props: {
   readonly threadId: ThreadId | null;
 }) {
   const conversation = useVoiceConversation();
+  const surfaceState = useSuperbotSurface();
   const voiceThreadId = useEnvironmentSettings(
     props.environmentId,
     (settings) => settings.voiceRouterThreadId,
   );
+  const superbotThreadId = useEnvironmentSettings(
+    props.environmentId,
+    (settings) => settings.superbotThreadId,
+  );
   if (conversation?.phase !== "live" || conversation.environmentId !== props.environmentId)
     return null;
-  if (conversation.realtimeTarget && props.threadId !== conversation.realtimeTarget.threadId)
-    return null;
+  if (conversation.realtimeTarget) {
+    if (surfaceState.surface === "popout") return null;
+    const durableSuperbotThreadId =
+      superbotThreadId ?? readCachedSuperbotThreadId(props.environmentId) ?? voiceThreadId;
+    if (
+      props.threadId === null ||
+      props.threadId !== conversation.realtimeTarget.threadId ||
+      (durableSuperbotThreadId !== null && props.threadId !== durableSuperbotThreadId)
+    ) {
+      return null;
+    }
+  }
   const hearing = !conversation.heardFinal && conversation.heard.trim() !== "";
   // In the voice thread the reply is already on screen as it is written, so it is not shown twice.
   const speaking =
@@ -37,14 +54,14 @@ export function VoiceLiveTranscript(props: {
         <p className="min-w-0 text-secondary-label italic">
           <span className="mr-2 text-xs not-italic text-muted-foreground">
             {conversation.realtimeTarget ? "Assistant" : "Speaking"}
-          </span>{" "}
-          {speaking.text}
+          </span>
+          {` ${speaking.text}`}
         </p>
       ) : null}
       {hearing ? (
         <p className="min-w-0 text-secondary-label italic">
-          <span className="mr-2 text-xs not-italic text-muted-foreground">You</span>{" "}
-          {conversation.heard}…
+          <span className="mr-2 text-xs not-italic text-muted-foreground">You</span>
+          {` ${conversation.heard}…`}
         </p>
       ) : null}
     </div>

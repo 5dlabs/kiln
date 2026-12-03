@@ -169,11 +169,13 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
     };
   });
 
+  const isHeld = projection.runs.some((run) => run.status === "queued" && run.queueHeld === true);
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld,
     canSendNow:
+      isHeld &&
       activeRun === null &&
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,

@@ -2,19 +2,19 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  ThreadId,
   type EnvironmentId,
   type ModelSelection,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { AudioLinesIcon, ExternalLinkIcon } from "lucide-react";
+import { useRef } from "react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
+import { randomUUID } from "../../lib/utils";
 import {
-  selectRealtimeVoiceThread,
+  getVoiceConversationSnapshot,
   startVoiceConversation,
-  stopVoiceConversation,
   useVoiceConversation,
   type EnsureRealtimeThreadResult,
 } from "../../speech/voiceConversation";
@@ -26,14 +26,18 @@ import {
 } from "../../speech/voiceConversationStatus";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { popOutSuperbot, useSuperbotSurface } from "../superbot/superbotSurfaceStore";
+import { SuperbotOpenGlyph } from "../superbot/SuperbotOpenGlyph";
+import { popOutSuperbot } from "../superbot/superbotSurfaceStore";
+import { isEligibleSuperbotTaskThread, selectSuperbotTask } from "../superbot/superbotTaskContext";
+import { useSuperbotThread } from "../superbot/useSuperbotThread";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /**
- * Single full-duplex Talk action in the composer.
- * Starts the unified realtime conversation for the active thread (never silently substituting the
- * legacy voice router route), with no competing duplicate Voice/Realtime triggers.
+ * Single one-action Superbot entry in the composer (replacing the old Talk waveform while
+ * leaving dictation untouched).
+ * One tap starts or joins Talk (always bound to the durable Super Thread) and immediately
+ * opens or focuses the full-size Superbot orb view without intermediate dialogs or duplicates.
  */
 export function ComposerVoiceConversationButton(props: {
   readonly environmentId: EnvironmentId;
@@ -42,14 +46,9 @@ export function ComposerVoiceConversationButton(props: {
   readonly realtimeThreadBlockedReason?: string | undefined;
   readonly ensureRealtimeThread?: (() => Promise<EnsureRealtimeThreadResult>) | undefined;
 }) {
-  const {
-    environmentId,
-    threadId,
-    modelSelection,
-    realtimeThreadBlockedReason,
-    ensureRealtimeThread,
-  } = props;
+  const { environmentId } = props;
   const navigate = useNavigate();
+  const startingRef = useRef(false);
   const supported = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.voiceConversation === true,
@@ -63,6 +62,10 @@ export function ComposerVoiceConversationButton(props: {
     (config) => config?.environment.capabilities.voiceNamedTalk === true,
   );
   const elevenLabs = useEnvironmentSettings(environmentId, (settings) => settings.elevenLabs);
+  const superbotThreadSettingId = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.superbotThreadId,
+  );
   const voiceThreadId = useEnvironmentSettings(
     environmentId,
     (settings) => settings.voiceRouterThreadId,
@@ -73,35 +76,37 @@ export function ComposerVoiceConversationButton(props: {
   const grant = useVoiceConversationGrant();
   const microphoneId = useClientSettings().voiceMicrophone;
   const conversation = useVoiceConversation();
-  const surfaceState = useSuperbotSurface();
+  const superbot = useSuperbotThread({ environmentId });
   if (!supported) return null;
 
   const running = conversation?.phase === "connecting" || conversation?.phase === "live";
   // One conversation per window: while it runs elsewhere, this composer cannot start another.
   const elsewhere = running && conversation.environmentId !== environmentId;
-  const blocker =
-    threadId !== undefined
-      ? realtimeChatVoiceBlocker({
-          realtimeSupported,
-          namedTalk: namedTalkSupported,
-          connected: prepared !== null && canTalk,
-          canRead,
-          keySaved: elevenLabs.apiKey !== "",
-          voiceId: elevenLabs.voiceId,
-          zeroRetention: elevenLabs.zeroRetention,
-          serverLocation: elevenLabs.serverLocation,
-          consented: grant?.destination.environmentId === environmentId,
-        })
-      : voiceConversationBlocker({
-          connected: prepared !== null && canTalk,
-          keySaved: elevenLabs.apiKey !== "",
-          voiceId: elevenLabs.voiceId,
-          voiceThreadId,
-          consented: grant?.destination.environmentId === environmentId,
-        });
+  const useRealtime = realtimeSupported || namedTalkSupported;
+  const blocker = useRealtime
+    ? realtimeChatVoiceBlocker({
+        realtimeSupported: useRealtime,
+        namedTalk: namedTalkSupported,
+        connected: prepared !== null && canTalk,
+        canRead,
+        keySaved: elevenLabs.apiKey !== "",
+        voiceId: elevenLabs.voiceId,
+        zeroRetention: elevenLabs.zeroRetention,
+        serverLocation: elevenLabs.serverLocation,
+        consented: grant?.destination.environmentId === environmentId,
+      })
+    : voiceConversationBlocker({
+        connected: prepared !== null && canTalk,
+        keySaved: elevenLabs.apiKey !== "",
+        voiceId: elevenLabs.voiceId,
+        voiceThreadId,
+        consented: grant?.destination.environmentId === environmentId,
+      });
 
+  const durableSuperbotThreadId =
+    superbot.conversationThreadId ?? superbotThreadSettingId ?? voiceThreadId ?? null;
   const label = running
-    ? "End voice conversation"
+    ? "Open Superbot"
     : blocker === undefined
       ? "Talk"
       : "Set up voice conversation";
@@ -110,97 +115,95 @@ export function ComposerVoiceConversationButton(props: {
       ? "Running on another environment"
       : voiceConversationStatus(conversation).label
     : conversation?.environmentId === environmentId
-      ? (conversation.error?.message ?? realtimeThreadBlockedReason ?? blocker)
-      : (realtimeThreadBlockedReason ?? blocker);
-  const activeTarget = !elsewhere && running ? conversation?.realtimeTarget : undefined;
+      ? (conversation.error?.message ?? blocker)
+      : blocker;
 
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="icon-sm"
-              variant={running ? "default" : "ghost"}
-              aria-label={label}
-              aria-pressed={running}
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                if (running) return stopVoiceConversation();
-                // Nothing is granted or saved from here: setup and consent stay in Settings.
-                if (blocker !== undefined || prepared === null || !grant) {
-                  return void navigate({
-                    to: "/settings/voice",
-                    hash: "voice-conversation-section",
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            size="icon-sm"
+            variant={running ? "default" : "ghost"}
+            aria-label={label}
+            aria-pressed={running}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              const liveSnapshot = getVoiceConversationSnapshot();
+              const alreadyActive =
+                running ||
+                startingRef.current ||
+                liveSnapshot?.phase === "connecting" ||
+                liveSnapshot?.phase === "live";
+              if (alreadyActive) {
+                // Joining or re-tapping focuses/opens the existing Superbot orb view without
+                // stopping the active session or starting a duplicate one.
+                popOutSuperbot();
+                return;
+              }
+              // Nothing is granted or saved from here: setup and consent stay in Settings.
+              if (blocker !== undefined || prepared === null || !grant) {
+                return void navigate({
+                  to: "/settings/voice",
+                  hash: "voice-conversation-section",
+                });
+              }
+              // Launching Talk from an eligible regular task thread carries that chat as
+              // Superbot context / possible work target while voice stays bound to Super Thread.
+              if (props.threadId !== undefined) {
+                const launchContextThread = superbot.activeThreads.find(
+                  (thread) =>
+                    thread.id === props.threadId &&
+                    isEligibleSuperbotTaskThread(thread, environmentId, durableSuperbotThreadId),
+                );
+                if (launchContextThread) {
+                  selectSuperbotTask({
+                    environmentId,
+                    threadId: launchContextThread.id,
+                    title: launchContextThread.title.trim() || "Untitled thread",
                   });
                 }
-                void startVoiceConversation({
-                  prepared,
-                  environmentId,
-                  grantId: grant.id,
-                  microphoneId,
-                  ...(threadId
-                    ? {
-                        realtimeThreadId: threadId,
-                        ...(modelSelection ? { realtimeModelSelection: modelSelection } : {}),
-                        ...(realtimeThreadBlockedReason ? { realtimeThreadBlockedReason } : {}),
-                        ...(ensureRealtimeThread ? { ensureRealtimeThread } : {}),
-                      }
-                    : {}),
-                });
-              }}
-              className="relative shrink-0"
-            >
-              <AudioLinesIcon />
-            </Button>
-          }
-        />
-        <TooltipPopup side="top">
-          {label}
-          {detail ? ` · ${detail}` : ""}
-        </TooltipPopup>
-      </Tooltip>
-      {activeTarget &&
-      threadId &&
-      !realtimeThreadBlockedReason &&
-      activeTarget.threadId !== threadId ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            if (!ensureRealtimeThread) {
-              selectRealtimeVoiceThread(threadId, modelSelection);
-              return;
-            }
-            void ensureRealtimeThread().then((ensured) => {
-              if (ensured.ok) selectRealtimeVoiceThread(ensured.threadId, modelSelection);
-            });
-          }}
-        >
-          Use this chat for voice
-        </Button>
-      ) : null}
-      {running && !elsewhere && surfaceState.surface === "docked" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Pop out Voice Assistant"
-                onClick={popOutSuperbot}
-                className="shrink-0"
-              >
-                <ExternalLinkIcon />
-              </Button>
-            }
-          />
-          <TooltipPopup side="top">Pop out Voice Assistant</TooltipPopup>
-        </Tooltip>
-      ) : null}
-    </>
+              }
+              startingRef.current = true;
+              const startPromise = !useRealtime
+                ? startVoiceConversation({
+                    prepared,
+                    environmentId,
+                    grantId: grant.id,
+                    microphoneId,
+                  })
+                : startVoiceConversation({
+                    prepared,
+                    environmentId,
+                    grantId: grant.id,
+                    microphoneId,
+                    realtimeThreadId: durableSuperbotThreadId ?? ThreadId.make(randomUUID()),
+                    ...(superbot.effectiveModelSelection
+                      ? { realtimeModelSelection: superbot.effectiveModelSelection }
+                      : {}),
+                    ...(namedTalkSupported ? { requireNamedAgent: true } : {}),
+                    ...(durableSuperbotThreadId === null
+                      ? { ensureRealtimeThread: superbot.ensureRealtimeSuperbotThread }
+                      : {}),
+                  });
+              // Open the full-size Superbot orb view synchronously inside the click gesture so
+              // connecting/error state renders directly inside it with zero extra dialogs.
+              popOutSuperbot();
+              void startPromise.finally(() => {
+                startingRef.current = false;
+              });
+            }}
+            className="relative shrink-0"
+          >
+            <SuperbotOpenGlyph />
+          </Button>
+        }
+      />
+      <TooltipPopup side="top">
+        {label}
+        {detail ? ` · ${detail}` : ""}
+      </TooltipPopup>
+    </Tooltip>
   );
 }

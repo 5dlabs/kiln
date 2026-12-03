@@ -94,6 +94,49 @@ describe("global voice input", () => {
     },
   );
 
+  it("waits for LiveKit teardown before activating dictation", async () => {
+    const events: string[] = [];
+    const activation = Promise.withResolvers<void>();
+    const activated = Promise.withResolvers<void>();
+    const teardown = Promise.withResolvers<void>();
+    let released: Promise<void> | undefined;
+    const talk = acquireAudioSession("recording", () => {
+      released = releaseAudioSession(talk, async () => {
+        events.push("talk stopping");
+        teardown.resolve();
+        await teardownFinished.promise;
+        events.push("talk stopped");
+      });
+    });
+    const teardownFinished = Promise.withResolvers<void>();
+    const talkReady = activateAudioSession(talk, async () => {
+      activated.resolve();
+      await activation.promise;
+      events.push("talk activated");
+    });
+    await activated.promise;
+
+    const dictation = acquireAudioSession("recording");
+    audio.setActive.mockImplementationOnce(async () => {
+      events.push("dictation activated");
+    });
+    const dictationReady = activateAudioSession(dictation);
+    activation.resolve();
+    await teardown.promise;
+    expect(events).toEqual(["talk activated", "talk stopping"]);
+    teardownFinished.resolve();
+    await released;
+    expect(await talkReady).toBe(false);
+    expect(await dictationReady).toBe(true);
+    expect(events).toEqual([
+      "talk activated",
+      "talk stopping",
+      "talk stopped",
+      "dictation activated",
+    ]);
+    await releaseAudioSession(dictation);
+  });
+
   it.each(["complete", "activation failure"])(
     "protects recording from inline playback and releases its session after %s",
     async (outcome) => {

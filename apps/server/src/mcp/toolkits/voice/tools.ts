@@ -23,7 +23,7 @@ const dependencies = [
 
 const VoiceSayTool = Tool.make("voice_say", {
   description:
-    "Say something aloud to the user in the live voice conversation. Messages starting `[voice]` were spoken by the user: answer them with this, since text you write is not heard. One short thought per call. It waits until the user has heard it. `interrupted`: they cut in, and `spokenText` is all they heard. `held`: they are talking or asked for quiet, and it plays later.",
+    "Legacy server-side voice output for the configured legacy voice router thread only. Do not call this in Realtime or Named LiveKit Talk conversations (including Superbot), where your final written reply is already spoken aloud directly. One short thought per call. It waits until the user has heard it. `interrupted`: they cut in, and `spokenText` is all they heard. `held`: they are talking or asked for quiet, and it plays later.",
   parameters: VoiceSayInput,
   success: VoiceSayResult,
   failure: OrchestratorMcpFailure,

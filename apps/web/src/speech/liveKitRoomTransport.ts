@@ -8,6 +8,8 @@ export interface LiveKitRoomConnection {
   readonly unfenceOutput?: () => void;
   /** Mutes or unmutes the published microphone track without disconnecting the room. */
   readonly setMicMuted?: (muted: boolean) => void;
+  /** Locally mutes or unmutes attached remote speaker audio without interrupting or ending Talk. */
+  readonly setSpeakerMuted?: (muted: boolean) => void;
 }
 
 export interface ConnectLiveKitRoomInput {
@@ -34,11 +36,12 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
   let closed = false;
   let outputFenced = false;
   let micMuted = false;
+  let speakerMuted = false;
   let publishedTrack: MediaStreamTrack | undefined;
   const attached = new Set<{ track: RemoteAudioTrack; element: HTMLMediaElement }>();
 
   const applyOutputFence = (element: HTMLMediaElement) => {
-    element.muted = outputFenced;
+    element.muted = outputFenced || speakerMuted;
     if (outputFenced) {
       try {
         element.pause();
@@ -72,6 +75,13 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
     micMuted = muted;
     if (publishedTrack) {
       publishedTrack.enabled = !muted;
+    }
+  };
+
+  const setSpeakerMuted = (muted: boolean) => {
+    speakerMuted = muted;
+    for (const entry of attached) {
+      applyOutputFence(entry.element);
     }
   };
 
@@ -211,5 +221,5 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
     }
   })();
 
-  return { disconnect, fenceOutput, unfenceOutput, setMicMuted };
+  return { disconnect, fenceOutput, unfenceOutput, setMicMuted, setSpeakerMuted };
 }

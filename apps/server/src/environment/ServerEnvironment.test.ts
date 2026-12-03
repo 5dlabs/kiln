@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -335,5 +336,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+
+  it.effect.each([
+    {
+      name: "LAN-bound Dev Desktop",
+      mode: "desktop" as const,
+      host: "0.0.0.0",
+      devUrl: new URL("http://127.0.0.1:5733/"),
+      tailscaleServeEnabled: false,
+      expected: true,
+    },
+    {
+      name: "Tailscale-Serve Dev Desktop",
+      mode: "desktop" as const,
+      host: "127.0.0.1",
+      devUrl: new URL("http://127.0.0.1:5733/"),
+      tailscaleServeEnabled: true,
+      expected: true,
+    },
+    {
+      name: "LAN-bound Dev Web",
+      mode: "web" as const,
+      host: "0.0.0.0",
+      devUrl: new URL("http://127.0.0.1:5733/"),
+      tailscaleServeEnabled: false,
+      expected: undefined,
+    },
+    {
+      name: "production Desktop",
+      mode: "desktop" as const,
+      host: "0.0.0.0",
+      devUrl: undefined,
+      tailscaleServeEnabled: false,
+      expected: undefined,
+    },
+  ])(
+    "advertises voiceNamedTalk capability appropriately for $name",
+    ({ mode, host, devUrl, tailscaleServeEnabled, expected }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-named-talk-",
+        });
+        const config = yield* makeServerConfig(baseDir);
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+        const descriptor = yield* Effect.gen(function* () {
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* environment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(
+                ServerConfig.layer({
+                  ...config,
+                  mode,
+                  host,
+                  devUrl,
+                  tailscaleServeEnabled,
+                }),
+              ),
+              Layer.provide(
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({
+                    env: {
+                      T3_DEV_NAMED_TALK_SOCKET_DIR: "/tmp/t3-talk-cap-check",
+                      T3_DEV_NAMED_TALK_WORKER_KEY: "a".repeat(64),
+                      T3_DEV_NAMED_TALK_SPEECH_MODE: "gemini-live",
+                    },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(descriptor.capabilities.voiceNamedTalk).toBe(expected);
+      }),
   );
 });

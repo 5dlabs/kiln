@@ -22,7 +22,18 @@ import {
 } from "@t3tools/contracts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import type { MenuAction } from "@react-native-menu/menu";
-import { DateTimePicker } from "@expo/ui/community/datetime-picker";
+import type { DateTimePicker as DateTimePickerType } from "@expo/ui/community/datetime-picker";
+import { isExpoGoRuntime } from "../../native/optionalNative";
+
+const OptionalDateTimePicker: typeof DateTimePickerType | null = (() => {
+  if (isExpoGoRuntime()) return null;
+  try {
+    const mod = require("@expo/ui/community/datetime-picker") as typeof import("@expo/ui/community/datetime-picker");
+    return mod.DateTimePicker ?? null;
+  } catch {
+    return null;
+  }
+})();
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -1086,16 +1097,22 @@ function TaskForm({
                 />
               </Pressable>
               {timePickerOpen ? (
-                <DateTimePicker
-                  value={timePickerValue(draft.schedule.timeOfDay)}
-                  mode="time"
-                  display={Platform.OS === "ios" ? "spinner" : "default"}
-                  onDismiss={() => setTimePickerOpen(false)}
-                  onValueChange={(_, selected) => {
-                    const timeOfDay = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
-                    setDraft({ ...draft, schedule: { ...draft.schedule, timeOfDay } });
-                  }}
-                />
+                OptionalDateTimePicker ? (
+                  <OptionalDateTimePicker
+                    value={timePickerValue(draft.schedule.timeOfDay)}
+                    mode="time"
+                    display={Platform.OS === "ios" ? "spinner" : "default"}
+                    onDismiss={() => setTimePickerOpen(false)}
+                    onValueChange={(_, selected) => {
+                      const timeOfDay = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
+                      setDraft({ ...draft, schedule: { ...draft.schedule, timeOfDay } });
+                    }}
+                  />
+                ) : (
+                  <Text className="px-4 py-2 text-xs text-foreground-muted">
+                    Native date/time picker is unavailable in Expo Go.
+                  </Text>
+                )
               ) : null}
               <SelectRow
                 label="Repeat"
@@ -1171,20 +1188,26 @@ function TaskForm({
                     />
                   </Pressable>
                   {runAtPicker === field ? (
-                    <DateTimePicker
-                      value={runAt}
-                      mode={field}
-                      display={Platform.OS === "ios" ? "spinner" : "default"}
-                      onDismiss={() => setRunAtPicker(null)}
-                      onValueChange={(_, selected) => {
-                        // Android shows a dialog that closes on pick; iOS stays inline.
-                        if (Platform.OS === "android") setRunAtPicker(null);
-                        setDraft({
-                          ...draft,
-                          schedule: { ...draft.schedule, runAt: selected.toISOString() },
-                        });
-                      }}
-                    />
+                    OptionalDateTimePicker ? (
+                      <OptionalDateTimePicker
+                        value={runAt}
+                        mode={field}
+                        display={Platform.OS === "ios" ? "spinner" : "default"}
+                        onDismiss={() => setRunAtPicker(null)}
+                        onValueChange={(_, selected) => {
+                          // Android shows a dialog that closes on pick; iOS stays inline.
+                          if (Platform.OS === "android") setRunAtPicker(null);
+                          setDraft({
+                            ...draft,
+                            schedule: { ...draft.schedule, runAt: selected.toISOString() },
+                          });
+                        }}
+                      />
+                    ) : (
+                      <Text className="px-4 py-2 text-xs text-foreground-muted">
+                        Native date/time picker is unavailable in Expo Go.
+                      </Text>
+                    )
                   ) : null}
                 </View>
               );

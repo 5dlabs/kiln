@@ -2,9 +2,12 @@ import type {
   AuthAccessSnapshot,
   AuthAccessStreamEvent,
   AuthAccessStreamSnapshotEvent,
+  AuthApproveNamedTalkDeviceInput,
   AuthCreatePairingCredentialInput,
   AuthRevokeClientSessionInput,
+  AuthRevokeNamedTalkDeviceInput,
   AuthRevokePairingLinkInput,
+  AuthStopTemporaryTalkRouteInput,
 } from "@t3tools/contracts";
 import { WS_METHODS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -95,8 +98,20 @@ export function createAuthEnvironmentAtoms<R, E>(
           group: "auth",
           method: "POST",
           url: (urls) => urls.pairingCredential(),
-          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          timeoutMs: input.temporaryTalkRouteMinutes ? 45_000 : ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.pairingCredential({ headers, payload: input }),
+        }),
+    }),
+    stopTemporaryTalkRoute: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-stop-temporary-talk-route",
+      execute: (input: AuthStopTemporaryTalkRouteInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.stopTemporaryTalkRoute(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) =>
+            client.stopTemporaryTalkRoute({ headers, payload: input }),
         }),
     }),
     revokePairingLink: createEnvironmentCommand(runtime, {
@@ -131,6 +146,41 @@ export function createAuthEnvironmentAtoms<R, E>(
           timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
           request: ({ client, headers }) => client.revokeOtherClients({ headers }),
         }).pipe(Effect.map((result) => result.revokedCount)),
+    }),
+    listNamedTalkDevices: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-list-named-talk-devices",
+      execute: (_input: null) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "GET",
+          url: (urls) => urls.listNamedTalkDevices(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) => client.listNamedTalkDevices({ headers }),
+        }),
+    }),
+    approveNamedTalkDevice: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-approve-named-talk-device",
+      execute: (input: AuthApproveNamedTalkDeviceInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.approveNamedTalkDevice(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) =>
+            client.approveNamedTalkDevice({ headers, payload: input }),
+        }),
+    }),
+    revokeNamedTalkDevice: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-revoke-named-talk-device",
+      execute: (input: AuthRevokeNamedTalkDeviceInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.revokeNamedTalkDevice(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) =>
+            client.revokeNamedTalkDevice({ headers, payload: input }),
+        }),
     }),
     accessChanges: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:auth-access-changes",

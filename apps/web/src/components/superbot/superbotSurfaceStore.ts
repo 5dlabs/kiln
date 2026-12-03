@@ -5,7 +5,38 @@ import {
   useVoiceConversation,
 } from "../../speech/voiceConversation";
 import { type MotionValue, createMotionValue } from "./beui/lib/motion";
-import type { VoiceAgentStatus } from "./beui/components/premium/voice-agent/voice-agent-shared";
+
+export type SuperbotLifecycleStatus =
+  | "idle"
+  | "connecting"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "ended"
+  | "error";
+
+export type SuperbotPresenceAppearance = "orb" | "mascot";
+
+const APPEARANCE_STORAGE_KEY = "t3:superbot-appearance:v1";
+
+function readPersistedAppearance(): SuperbotPresenceAppearance {
+  if (typeof window === "undefined") return "orb";
+  try {
+    const raw = window.localStorage?.getItem(APPEARANCE_STORAGE_KEY);
+    return raw === "mascot" ? "mascot" : "orb";
+  } catch {
+    return "orb";
+  }
+}
+
+function writePersistedAppearance(next: SuperbotPresenceAppearance): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(APPEARANCE_STORAGE_KEY, next);
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
 
 export type SuperbotSurface = "docked" | "popout";
 
@@ -25,9 +56,20 @@ const INITIAL_SURFACE_SNAPSHOT: SuperbotSurfaceSnapshot = {
   dockBackCount: 0,
 };
 
+export interface SuperbotPopoutHostController {
+  /** Synchronously open or focus the standalone popout window during a user gesture. */
+  readonly openOrFocus: () => void;
+  /** Focus an already-open popout window (or fallback overlay) without spawning a duplicate. */
+  readonly focus: () => void;
+}
+
 let surfaceState: SuperbotSurfaceSnapshot = INITIAL_SURFACE_SNAPSHOT;
+let appearanceState: SuperbotPresenceAppearance = readPersistedAppearance();
+let voiceContextSeq = 0;
 const listeners = new Set<() => void>();
+const appearanceListeners = new Set<() => void>();
 let dockFocusTarget: (() => void) | null = null;
+let popoutHostController: SuperbotPopoutHostController | null = null;
 
 /** Shared audio activity MotionValue driven outside React so Orb updates never cause render loops. */
 const sharedActivity = createMotionValue(0);
@@ -80,12 +122,21 @@ export function registerDockFocusTarget(focus: (() => void) | null): void {
   dockFocusTarget = focus;
 }
 
+export function registerPopoutHostController(
+  controller: SuperbotPopoutHostController | null,
+): void {
+  popoutHostController = controller;
+}
+
 /**
- * Pop out into the standalone Voice Assistant (Orb Session) window.
- * Never disconnects or recreates the active voice session.
+ * Pop out into (or focus) the standalone Voice Assistant (Orb Session) window.
+ * Never disconnects or recreates the active voice session, and never spawns duplicate windows.
  */
 export function popOutSuperbot(): void {
-  if (surfaceState.surface === "popout") return;
+  if (surfaceState.surface === "popout") {
+    popoutHostController?.focus();
+    return;
+  }
   surfaceState = {
     ...surfaceState,
     surface: "popout",
@@ -93,6 +144,7 @@ export function popOutSuperbot(): void {
     transitionSeq: surfaceState.transitionSeq + 1,
     popOutCount: surfaceState.popOutCount + 1,
   };
+  popoutHostController?.openOrFocus();
   emit();
 }
 
@@ -122,9 +174,58 @@ export function markSuperbotPopupBlocked(blocked: boolean): void {
   emit();
 }
 
+export function getSuperbotAppearance(): SuperbotPresenceAppearance {
+  return appearanceState;
+}
+
+/**
+ * Switches visual presence between Orb (default) and optional Mascot.
+ * Purely cosmetic local state: never restarts, interrupts, or alters Talk audio or Super Thread identity.
+ */
+export function setSuperbotAppearance(next: SuperbotPresenceAppearance): void {
+  if (appearanceState === next) return;
+  appearanceState = next;
+  writePersistedAppearance(next);
+  for (const listener of appearanceListeners) listener();
+}
+
+function subscribeSuperbotAppearance(listener: () => void): () => void {
+  appearanceListeners.add(listener);
+  return () => {
+    appearanceListeners.delete(listener);
+  };
+}
+
+export function useSuperbotAppearance(): SuperbotPresenceAppearance {
+  return useSyncExternalStore(
+    subscribeSuperbotAppearance,
+    getSuperbotAppearance,
+    getSuperbotAppearance,
+  );
+}
+
+/**
+ * Monotonic context sequence counter shared across popout mount/unmount cycles so docking
+ * and reopening the popout while Talk stays live never emits a lower contextSeq.
+ */
+export function nextSuperbotVoiceContextSeq(): number {
+  voiceContextSeq += 1;
+  return voiceContextSeq;
+}
+
 export function resetSuperbotSurfaceStoreForTests(): void {
   surfaceState = INITIAL_SURFACE_SNAPSHOT;
+  appearanceState = "orb";
+  voiceContextSeq = 0;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage?.removeItem(APPEARANCE_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+  }
   dockFocusTarget = null;
+  popoutHostController = null;
   sharedActivity.jump(0);
   if (levelTimer !== null) {
     clearInterval(levelTimer);
@@ -132,11 +233,12 @@ export function resetSuperbotSurfaceStoreForTests(): void {
   }
   levelSubscribers = 0;
   emit();
+  for (const listener of appearanceListeners) listener();
 }
 
 export function mapSnapshotToVoiceAgentStatus(
   snapshot: VoiceConversationSnapshot | null,
-): VoiceAgentStatus {
+): SuperbotLifecycleStatus {
   if (!snapshot) return "idle";
   if (snapshot.phase === "connecting") return "connecting";
   if (snapshot.phase === "failed") return "error";

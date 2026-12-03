@@ -26,6 +26,11 @@ export type DiagnosticStage =
   | "tts_first_audio_frame"
   | "tts_synthesis_completed"
   | "tts_interrupted"
+  | "audio_producer_started"
+  | "audio_producer_first_frame"
+  | "audio_producer_completed"
+  | "audio_producer_interrupted"
+  | "barge_in_detected"
   | "media_audio_published"
   | "media_audio_received"
   | "interruption_requested"
@@ -33,10 +38,12 @@ export type DiagnosticStage =
   | "session_closing"
   | "session_closed"
   | "room_closed"
+  | "diagnostics_truncated"
   | "error";
 
 export interface DiagnosticEvent {
   readonly tsMs: number;
+  readonly monotonicMs: number;
   readonly correlationId: string;
   readonly stage: DiagnosticStage;
   readonly workerId?: string | undefined;
@@ -150,7 +157,10 @@ export interface DiagnosticTraceOptions {
   readonly threadId?: string | undefined;
   readonly sink?: ((event: DiagnosticEvent) => void) | undefined;
   readonly writeToStdout?: boolean | undefined;
+  readonly maxEvents?: number | undefined;
 }
+
+const DEFAULT_MAX_DIAGNOSTIC_EVENTS = 512;
 
 export class DiagnosticTrace {
   readonly correlationId: string;
@@ -159,7 +169,10 @@ export class DiagnosticTrace {
   private threadId: string | undefined;
   private readonly sink: ((event: DiagnosticEvent) => void) | undefined;
   private readonly writeToStdout: boolean;
+  private readonly maxEvents: number;
+  private readonly startedAtMonotonicMs: number;
   private readonly events: DiagnosticEvent[] = [];
+  private truncatedNoticeEmitted = false;
 
   constructor(options: DiagnosticTraceOptions) {
     this.correlationId = options.correlationId;
@@ -168,6 +181,12 @@ export class DiagnosticTrace {
     this.threadId = options.threadId;
     this.sink = options.sink;
     this.writeToStdout = options.writeToStdout ?? false;
+    this.maxEvents = Math.max(1, options.maxEvents ?? DEFAULT_MAX_DIAGNOSTIC_EVENTS);
+    this.startedAtMonotonicMs = performance.now();
+  }
+
+  private monotonicElapsedMs(): number {
+    return Math.max(0, Math.round(performance.now() - this.startedAtMonotonicMs));
   }
 
   setContext(patch: {
@@ -191,8 +210,35 @@ export class DiagnosticTrace {
       readonly details?: Record<string, unknown> | undefined;
     },
   ): DiagnosticEvent {
+    const monotonicMs = this.monotonicElapsedMs();
+    if (this.events.length >= this.maxEvents) {
+      if (!this.truncatedNoticeEmitted) {
+        this.truncatedNoticeEmitted = true;
+        const notice: DiagnosticEvent = {
+          tsMs: Date.now(),
+          monotonicMs,
+          correlationId: this.correlationId,
+          stage: "diagnostics_truncated",
+          ...(this.workerId ? { workerId: this.workerId } : {}),
+          ...(this.roomName ? { roomName: this.roomName } : {}),
+          ...(this.threadId ? { threadId: this.threadId } : {}),
+          details: { maxEvents: this.maxEvents },
+        };
+        if (this.writeToStdout) {
+          process.stdout.write(`${JSON.stringify(notice)}\n`);
+        }
+        this.sink?.(notice);
+      }
+      return {
+        tsMs: Date.now(),
+        monotonicMs,
+        correlationId: this.correlationId,
+        stage,
+      };
+    }
     const event: DiagnosticEvent = {
       tsMs: Date.now(),
+      monotonicMs,
       correlationId: this.correlationId,
       stage,
       ...((fields?.workerId ?? this.workerId)

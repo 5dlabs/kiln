@@ -1,15 +1,32 @@
 import { useAuth } from "@clerk/expo";
-import {
-  AuthView,
-  type UserProfileCustomPage,
-  UserProfileView,
+import type {
+  AuthView as AuthViewType,
+  UserProfileCustomPage,
+  UserProfileView as UserProfileViewType,
 } from "@clerk/expo/native-components";
 import { useNavigation } from "@react-navigation/native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { isExpoGoRuntime } from "../../native/optionalNative";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
+
+const ClerkNativeViews: {
+  readonly AuthView: typeof AuthViewType;
+  readonly UserProfileView: typeof UserProfileViewType;
+} | null = (() => {
+  if (isExpoGoRuntime()) return null;
+  try {
+    const mod = require("@clerk/expo/native-components") as typeof import("@clerk/expo/native-components");
+    if (!mod.AuthView || !mod.UserProfileView) return null;
+    return { AuthView: mod.AuthView, UserProfileView: mod.UserProfileView };
+  } catch {
+    return null;
+  }
+})();
 
 const USER_PROFILE_CUSTOM_PAGES = [
   {
@@ -43,6 +60,22 @@ function ConfiguredSettingsAuthRouteScreen() {
     }
   }, [hasBeenSignedIn, isLoaded, isSignedIn, navigation]);
 
+  if (!ClerkNativeViews) {
+    return (
+      <View className="flex-1 items-center justify-center gap-3 bg-sheet px-6">
+        <Text className="text-center text-base font-semibold text-foreground">
+          Native Clerk account screens are unavailable in Expo Go
+        </Text>
+        <Text className="text-center text-sm text-muted-foreground">
+          Connect directly to your T3 environment via Settings → Environments, or use a custom T3
+          Code build for cloud sign-in.
+        </Text>
+        <Button label="Back" tone="secondary" onPress={handleHostBack} />
+      </View>
+    );
+  }
+
+  const { AuthView, UserProfileView } = ClerkNativeViews;
   return (
     <View collapsable={false} className="flex-1 overflow-hidden bg-sheet">
       {isLoaded ? (

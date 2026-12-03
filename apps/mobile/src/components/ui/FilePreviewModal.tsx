@@ -1,5 +1,5 @@
 import * as Dialog from "./Dialog";
-import { requireNativeModule } from "expo";
+import { requireOptionalNativeModule } from "expo";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import type {
@@ -15,7 +15,7 @@ export type {
   ResolvedFilePreviewSource,
 } from "./FilePreviewModal.types";
 
-const NativeControls = requireNativeModule<{
+const NativeControls = requireOptionalNativeModule<{
   presentFile(
     uri: string,
     name: string,
@@ -49,6 +49,14 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
   useEffect(() => {
+    if (!NativeControls) {
+      Dialog.alert(
+        "Preview unavailable in Expo Go",
+        "Native file preview requires a custom T3 Code build.",
+      );
+      onRequestClose();
+      return;
+    }
     let canceled = false;
     let presentation: Promise<void>;
     // Images open while still loading; other files must download first so Quick Look can refuse them.
@@ -87,6 +95,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const images = props.source.kind === "image" ? props.source.images : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands image URLs that resolve after opening to the native viewer
   useEffect(() => {
+    if (!NativeControls) return;
     images?.forEach((image, index) => {
       const uri = nativeUri(image);
       if (uri === undefined || delivered.current[index] === uri) return;

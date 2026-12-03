@@ -1,11 +1,12 @@
 import { createContext, useRef, useState } from "react";
-import { Platform, View } from "react-native";
+import { Modal, Platform, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
 
 import { PaneContext } from "../../components/ui/Pane";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
+import { hasV5ScreensSupport } from "../../native/optionalNative";
 import { formSheetDetents } from "../../native/sheet-surface";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
@@ -50,6 +51,51 @@ export function WorkspaceInspectorSheet(props: {
     props.onClose();
   };
   if (!presented.mounted) return null;
+
+  const sheetBody = (
+    <InspectorSheetContext value={close}>
+      <RoutedFormSheetContext value={false}>
+        {/* The sheet starts below the status bar. */}
+        <SafeAreaInsetsContext value={{ ...insets, top: 0 }}>
+          <PaneContext value="inspector">
+            {/* Android FormSheet does not bound flex children. */}
+            <View
+              collapsable={false}
+              className={
+                Platform.OS === "android" ? "absolute inset-0 bg-header pt-3" : "flex-1 bg-sheet"
+              }
+            >
+              <InspectorPanes content={props.content} onClose={() => close()} />
+              {Platform.OS === "android" ? (
+                <View
+                  pointerEvents="none"
+                  className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
+                />
+              ) : null}
+            </View>
+          </PaneContext>
+        </SafeAreaInsetsContext>
+      </RoutedFormSheetContext>
+    </InspectorSheetContext>
+  );
+
+  if (!hasV5ScreensSupport()) {
+    return (
+      <Modal
+        visible={props.open}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => {
+          props.onClose();
+          closed();
+        }}
+        onDismiss={closed}
+      >
+        {sheetBody}
+      </Modal>
+    );
+  }
+
   return (
     <FormSheet
       key={presented.session}
@@ -66,30 +112,7 @@ export function WorkspaceInspectorSheet(props: {
         closed();
       }}
     >
-      <InspectorSheetContext value={close}>
-        <RoutedFormSheetContext value={false}>
-          {/* The sheet starts below the status bar. */}
-          <SafeAreaInsetsContext value={{ ...insets, top: 0 }}>
-            <PaneContext value="inspector">
-              {/* Android FormSheet does not bound flex children. */}
-              <View
-                collapsable={false}
-                className={
-                  Platform.OS === "android" ? "absolute inset-0 bg-header pt-3" : "flex-1 bg-sheet"
-                }
-              >
-                <InspectorPanes content={props.content} onClose={() => close()} />
-                {Platform.OS === "android" ? (
-                  <View
-                    pointerEvents="none"
-                    className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
-                  />
-                ) : null}
-              </View>
-            </PaneContext>
-          </SafeAreaInsetsContext>
-        </RoutedFormSheetContext>
-      </InspectorSheetContext>
+      {sheetBody}
     </FormSheet>
   );
 }

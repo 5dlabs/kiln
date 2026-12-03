@@ -8,10 +8,18 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { bootstrapRemoteBearerSession } from "../authorization/remote.ts";
-import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
+import {
+  bootstrapRemoteBearerSession,
+  enrollRemoteNamedTalkDevice,
+} from "../authorization/remote.ts";
+import {
+  deriveWsBaseUrl,
+  environmentEndpointUrl,
+  normalizeHttpBaseUrl,
+} from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -143,6 +151,31 @@ export const preparePairingRegistration = Effect.fn(
     credential: target.credential,
     clientMetadata: presentation.metadata,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+
+  // Best-effort automatic device-key enrollment during initial pairing over HTTPS when a local
+  // DPoP proof signer is present. Uses `requestOwnerApproval: false` so only pairing links with
+  // explicit owner opt-in bind the verified device key; ordinary links remain untouched.
+  const enrollUrl = environmentEndpointUrl(target.httpBaseUrl, "/api/auth/named-talk/enroll");
+  const dpopSigner = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  if (Option.isSome(dpopSigner) && new URL(enrollUrl).protocol === "https:") {
+    yield* dpopSigner.value
+      .createProof({
+        method: "POST",
+        url: enrollUrl,
+        accessToken: access.access_token,
+      })
+      .pipe(
+        Effect.flatMap((dpopProof) =>
+          enrollRemoteNamedTalkDevice({
+            httpBaseUrl: target.httpBaseUrl,
+            bearerToken: access.access_token,
+            dpopProof,
+            requestOwnerApproval: false,
+          }),
+        ),
+        Effect.ignore,
+      );
+  }
 
   return new BearerConnectionRegistration({
     ...route,

@@ -3,6 +3,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   isSecretReference,
+  isValidGeminiLiveApiKey,
   LiveKitProjectUrl,
   VOICE_REALTIME_PATH,
   VOICE_REALTIME_MAX_COMMAND_BYTES,
@@ -26,6 +27,7 @@ import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -33,10 +35,29 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ServerConfig } from "../config.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
-import { makeNamedTalkOpener, NamedTalkStartupError } from "./NamedLiveKitTalk.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import { requestUrl } from "../requestUrl.ts";
+import {
+  authorizeCloudConnectNamedTalkRequest,
+  authorizeDevNamedTalkRequest,
+  authorizePairedDeviceNamedTalkRequest,
+  createSingleUseTicketGuard,
+  isDevNamedTalkNetworkExposed,
+  makeNamedTalkOpener,
+  NAMED_TALK_MAX_LIFETIME_MS,
+  NamedTalkStartupError,
+  parseNamedTalkSpeechMode,
+} from "./NamedLiveKitTalk.ts";
+import {
+  readCloudConnectNamedTalkIngressEvidence,
+  readDevNamedTalkPairedGrant,
+  withNamedTalkSessionLock,
+} from "./namedTalkIngress.ts";
 import { bindNamedTalkThreadWork } from "./NamedTalkThreadWork.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -177,14 +198,52 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
     const openNamedTalk = yield* NamedTalkOpener;
     const config = yield* Effect.serviceOption(ServerConfig);
     const environment = yield* Effect.serviceOption(ServerEnvironment);
+    const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+    const managedEndpointRuntime = yield* Effect.serviceOption(
+      CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
+    );
     const configProvider = yield* ConfigProvider.ConfigProvider;
+    const consumedWsTickets = createSingleUseTicketGuard();
     return HttpRouter.add(
       "GET",
       VOICE_REALTIME_PATH,
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
+        const parsedRequestUrl = requestUrl(request);
+        const rawWsTickets = Option.isSome(parsedRequestUrl)
+          ? parsedRequestUrl.value.searchParams.getAll("wsTicket")
+          : [];
+        const rawDpopParams = Option.isSome(parsedRequestUrl)
+          ? parsedRequestUrl.value.searchParams.getAll("dpop")
+          : [];
+        if (rawWsTickets.length > 1 || rawDpopParams.length > 1) {
+          return HttpServerResponse.empty({ status: 401 });
+        }
+        const rawWsTicket = rawWsTickets[0]?.trim() ?? "";
+        const hasDpopProof =
+          (request.headers.dpop?.trim() ?? "") !== "" || (rawDpopParams[0]?.trim() ?? "") !== "";
+        const namedTalkDirectory = (yield* Config.String("T3_DEV_NAMED_TALK_SOCKET_DIR").pipe(
+          Config.withDefault(""),
+          Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+        )).trim();
+        const namedTalkWorkerKeyOption = yield* Config.Redacted(
+          "T3_DEV_NAMED_TALK_WORKER_KEY",
+        ).pipe(Config.option, Effect.provideService(ConfigProvider.ConfigProvider, configProvider));
+        const namedTalkWorkerKey = Option.isSome(namedTalkWorkerKeyOption)
+          ? Redacted.value(namedTalkWorkerKeyOption.value).trim()
+          : "";
+        const namedTalkSpeechModeRaw = (yield* Config.String("T3_DEV_NAMED_TALK_SPEECH_MODE").pipe(
+          Config.withDefault(""),
+          Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+        )).trim();
+        const namedTalk =
+          namedTalkDirectory !== "" || namedTalkWorkerKey !== "" || namedTalkSpeechModeRaw !== "";
+        const requestedTicketUse =
+          namedTalk && rawWsTicket !== "" && hasDpopProof
+            ? ("voice-named-talk" as const)
+            : ("media" as const);
         const session = yield* auth
-          .authenticateWebSocketUpgrade(request, "media")
+          .authenticateWebSocketUpgrade(request, requestedTicketUse)
           .pipe(Effect.result);
         if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
         if (
@@ -193,26 +252,100 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
           )
         )
           return HttpServerResponse.empty({ status: 403 });
-        const namedTalkDirectory = yield* Config.String("T3_DEV_NAMED_TALK_SOCKET_DIR").pipe(
-          Config.withDefault(""),
-          Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
-        );
-        const namedTalk = namedTalkDirectory !== "";
-        if (
-          namedTalk &&
-          (Option.isNone(config) ||
-            config.value.mode !== "desktop" ||
-            config.value.devUrl === undefined ||
-            !["127.0.0.1", "::1", "localhost"].includes(config.value.host ?? "") ||
-            config.value.tailscaleServeEnabled ||
-            !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
-              Option.getOrElse(request.remoteAddress, () => ""),
-            ) ||
-            !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
-              Option.getOrElse(request.peerAddress, () => ""),
-            ))
-        )
-          return HttpServerResponse.empty({ status: 403 });
+        if (namedTalk) {
+          if (Option.isNone(config)) {
+            return HttpServerResponse.empty({ status: 403 });
+          }
+          const admissionRequest = {
+            remoteAddress: Option.getOrElse(request.remoteAddress, () => ""),
+            peerAddress: Option.getOrElse(request.peerAddress, () => ""),
+            headers: request.headers,
+          };
+          const desktopAdmission = authorizeDevNamedTalkRequest({
+            config: config.value,
+            session: session.success,
+            request: admissionRequest,
+          });
+          if (!desktopAdmission.allowed) {
+            if (Option.isNone(environment)) {
+              yield* Effect.logWarning("Named LiveKit Talk upgrade rejected", {
+                reason: desktopAdmission.reason,
+                cloudReason: "missing-environment-identity",
+                subject: session.success.subject,
+                networkExposed: isDevNamedTalkNetworkExposed(config.value),
+              });
+              return HttpServerResponse.empty({ status: 403 });
+            }
+            const localEnvironmentId = yield* environment.value.getEnvironmentId;
+            const ingress = yield* readCloudConnectNamedTalkIngressEvidence(
+              secretStore,
+              managedEndpointRuntime,
+            );
+            const cloudAdmission = authorizeCloudConnectNamedTalkRequest({
+              config: config.value,
+              environmentId: localEnvironmentId,
+              ingress,
+              session: session.success,
+              request: admissionRequest,
+            });
+            if (cloudAdmission.allowed) {
+              yield* Effect.logInfo("Named LiveKit Talk CloudLink owner upgrade admitted", {
+                environmentId: localEnvironmentId,
+                subject: session.success.subject,
+                sessionMethod: session.success.method,
+              });
+            } else {
+              const evaluatePairedAdmission = Effect.gen(function* () {
+                const [grant, nowMs] = yield* Effect.all([
+                  readDevNamedTalkPairedGrant(secretStore, session.success.sessionId),
+                  Clock.currentTimeMillis,
+                ]);
+                return authorizePairedDeviceNamedTalkRequest({
+                  config: config.value,
+                  environmentId: localEnvironmentId,
+                  nowMs,
+                  grant,
+                  ingress,
+                  session: session.success,
+                  request: admissionRequest,
+                });
+              });
+              const pairedAdmission = yield* Option.isSome(secretStore)
+                ? withNamedTalkSessionLock(
+                    secretStore.value,
+                    session.success.sessionId,
+                    evaluatePairedAdmission,
+                  )
+                : evaluatePairedAdmission;
+              if (!pairedAdmission.allowed) {
+                yield* Effect.logWarning("Named LiveKit Talk upgrade rejected", {
+                  reason: desktopAdmission.reason,
+                  cloudReason: cloudAdmission.reason,
+                  pairedReason: pairedAdmission.reason,
+                  subject: session.success.subject,
+                  networkExposed: isDevNamedTalkNetworkExposed(config.value),
+                  ticketAudience: session.success.webSocketTicket?.audience ?? "none",
+                });
+                return HttpServerResponse.empty({ status: 403 });
+              }
+              yield* Effect.logInfo("Named LiveKit Talk paired device upgrade admitted", {
+                environmentId: localEnvironmentId,
+                subject: session.success.subject,
+                sessionMethod: session.success.method,
+                ingressMode: pairedAdmission.ingressMode,
+              });
+            }
+          }
+        }
+        if (rawWsTicket !== "") {
+          const nowMs = yield* Clock.currentTimeMillis;
+          if (!consumedWsTickets.consume(rawWsTicket, nowMs)) {
+            yield* Effect.logWarning("Voice realtime WebSocket ticket replay rejected", {
+              subject: session.success.subject,
+            });
+            return HttpServerResponse.empty({ status: 401 });
+          }
+        }
         yield* Effect.scoped(
           Effect.gen(function* () {
             const scope = yield* Scope.Scope;
@@ -308,6 +441,7 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
             const bridgeEnded = yield* Deferred.make<void>();
             let activeBridge: LiveKitVoiceBridge | undefined;
             let namedSession: Awaited<ReturnType<typeof openNamedTalk>> | undefined;
+            let lastObservedGeminiVoice: string | undefined;
             let activeAttemptId = `va-${NodeCrypto.randomUUID().slice(0, 12)}`;
             let selectedTransport: VoiceRealtimeTransport = "direct-elevenlabs";
             let effectiveTransport: VoiceRealtimeTransport = "direct-elevenlabs";
@@ -335,7 +469,8 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                 phase: "start",
               });
               const selected = yield* resolve(command.threadId);
-              const { elevenLabs, liveKitVoice } = yield* settings.getSettings;
+              const { elevenLabs, liveKitVoice, superbotThreadId, voiceRouterThreadId } =
+                yield* settings.getSettings;
               if (!namedTalk && (elevenLabs.apiKey === "" || !elevenLabs.voiceId))
                 return yield* new VoiceSessionError({ reason: "not-configured" });
               if (
@@ -415,6 +550,17 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
               if (!liveKitConfigured) {
                 return yield* new VoiceSessionError({ reason: "livekit-not-configured" });
               }
+              if (namedTalk && !hasLiveKitValue(liveKitVoice.geminiApiKey)) {
+                return yield* Effect.fail(
+                  new VoiceRealtimeControlError({
+                    stage: "config",
+                    category: "not-configured",
+                    reason: "gemini-key-missing",
+                    message:
+                      "Add your Gemini Live API key in Settings → Voice to start Named LiveKit Talk. Fallback to ElevenLabs, Chirp, or fixtures is disabled.",
+                  }),
+                );
+              }
 
               // Batch all secret references into one resolver.read call so external vaults prompt at most once,
               // while also accepting server-stored literal credentials matching ElevenLabs.
@@ -423,6 +569,7 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
               let liveKitUrlRefIndex: number | undefined;
               let liveKitKeyRefIndex: number | undefined;
               let liveKitSecretRefIndex: number | undefined;
+              let geminiRefIndex: number | undefined;
               if (!namedTalk && isSecretReference(elevenLabs.apiKey)) {
                 elevenRefIndex = refs.length;
                 refs.push(elevenLabs.apiKey);
@@ -439,16 +586,35 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                 liveKitSecretRefIndex = refs.length;
                 refs.push(liveKitVoice.apiSecret);
               }
+              if (namedTalk && isSecretReference(liveKitVoice.geminiApiKey)) {
+                geminiRefIndex = refs.length;
+                refs.push(liveKitVoice.geminiApiKey);
+              }
+              const hasLiveKitRefs =
+                liveKitUrlRefIndex !== undefined ||
+                liveKitKeyRefIndex !== undefined ||
+                liveKitSecretRefIndex !== undefined;
 
               const resolved =
                 refs.length > 0
-                  ? yield* resolver
-                      .read(refs)
-                      .pipe(
-                        Effect.mapError(
-                          () => new VoiceSessionError({ reason: "livekit-unreadable-key" }),
-                        ),
-                      )
+                  ? yield* resolver.read(refs).pipe(
+                      Effect.mapError(() =>
+                        namedTalk && geminiRefIndex !== undefined
+                          ? new VoiceRealtimeControlError({
+                              stage: "secret-read",
+                              category: hasLiveKitRefs
+                                ? "livekit-unreadable-key"
+                                : "unreadable-key",
+                              reason: hasLiveKitRefs
+                                ? "named-talk-secret-unreadable"
+                                : "gemini-key-unreadable",
+                              message: hasLiveKitRefs
+                                ? "Couldn’t read the LiveKit or Gemini Live credentials from their secret source. Unlock the vault or update the credentials in Settings → Voice."
+                                : "Couldn’t read the Gemini Live API key from its secret source. Unlock the vault or save the key directly in Settings → Voice.",
+                            })
+                          : new VoiceSessionError({ reason: "livekit-unreadable-key" }),
+                      ),
+                    )
                   : [];
               const elevenKey =
                 elevenRefIndex === undefined
@@ -482,29 +648,71 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
               }
 
               if (namedTalk) {
+                const rawGeminiApiKey =
+                  geminiRefIndex === undefined
+                    ? (liveKitVoice.geminiApiKey as string)
+                    : resolved[geminiRefIndex];
+                if (rawGeminiApiKey === undefined || rawGeminiApiKey.trim() === "") {
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "secret-read",
+                      category: "unreadable-key",
+                      reason: "gemini-key-unreadable",
+                      message:
+                        "Couldn’t read the Gemini Live API key from its secret source. Unlock the vault or save the key directly in Settings → Voice.",
+                    }),
+                  );
+                }
+                const geminiApiKey = rawGeminiApiKey.trim();
+                if (!isValidGeminiLiveApiKey(geminiApiKey)) {
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "config",
+                      category: "not-configured",
+                      reason: "gemini-key-invalid",
+                      message:
+                        "The configured Gemini Live API key is invalid. Update it in Settings → Voice.",
+                    }),
+                  );
+                }
                 if (Option.isNone(environment)) {
                   return yield* new VoiceSessionError({ reason: "livekit-unavailable" });
                 }
                 const environmentId = yield* environment.value.getEnvironmentId;
-                yield* Effect.logInfo("Named LiveKit Talk selected", {
-                  attemptId: activeAttemptId,
-                  environmentId,
-                  threadId: selected.target.threadId,
-                });
-                const authorizedThread = yield* Config.String("T3_DEV_NAMED_TALK_THREAD_ID").pipe(
-                  Config.withDefault(""),
-                  Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+                const configuredSuperbotCandidates = [superbotThreadId, voiceRouterThreadId].filter(
+                  (id): id is ThreadId => id !== null,
                 );
-                if (authorizedThread !== selected.target.threadId) {
+                let activeConfiguredSuperbotThreadId: ThreadId | null = null;
+                for (const candidate of configuredSuperbotCandidates) {
+                  if (candidate === selected.target.threadId) {
+                    activeConfiguredSuperbotThreadId = candidate;
+                    break;
+                  }
+                  const inspected = yield* realtime.inspect(candidate);
+                  if (inspected.status === "ok") {
+                    activeConfiguredSuperbotThreadId = candidate;
+                    break;
+                  }
+                }
+                if (
+                  activeConfiguredSuperbotThreadId !== null &&
+                  selected.target.threadId !== activeConfiguredSuperbotThreadId
+                ) {
                   return yield* Effect.fail(
                     new VoiceRealtimeControlError({
                       stage: "thread-resolution",
                       category: "thread-ineligible",
                       reason: "named-talk-thread",
-                      message: "Named Talk is unavailable for this chat.",
+                      message:
+                        "Named Talk is bound to the durable Superbot thread and cannot target a regular task thread.",
                     }),
                   );
                 }
+                yield* Effect.logInfo("Named LiveKit Talk selected", {
+                  attemptId: activeAttemptId,
+                  environmentId,
+                  threadId: selected.target.threadId,
+                });
                 if (
                   command.modelSelection &&
                   !modelSelectionsEqual(command.modelSelection, selected.modelSelection)
@@ -518,10 +726,27 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                     }),
                   );
                 }
-                const workerKey = yield* Config.Redacted("T3_DEV_NAMED_TALK_WORKER_KEY").pipe(
-                  Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
-                  Effect.mapError(() => new VoiceSessionError({ reason: "livekit-unavailable" })),
-                );
+                const requestedSpeechMode =
+                  namedTalkSpeechModeRaw === ""
+                    ? "gemini-live"
+                    : parseNamedTalkSpeechMode(namedTalkSpeechModeRaw);
+                if (
+                  namedTalkDirectory === "" ||
+                  namedTalkWorkerKey === "" ||
+                  requestedSpeechMode !== "gemini-live"
+                ) {
+                  return yield* Effect.fail(
+                    new VoiceRealtimeControlError({
+                      stage: "config",
+                      category: "not-configured",
+                      reason: "named-talk-unavailable",
+                      message:
+                        requestedSpeechMode !== "gemini-live"
+                          ? "Named LiveKit Talk only supports gemini-live on the enabled Dev route. Fallback to ElevenLabs, Chirp, or fixtures is disabled."
+                          : "Named LiveKit Talk configuration is incomplete on this server.",
+                    }),
+                  );
+                }
                 const run = Effect.runPromiseWith(yield* Effect.context<never>());
                 const ended = () => {
                   void run(Deferred.succeed(bridgeEnded, undefined));
@@ -533,14 +758,17 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   try: (signal) =>
                     openNamedTalk({
                       directory: namedTalkDirectory,
-                      workerKey: Redacted.value(workerKey),
+                      workerKey: namedTalkWorkerKey,
                       environmentId,
                       threadId: selected.target.threadId,
                       modelSelection: selected.modelSelection,
                       title: selected.title,
+                      expectedSpeechMode: "gemini-live",
                       url: liveKitProjectUrl,
                       apiKey: liveKitKey,
                       apiSecret: liveKitSecret,
+                      geminiApiKey,
+                      geminiVoice: liveKitVoice.geminiVoice,
                       signal,
                       nowSeconds: () =>
                         run(Effect.map(Clock.currentTimeMillis, (now) => now / 1000)),
@@ -570,19 +798,41 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                     }),
                   catch: (error) => {
                     const stage = isNamedTalkStartupError(error) ? error.stage : "named-dispatch";
+                    const startupReason = isNamedTalkStartupError(error)
+                      ? error.reason
+                      : "dispatch-failed";
+                    const message =
+                      startupReason === "speech-mode-mismatch"
+                        ? "The named LiveKit Talk worker (t3-superbot-local) is not running in gemini-live mode. Fallback to ElevenLabs, Chirp, or fixtures is disabled."
+                        : startupReason === "concurrent-session"
+                          ? "Another named LiveKit Talk session is already active on this Dev server. End it before starting a new Talk session."
+                          : startupReason === "worker-auth"
+                            ? "The named LiveKit Talk worker did not authenticate in time. Check that t3-superbot-local is running with matching credentials."
+                            : startupReason === "config"
+                              ? "Named LiveKit Talk configuration is incomplete on this server."
+                              : "Could not connect to the named LiveKit Talk worker (t3-superbot-local). Check LiveKit connectivity and worker status.";
                     return new VoiceRealtimeControlError({
                       stage,
                       category: stage === "config" ? "not-configured" : "livekit-unavailable",
                       reason: "named-talk-unavailable",
-                      message:
-                        stage === "named-worker-auth"
-                          ? "The named LiveKit Talk worker did not authenticate in time. Check that t3-superbot-local is running with matching credentials."
-                          : stage === "config"
-                            ? "Named LiveKit Talk configuration is incomplete on this server."
-                            : "Could not connect to the named LiveKit Talk worker (t3-superbot-local). Check LiveKit connectivity and worker status.",
+                      message,
                     });
                   },
                 });
+                const activeNamedSession = namedSession;
+                lastObservedGeminiVoice = liveKitVoice.geminiVoice;
+                const settingsChanges = yield* settings.subscribeChanges;
+                yield* settingsChanges.pipe(
+                  Stream.runForEach((nextSettings) =>
+                    Effect.sync(() => {
+                      const nextVoice = nextSettings.liveKitVoice.geminiVoice;
+                      if (nextVoice === lastObservedGeminiVoice) return;
+                      lastObservedGeminiVoice = nextVoice;
+                      activeNamedSession.setVoice?.(nextVoice);
+                    }),
+                  ),
+                  Effect.forkIn(scope),
+                );
                 yield* send({
                   type: "room-ready",
                   url: liveKitProjectUrl,
@@ -836,7 +1086,12 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
 
             const readLoop = Effect.gen(function* () {
               while (true) {
-                for (const frame of yield* reader.pull) {
+                const pulled =
+                  namedTalk && binding === undefined
+                    ? yield* reader.pull.pipe(Effect.timeoutOption("30 seconds"))
+                    : Option.some(yield* reader.pull);
+                if (Option.isNone(pulled)) return;
+                for (const frame of pulled.value) {
                   const parsed = yield* read(frame).pipe(Effect.result);
                   if (parsed._tag === "Failure") {
                     yield* reportFailure(parsed.failure);
@@ -855,12 +1110,27 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                     continue;
                   }
                   if (namedSession) {
+                    if (command.type === "start") {
+                      yield* reportFailure(
+                        new VoiceRealtimeControlError({
+                          stage: "command-validation",
+                          category: "invalid-argument",
+                          reason: "duplicate-start",
+                          message: "Realtime voice is already started on this connection.",
+                        }),
+                      );
+                      return;
+                    }
                     if (command.type === "interrupt") {
                       namedSession.interrupt();
                       yield* send({
                         type: "provider-event",
                         event: { type: "t3.named-interrupted" },
                       });
+                    }
+                    if (command.type === "set-voice") {
+                      lastObservedGeminiVoice = command.voice;
+                      namedSession.setVoice?.(command.voice);
                     }
                     if (command.type === "select" && command.threadId !== binding.target.threadId) {
                       yield* fail(
@@ -870,6 +1140,9 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                       );
                       return;
                     }
+                    continue;
+                  }
+                  if (command.type === "set-voice") {
                     continue;
                   }
                   if (command.type === "start") {
@@ -1090,7 +1363,7 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
 
             yield* Effect.raceFirst(readLoop, Deferred.await(bridgeEnded));
           }).pipe(
-            Effect.timeout("310 seconds"),
+            Effect.timeout(namedTalk ? Duration.millis(NAMED_TALK_MAX_LIFETIME_MS) : "310 seconds"),
             Effect.catch((caught) => {
               const error: unknown = caught;
               // Provider or storage errors may contain request details; log only redacted metadata.

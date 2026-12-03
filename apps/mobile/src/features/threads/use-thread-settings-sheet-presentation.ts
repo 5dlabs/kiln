@@ -1,5 +1,5 @@
 import { useRef, useState, type RefObject } from "react";
-import { KeyboardController } from "react-native-keyboard-controller";
+import { KeyboardController } from "../../native/keyboardController";
 
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 

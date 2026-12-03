@@ -744,8 +744,8 @@ export const make = Effect.gen(function* () {
         return {
           action: "allow",
           overrideBrowserWindowOptions: {
-            width: 440,
-            height: 640,
+            width: 840,
+            height: 680,
             minWidth: 360,
             minHeight: 460,
             title: "T3 Superbot: Voice Assistant",

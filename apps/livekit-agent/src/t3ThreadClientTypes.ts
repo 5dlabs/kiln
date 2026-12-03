@@ -7,12 +7,39 @@ export interface T3ThreadSummary {
   readonly modelSelection: ModelSelection;
 }
 
+export const T3_TURN_PROGRESS_MILESTONES = [
+  "planning",
+  "inspecting_files",
+  "searching_web",
+  "running_checks",
+  "editing_files",
+  "delegating_work",
+  "waiting_for_input",
+  "wrapping_up",
+] as const;
+
+export type T3TurnProgressMilestone = (typeof T3_TURN_PROGRESS_MILESTONES)[number];
+
+const T3_TURN_PROGRESS_MILESTONE_SET = new Set<string>(T3_TURN_PROGRESS_MILESTONES);
+
+export function isProgressMilestone(value: unknown): value is T3TurnProgressMilestone {
+  return typeof value === "string" && T3_TURN_PROGRESS_MILESTONE_SET.has(value);
+}
+
+export interface T3TurnProgressEvent {
+  readonly runId: string;
+  readonly turnId: string;
+  readonly sequence: number;
+  readonly milestone: T3TurnProgressMilestone;
+}
+
 export interface T3TurnSubmitInput {
   readonly threadId: string;
   readonly text: string;
   readonly correlationId?: string | undefined;
   readonly turnId?: string;
   readonly onAccepted?: () => void;
+  readonly onProgress?: ((event: T3TurnProgressEvent) => void) | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly onRunCreated?:
     | ((info: {

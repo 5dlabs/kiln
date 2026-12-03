@@ -45,6 +45,7 @@ import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 import { voiceConversationBlocker } from "../../speech/voiceConversationStatus";
+import { useSuperbotThread } from "../superbot/useSuperbotThread";
 import { VoiceConversationPanel } from "./VoiceConversationPanel";
 
 const NO_THREAD = "none";
@@ -65,11 +66,13 @@ function EnvironmentVoiceConversation({
   environmentLabel,
   liveKitSettingsSupported,
   liveKitRuntimeSupported,
+  namedTalkSupported,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly liveKitSettingsSupported: boolean;
   readonly liveKitRuntimeSupported: boolean;
+  readonly namedTalkSupported: boolean;
 }) {
   const elevenLabs = useEnvironmentSettings(environmentId, (settings) => settings.elevenLabs);
   const voiceThreadId = useEnvironmentSettings(
@@ -88,6 +91,7 @@ function EnvironmentVoiceConversation({
   const acknowledgement = useVoiceAcknowledgement();
   const microphoneId = useClientSettings().voiceMicrophone;
   const snapshot = useVoiceConversation();
+  const superbot = useSuperbotThread({ environmentId });
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
     isSecretReference(elevenLabs.apiKey) ? elevenLabs.apiKey : "",
   );
@@ -108,13 +112,15 @@ function EnvironmentVoiceConversation({
   const watchable = threads.filter(
     (thread) => thread.id !== voiceThreadId && !watchedIds.includes(thread.id),
   );
-  const blocker = voiceConversationBlocker({
-    connected: prepared !== null && canTalk,
-    keySaved,
-    voiceId: elevenLabs.voiceId,
-    voiceThreadId,
-    consented,
-  });
+  const blocker = namedTalkSupported
+    ? superbot.voiceBlocker
+    : voiceConversationBlocker({
+        connected: prepared !== null && canTalk,
+        keySaved,
+        voiceId: elevenLabs.voiceId,
+        voiceThreadId,
+        consented,
+      });
 
   return (
     <>
@@ -127,6 +133,10 @@ function EnvironmentVoiceConversation({
             snapshot={snapshot?.environmentId === environmentId ? snapshot : null}
             startDisabledReason={blocker}
             onStart={() => {
+              if (namedTalkSupported) {
+                superbot.startSuperbotVoice({ namedTalkSupportedOverride: true });
+                return;
+              }
               if (prepared && grant)
                 void startVoiceConversation({
                   prepared,
@@ -398,6 +408,7 @@ function EnvironmentVoiceConversation({
         environmentId={environmentId}
         supported={liveKitSettingsSupported}
         runtimeSupported={liveKitRuntimeSupported}
+        namedTalkSupported={namedTalkSupported}
       />
       <MemorySettings environmentId={environmentId} environmentLabel={environmentLabel} />
     </>
@@ -452,6 +463,9 @@ export function VoiceConversationSettings() {
         }
         liveKitRuntimeSupported={
           environment.serverConfig?.environment.capabilities.liveKitVoiceRuntime === true
+        }
+        namedTalkSupported={
+          environment.serverConfig?.environment.capabilities.voiceNamedTalk === true
         }
       />
     </SettingsSection>

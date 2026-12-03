@@ -1954,16 +1954,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     "persists LiveKit server-stored secrets and secret references without leaking secrets",
     () =>
       Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
         const service = yield* ServerSettingsModule.ServerSettingsService;
         const provider = SecretProviderId.make("personal");
         const apiKeyRef = { provider, reference: "op://Private/LiveKit/key" };
         const apiSecretRef = { provider, reference: "op://Private/LiveKit/secret" };
+        const geminiApiKeyRef = { provider, reference: "op://Private/Gemini/api_key" };
         const projectUrl = "wss://example-cto.livekit.cloud";
+        const geminiKeyV1 = `AIza${"a".repeat(35)}`;
+        const geminiKeyV2 = `AQ.Ab8RN6${"b".repeat(44)}`;
         const refPatch = {
-          liveKitVoice: { enabled: true, projectUrl, apiKey: apiKeyRef, apiSecret: apiSecretRef },
+          liveKitVoice: {
+            enabled: true,
+            projectUrl,
+            apiKey: apiKeyRef,
+            apiSecret: apiSecretRef,
+            geminiApiKey: geminiApiKeyRef,
+            geminiVoice: "Kore" as const,
+          },
         };
         // Secret reference for unknown provider is rejected.
         assert.isTrue(Exit.isFailure(yield* Effect.exit(service.updateSettings(refPatch))));
+
+        // Invalid Gemini Live API key literals fail closed without echoing the candidate value.
+        const badGeminiCandidate = "not-a-valid-gemini-key-secret-value";
+        const invalidGeminiExit = yield* Effect.exit(
+          service.updateSettings({
+            liveKitVoice: { geminiApiKey: badGeminiCandidate },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(invalidGeminiExit));
+        assert.isFalse(String(invalidGeminiExit).includes(badGeminiCandidate));
 
         // Literal server-stored credentials work without any external secret provider (matching ElevenLabs)
         // and default to LiveKit enabled: true.
@@ -1972,6 +1994,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             projectUrl,
             apiKey: "LK_LITERAL_KEY",
             apiSecret: "LK_LITERAL_SECRET",
+            geminiApiKey: geminiKeyV1,
           },
         });
         const literalRead = yield* service.getSettings;
@@ -1980,6 +2003,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           projectUrl,
           apiKey: "LK_LITERAL_KEY",
           apiSecret: "LK_LITERAL_SECRET",
+          geminiApiKey: geminiKeyV1,
+          geminiVoice: "",
         });
         assert.deepEqual(
           ServerSettingsModule.redactServerSettingsForClient(literalRead, {
@@ -1990,7 +2015,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             projectUrl,
             apiKey: SECRET_REDACTED,
             apiSecret: SECRET_REDACTED,
+            geminiApiKey: SECRET_REDACTED,
+            geminiVoice: "",
           },
+        );
+        // Persisted settings.json never stores the raw Gemini Live API key in plaintext.
+        const rawSettingsJson = yield* fileSystem.readFileString(serverConfig.settingsPath);
+        assert.isFalse(rawSettingsJson.includes(geminiKeyV1));
+        assert.isFalse(rawSettingsJson.includes("LK_LITERAL_SECRET"));
+
+        // Rotation replaces the stored key immediately; removal clears it cleanly.
+        yield* service.updateSettings({
+          liveKitVoice: { geminiApiKey: geminiKeyV2 },
+        });
+        assert.equal((yield* service.getSettings).liveKitVoice.geminiApiKey, geminiKeyV2);
+        const rotatedSettingsJson = yield* fileSystem.readFileString(serverConfig.settingsPath);
+        assert.isFalse(rotatedSettingsJson.includes(geminiKeyV2));
+        yield* service.updateSettings({
+          liveKitVoice: { geminiApiKey: "" },
+        });
+        assert.equal((yield* service.getSettings).liveKitVoice.geminiApiKey, "");
+        assert.equal(
+          ServerSettingsModule.redactServerSettingsForClient(yield* service.getSettings, {
+            secretReferences: true,
+          }).liveKitVoice.geminiApiKey,
+          "",
         );
 
         // Secret references also work once a secret provider is configured.
@@ -2008,6 +2057,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ),
           ),
         );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              service.updateSettings({
+                liveKitVoice: { geminiApiKey: { provider, reference: "not-a-reference" } },
+              }),
+            ),
+          ),
+        );
         // 1Password titles containing non-ASCII characters (like an en-dash) must use item IDs.
         assert.isTrue(
           Exit.isFailure(
@@ -2020,13 +2078,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ),
           ),
         );
-        // Saving all three LiveKit fields via ASCII item-ID references with explicit opt-out preserves enabled: false.
+        // Saving all LiveKit + Gemini fields via ASCII item-ID references with explicit opt-out preserves enabled: false.
         const savedDisabledPatch = {
           liveKitVoice: {
             enabled: false,
             projectUrl: { provider, reference: "op://Personal/item1234567890abcdef/project_url" },
             apiKey: { provider, reference: "op://Personal/item1234567890abcdef/api_key" },
             apiSecret: { provider, reference: "op://Personal/item1234567890abcdef/api_secret" },
+            geminiApiKey: {
+              provider,
+              reference: "op://Personal/item1234567890abcdef/gemini_api_key",
+            },
+            geminiVoice: "Aoede" as const,
           },
         };
         yield* service.updateSettings(savedDisabledPatch);
@@ -2036,7 +2099,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ServerSettingsModule.redactServerSettingsForClient(savedDisabledRead, {
             secretReferences: false,
           }).liveKitVoice,
-          { enabled: false, projectUrl: "", apiKey: SECRET_REDACTED, apiSecret: SECRET_REDACTED },
+          {
+            enabled: false,
+            projectUrl: "",
+            apiKey: SECRET_REDACTED,
+            apiSecret: SECRET_REDACTED,
+            geminiApiKey: SECRET_REDACTED,
+            geminiVoice: "Aoede",
+          },
         );
 
         yield* service.updateSettings(refPatch);
@@ -2045,9 +2115,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(
           ServerSettingsModule.redactServerSettingsForClient(read, { secretReferences: false })
             .liveKitVoice,
-          { enabled: true, projectUrl, apiKey: SECRET_REDACTED, apiSecret: SECRET_REDACTED },
+          {
+            enabled: true,
+            projectUrl,
+            apiKey: SECRET_REDACTED,
+            apiSecret: SECRET_REDACTED,
+            geminiApiKey: SECRET_REDACTED,
+            geminiVoice: "Kore",
+          },
         );
-        // Removing the secret provider clears all LiveKit references (including projectUrl when referenced).
+        // Removing the secret provider clears all LiveKit references (including projectUrl and geminiApiKey)
+        // while preserving non-secret voice preferences.
         yield* service.updateSettings({
           liveKitVoice: {
             projectUrl: { provider, reference: "op://Personal/item1234567890abcdef/project_url" },
@@ -2059,6 +2137,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           projectUrl: "",
           apiKey: "",
           apiSecret: "",
+          geminiApiKey: "",
+          geminiVoice: "Kore",
         });
       }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
@@ -2073,6 +2153,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "liveKitVoice.projectUrl",
         "liveKitVoice.apiKey",
         "liveKitVoice.apiSecret",
+        "liveKitVoice.geminiApiKey",
         "elevenLabs.apiKey",
         "easDeviceHosts.[].accessToken",
         "simlockDeviceHosts.[].agentToken",

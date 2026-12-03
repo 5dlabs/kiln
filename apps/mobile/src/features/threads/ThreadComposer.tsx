@@ -108,6 +108,7 @@ import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { ComposerTalkBanner, ComposerTalkButton } from "../superbot/talk/ComposerTalkButton";
 import {
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
@@ -897,6 +898,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          <ComposerTalkBanner environmentId={props.environmentId} />
           {isExpanded ? editingAttachments : null}
           <View
             onLayout={(event) => {
@@ -1104,6 +1106,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   disabled={isSubmissionLocked}
                   onStart={voiceInput.start}
                   onCancel={voiceInput.cancel}
+                />
+                <ComposerTalkButton
+                  size={usesLargeControls ? "large" : "regular"}
+                  environmentId={props.environmentId}
+                  serverConfig={props.serverConfig}
+                  connected={props.connectionState === "connected"}
+                  isDraft={props.isDraft ?? false}
+                  disabled={isSubmissionLocked}
                 />
                 {showStopAction ? (
                   <ComposerActionButton

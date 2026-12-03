@@ -1434,6 +1434,8 @@ export const layerWsRpc = (
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
+        | ProjectStore.ProjectStoreV2
+        | ServerEnvironment.ServerEnvironment
         | FileSystem.FileSystem
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
@@ -1999,6 +2001,7 @@ export const layerWsRpc = (
                           creationSource:
                             "creationSource" in command ? command.creationSource : "web",
                         }),
+                        { callerScopes: currentSession.scopes },
                       )
                   ).pipe(Effect.provide(intakeContext)),
                 )
@@ -2203,7 +2206,9 @@ export const layerWsRpc = (
                               }),
                           createdBy: "user",
                           creationSource: input.creationSource ?? "web",
-                        }),
+                        },
+                        { callerScopes: currentSession.scopes },
+                      ),
                       ),
                       Effect.provide(intakeContext),
                     ),
@@ -2232,6 +2237,13 @@ export const layerWsRpc = (
                     projection: projectThreadProjectionForWire(result.projection),
                   })),
                   Effect.catchTags({
+                    SuperbotTaskContextError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
                     AttachmentClaimError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,

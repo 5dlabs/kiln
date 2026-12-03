@@ -1,14 +1,8 @@
-import { Slider } from "@expo/ui/swift-ui";
-import {
-  accessibilityLabel,
-  accessibilityValue,
-  disabled,
-  tint,
-} from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { useRef } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { expoSwiftUI } from "../../native/expoSwiftUI";
 import { AppText } from "./AppText";
 import { SymbolView } from "./AppSymbol";
 import { NativeThemeHost } from "./NativeThemeHost";
@@ -19,6 +13,7 @@ export type { SliderRowProps } from "./SliderRow.types";
 
 export function SliderRow(props: SliderRowProps) {
   const { colors } = useControlTheme();
+  const swiftUI = expoSwiftUI;
   // The value of the drag in progress; null until the drag moves.
   const draft = useRef<number | null>(null);
   const editing = useRef(false);
@@ -45,31 +40,54 @@ export function SliderRow(props: SliderRowProps) {
         {props.minimumIcon ? (
           <SymbolView name={props.minimumIcon} size={15} tintColorClassName="accent-icon-muted" />
         ) : null}
-        <NativeThemeHost style={{ flex: 1, height: 44 }}>
-          <Slider
-            min={props.min}
-            max={props.max}
-            step={props.step}
-            value={props.value}
-            modifiers={[
-              tint(colors["--color-primary"]),
-              disabled(Boolean(props.disabled)),
-              accessibilityLabel(props.label),
-              accessibilityValue(props.valueLabel),
-            ]}
-            onValueChange={(value) => {
-              // Accessibility adjustments do not begin a touch editing session.
-              if (editing.current) draft.current = value;
-              else commit(value);
-            }}
-            onEditingChanged={(isEditing) => {
-              editing.current = isEditing;
-              const value = draft.current;
-              draft.current = null;
-              if (!isEditing && value !== null) commit(value);
-            }}
-          />
-        </NativeThemeHost>
+        {swiftUI ? (
+          <NativeThemeHost style={{ flex: 1, height: 44 }}>
+            <swiftUI.ui.Slider
+              min={props.min}
+              max={props.max}
+              step={props.step}
+              value={props.value}
+              modifiers={[
+                swiftUI.modifiers.tint(colors["--color-primary"]),
+                swiftUI.modifiers.disabled(Boolean(props.disabled)),
+                swiftUI.modifiers.accessibilityLabel(props.label),
+                swiftUI.modifiers.accessibilityValue(props.valueLabel),
+              ]}
+              onValueChange={(value) => {
+                // Accessibility adjustments do not begin a touch editing session.
+                if (editing.current) draft.current = value;
+                else commit(value);
+              }}
+              onEditingChanged={(isEditing) => {
+                editing.current = isEditing;
+                const value = draft.current;
+                draft.current = null;
+                if (!isEditing && value !== null) commit(value);
+              }}
+            />
+          </NativeThemeHost>
+        ) : (
+          <View className="flex-1 flex-row items-center justify-end gap-2 py-1">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Decrease ${props.label}`}
+              disabled={props.disabled || props.value <= props.min}
+              onPress={() => commit(props.value - props.step)}
+              className="rounded-lg bg-subtle px-3 py-1.5"
+            >
+              <AppText className="text-base font-t3-medium text-foreground">−</AppText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Increase ${props.label}`}
+              disabled={props.disabled || props.value >= props.max}
+              onPress={() => commit(props.value + props.step)}
+              className="rounded-lg bg-subtle px-3 py-1.5"
+            >
+              <AppText className="text-base font-t3-medium text-foreground">+</AppText>
+            </Pressable>
+          </View>
+        )}
         {props.maximumIcon ? (
           <SymbolView name={props.maximumIcon} size={22} tintColorClassName="accent-icon-muted" />
         ) : null}

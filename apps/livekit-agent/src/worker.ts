@@ -1,7 +1,10 @@
 import * as NodeCrypto from "node:crypto";
+import { ReadableStream, type ReadableStreamDefaultReader } from "node:stream/web";
 import {
   AutoSubscribe,
+  FlushSentinel,
   defineAgent,
+  llm,
   voice,
   type JobContext,
   type JobProcess,
@@ -14,7 +17,19 @@ import {
   type SpeechProviderKind,
 } from "./config.ts";
 import { DiagnosticTrace, type DiagnosticEvent } from "./diagnostics.ts";
+import {
+  ACK_MARKER,
+  FOLLOWUP_MARKER,
+  PLAN_MARKER,
+  PROGRESS_MARKER,
+  RESULT_MARKER,
+} from "./geminiAcknowledgment.ts";
+import {
+  GEMINI_FINAL_NARRATION_TIMEOUT_MS,
+  GeminiNarrationTTS,
+} from "./geminiNarration.ts";
 import { createSpeechProviders } from "./speechProviders.ts";
+import { SuperbotTurnCoordinator } from "./superbotTurnCoordinator.ts";
 import { FixtureT3ThreadClient, NativeT3ThreadClient, type T3ThreadClient } from "./t3Client.ts";
 import { connectNamedTalkWorker, NAMED_TALK_PROTOCOL } from "./namedTalkClient.ts";
 import { T3ThreadLLM } from "./t3Llm.ts";
@@ -122,10 +137,209 @@ export function createT3ClientForWorker(
   });
 }
 
-class SuperbotThreadAgent extends voice.Agent {
-  constructor(threadId: string) {
+export const GEMINI_LIVE_TTS_IDLE_TIMEOUT_MS = GEMINI_FINAL_NARRATION_TIMEOUT_MS + 5_000;
+export const SUPERBOT_MIN_INTERRUPTION_WORDS = 2;
+export const SUPERBOT_AEC_WARMUP_DURATION_MS = 3_000;
+
+export function createSuperbotAgentSessionOptions(input: {
+  readonly stt?: voice.AgentSessionOptions["stt"];
+  readonly llm: T3ThreadLLM;
+  readonly tts?: voice.AgentSessionOptions["tts"];
+  readonly speechProvider: SpeechProviderKind;
+}): voice.AgentSessionOptions {
+  const isGeminiLive = input.speechProvider === "gemini-live";
+  return {
+    ...(input.stt !== undefined ? { stt: input.stt } : {}),
+    llm: input.llm,
+    ...(input.tts !== undefined ? { tts: input.tts } : {}),
+    // Explicitly disable auto-provisioned Silero/Inference VAD to avoid any external/metered inference calls
+    vad: null,
+    turnHandling: {
+      turnDetection: "stt",
+      interruption: {
+        enabled: true,
+        // Require >=2 spoken words before automatic STT audio-activity barge-in kills playback,
+        // preventing single-syllable speaker echo or backchannels from cutting off replies.
+        // Single-word explicit stop commands ("stop"/"quiet") still execute via SuperbotTurnCoordinator.
+        minWords: SUPERBOT_MIN_INTERRUPTION_WORDS,
+      },
+    },
+    // Allow client AEC to converge before automatic barge-in can trigger on initial playback.
+    aecWarmupDuration: SUPERBOT_AEC_WARMUP_DURATION_MS,
+    userAwayTimeout: null,
+    ...(isGeminiLive
+      ? {
+          // Disable default filter_markdown/filter_emoji transforms so ACK_MARKER/PLAN_MARKER/
+          // PROGRESS_MARKER/RESULT_MARKER are delivered immediately instead of buffered until whitespace/punctuation.
+          ttsTextTransforms: null,
+          // Exceed GeminiNarrationTTS's 90s per-call AbortSignal.timeout so long narration responses
+          // are not truncated at @livekit/agents' 10s default idle ceiling.
+          ttsReadIdleTimeout: GEMINI_LIVE_TTS_IDLE_TIMEOUT_MS,
+          forwardAudioIdleTimeout: GEMINI_LIVE_TTS_IDLE_TIMEOUT_MS,
+        }
+      : {}),
+  };
+}
+
+export class SuperbotThreadAgent extends voice.Agent {
+  private readonly segmentGeminiAcknowledgment: boolean;
+  private readonly turnCoordinator: SuperbotTurnCoordinator | undefined;
+  private lastLlmTurnDone: Promise<void> = Promise.resolve();
+
+  constructor(
+    threadId: string,
+    options?: {
+      readonly segmentGeminiAcknowledgment?: boolean;
+      readonly turnCoordinator?: SuperbotTurnCoordinator | undefined;
+    },
+  ) {
     super({
-      instructions: `T3 thread voice bridge for authorized thread ${threadId}. All reasoning, tools, memory, and model selection are owned by T3.`,
+      instructions: `You are Superbot, one unified first-person voice assistant for authorized thread ${threadId}. Speak naturally in first person as one assistant without narrating internal handoffs or separate models unless explicitly asked.`,
+    });
+    this.segmentGeminiAcknowledgment = options?.segmentGeminiAcknowledgment ?? false;
+    this.turnCoordinator = options?.turnCoordinator;
+  }
+
+  override async onUserTurnCompleted(
+    _chatCtx: llm.ChatContext,
+    newMessage: llm.ChatMessage,
+  ): Promise<void> {
+    const currentSpeech = this.getActivityOrThrow().currentSpeech;
+    const overSpeech = Boolean(currentSpeech && !currentSpeech.done());
+    if (currentSpeech && currentSpeech.interrupted && !currentSpeech.done()) {
+      await currentSpeech.waitForPlayout().catch(() => undefined);
+    }
+    if (this.turnCoordinator) {
+      const text = newMessage.textContent?.trim() ?? "";
+      this.turnCoordinator.handleFinalizedUtterance({
+        turnId: newMessage.id,
+        text,
+        overSpeech,
+      });
+      throw new voice.StopResponse();
+    }
+  }
+
+  override async llmNode(
+    chatCtx: llm.ChatContext,
+    toolCtx: llm.ToolContext,
+    modelSettings: voice.ModelSettings,
+  ): Promise<ReadableStream<llm.ChatChunk | string | FlushSentinel> | null> {
+    const previousTurnDone = this.lastLlmTurnDone;
+    const currentTurn = Promise.withResolvers<void>();
+    this.lastLlmTurnDone = currentTurn.promise;
+
+    const cancelled = Promise.withResolvers<void>();
+    let isCancelled = false;
+    let baseStream: ReadableStream<llm.ChatChunk | string> | null = null;
+    let reader: ReadableStreamDefaultReader<llm.ChatChunk | string> | null = null;
+
+    return new ReadableStream<llm.ChatChunk | string | FlushSentinel>({
+      start: (controller) => {
+        void (async () => {
+          try {
+            await Promise.race([previousTurnDone, cancelled.promise]);
+            if (isCancelled) return;
+            baseStream = await voice.Agent.default.llmNode(this, chatCtx, toolCtx, modelSettings);
+            if (!baseStream || isCancelled) {
+              if (baseStream) await baseStream.cancel().catch(() => undefined);
+              return;
+            }
+            reader = baseStream.getReader();
+            let acknowledged = false;
+            let resultMarkerSent = false;
+            while (!isCancelled) {
+              const { done, value } = await reader.read();
+              if (done || isCancelled) break;
+              if (!this.segmentGeminiAcknowledgment) {
+                controller.enqueue(value);
+                continue;
+              }
+              const text = typeof value === "string" ? value : (value.delta?.content ?? "");
+              if (!acknowledged) {
+                if (
+                  text === ACK_MARKER ||
+                  text.startsWith(PLAN_MARKER) ||
+                  text.startsWith(FOLLOWUP_MARKER)
+                ) {
+                  acknowledged = true;
+                  controller.enqueue(text);
+                  controller.enqueue(FlushSentinel);
+                  continue;
+                }
+                controller.enqueue(value);
+                continue;
+              }
+              if (!text) {
+                controller.enqueue(value);
+                continue;
+              }
+              if (
+                !resultMarkerSent &&
+                (text.startsWith(PROGRESS_MARKER) || text.startsWith(FOLLOWUP_MARKER))
+              ) {
+                controller.enqueue(text);
+                controller.enqueue(FlushSentinel);
+                continue;
+              }
+              if (!resultMarkerSent) {
+                resultMarkerSent = true;
+                if (text.startsWith(RESULT_MARKER)) {
+                  controller.enqueue(value);
+                } else if (typeof value === "string") {
+                  controller.enqueue(`${RESULT_MARKER}${text}`);
+                } else if (value.delta) {
+                  controller.enqueue({
+                    ...value,
+                    delta: {
+                      ...value.delta,
+                      content: `${RESULT_MARKER}${text}`,
+                    },
+                  });
+                } else {
+                  controller.enqueue(value);
+                }
+                continue;
+              }
+              controller.enqueue(value);
+            }
+          } catch (error) {
+            if (!isCancelled) {
+              try {
+                controller.error(error);
+              } catch {
+                // Controller already closed/errored.
+              }
+            }
+          } finally {
+            reader?.releaseLock();
+            reader = null;
+            if (baseStream) {
+              const streamToCancel = baseStream;
+              baseStream = null;
+              await streamToCancel.cancel().catch(() => undefined);
+            }
+            if (!isCancelled) {
+              try {
+                controller.close();
+              } catch {
+                // Controller already closed/errored.
+              }
+            }
+            currentTurn.resolve();
+          }
+        })();
+      },
+      cancel: async (reason) => {
+        isCancelled = true;
+        cancelled.resolve();
+        if (reader) {
+          await reader.cancel(reason).catch(() => undefined);
+        } else if (baseStream) {
+          await baseStream.cancel(reason).catch(() => undefined);
+        }
+        await currentTurn.promise;
+      },
     });
   }
 }
@@ -145,12 +359,14 @@ export default defineAgent({
       // The existing manual dispatch parser handles legacy fixture jobs.
     }
     const named = envelope.protocol === NAMED_TALK_PROTOCOL;
-    if (named !== Boolean(process.env.T3_DEV_NAMED_TALK_SOCKET_DIR)) {
+    if (named !== Boolean(process.env.T3_DEV_NAMED_TALK_SOCKET_DIR?.trim())) {
       throw new Error("Worker mode does not accept this dispatch.");
     }
     const correlationId = metadata.correlationId ?? `corr-${NodeCrypto.randomUUID().slice(0, 12)}`;
     const roomName = ctx.job.room?.name || ctx.room.name || "unknown-room";
-    const candidateThreadId = metadata.threadId || process.env.T3_DEFAULT_THREAD_ID?.trim();
+    const candidateThreadId = named
+      ? metadata.threadId
+      : metadata.threadId || process.env.T3_DEFAULT_THREAD_ID?.trim();
 
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
@@ -177,14 +393,12 @@ export default defineAgent({
       details: {
         jobId: ctx.job.id,
         agentName: ctx.job.agentName,
-        t3ClientMode: t3Config.clientMode,
-        requestedSpeechProvider:
-          metadata.speechProvider ?? process.env.T3_SPEECH_PROVIDER ?? "fixture",
+        t3ClientMode: named ? "named-server-grant" : t3Config.clientMode,
+        requestedSpeechProvider: named
+          ? (process.env.T3_SPEECH_PROVIDER ?? "fixture")
+          : (metadata.speechProvider ?? process.env.T3_SPEECH_PROVIDER ?? "fixture"),
       },
     });
-
-    const threadId = assertAuthorizedThreadId(candidateThreadId, t3Config.authorizedThreadIds);
-    diagnostics.setContext({ threadId });
 
     const speechConfig = resolveSpeechProviderConfig(
       process.env,
@@ -192,16 +406,27 @@ export default defineAgent({
       named ? undefined : metadata.fixtureFrameIntervalMs,
     );
     const namedJob = named ? await connectNamedTalkWorker(envelope, roomName) : undefined;
+    const threadId = namedJob
+      ? namedJob.threadId
+      : assertAuthorizedThreadId(candidateThreadId, t3Config.authorizedThreadIds);
+    diagnostics.setContext({ threadId });
     const t3Client = namedJob?.client ?? createT3ClientForWorker(t3Config, diagnostics);
     ctx.addShutdownCallback(() => t3Client.close());
     const threadSummary = await t3Client.verifyThreadAccess(threadId);
     const speechBundle = createSpeechProviders(speechConfig, diagnostics, {
       scriptedUtterances: named ? undefined : metadata.scriptedUtterances,
       minFramesPerSegment: named ? undefined : metadata.fixtureMinFramesPerSegment,
+      geminiApiKey: namedJob?.geminiApiKey,
+      getGeminiVoice: namedJob ? () => namedJob.getGeminiVoice() : undefined,
+      requireExplicitGeminiApiKey: named,
     });
+    const geminiTts =
+      speechBundle.tts instanceof GeminiNarrationTTS ? speechBundle.tts : undefined;
     const t3Llm = new T3ThreadLLM({
       noRetry: named,
       geminiAcknowledgment: speechBundle.provider === "gemini-live",
+      earlyPlan: speechBundle.provider === "gemini-live",
+      onPreemptNarration: geminiTts ? () => geminiTts.preemptNonFinal() : undefined,
       client: t3Client,
       threadId,
       diagnostics,
@@ -236,27 +461,71 @@ export default defineAgent({
       },
     });
 
-    const session = new voice.AgentSession({
-      stt: speechBundle.stt,
-      llm: t3Llm,
-      tts: speechBundle.tts,
-      // Explicitly disable auto-provisioned Silero/Inference VAD to avoid any external/metered inference calls
-      vad: null,
-      turnHandling: {
-        turnDetection: "stt",
-        interruption: {
-          enabled: true,
-        },
-      },
-      aecWarmupDuration: null,
-      userAwayTimeout: null,
+    const session = new voice.AgentSession(
+      createSuperbotAgentSessionOptions({
+        stt: speechBundle.stt,
+        llm: t3Llm,
+        tts: speechBundle.tts,
+        speechProvider: speechBundle.provider,
+      }),
+    );
+
+    const turnCoordinator =
+      speechBundle.provider === "gemini-live"
+        ? new SuperbotTurnCoordinator({
+            client: t3Client,
+            threadId,
+            diagnostics,
+            earlyPlan: true,
+            speak: (segmentText) =>
+              session.say(segmentText, {
+                allowInterruptions: true,
+                addToChatCtx: false,
+              }),
+            interruptSpeech: () => session.interrupt({ force: true }).await,
+            onPreemptNarration: geminiTts ? (turnId) => geminiTts.preemptNonFinal(turnId) : undefined,
+            onObservedModel: (provider, model) => t3Llm.setObservedModel(provider, model),
+            onActiveRunChanged: (runId) => t3Llm.setActiveRunId(runId),
+          })
+        : undefined;
+
+    if (geminiTts) {
+      // Acoustic barge-in silences non-final narration only; never cancels the active T3 run.
+      session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
+        if (ev.newState === "speaking") {
+          diagnostics.record("barge_in_detected", {
+            runId: t3Llm.currentActiveRunId ?? undefined,
+            details: {
+              agentState: session.agentState,
+              agentSpeaking: session.agentState === "speaking",
+            },
+          });
+          geminiTts.preemptNonFinal();
+        }
+      });
+    }
+
+    session.on(voice.AgentSessionEventTypes.SpeechCreated, (ev) => {
+      const handle = ev.speechHandle;
+      handle.addDoneCallback(() => {
+        diagnostics.record(handle.interrupted ? "tts_interrupted" : "tts_synthesis_completed", {
+          runId: t3Llm.currentActiveRunId ?? undefined,
+          details: {
+            source: ev.source,
+            interrupted: handle.interrupted,
+            allowInterruptions: handle.allowInterruptions,
+            clientPlayoutCompletion: "not_observed",
+          },
+        });
+      });
     });
 
     session.on(voice.AgentSessionEventTypes.Error, (ev) => {
+      const inner = (ev.error as { error?: unknown } | undefined)?.error ?? ev.error;
       diagnostics.record("error", {
         details: {
           source: ev.source?.constructor?.name ?? "session",
-          error: ev.error instanceof Error ? ev.error.message : String(ev.error),
+          errorKind: inner instanceof Error ? inner.name : typeof inner,
         },
       });
     });
@@ -273,6 +542,8 @@ export default defineAgent({
     const shutdownCleanly = async (reason: string) => {
       if (closing) return;
       closing = true;
+      turnCoordinator?.close(reason);
+      t3Llm.preemptNonFinal();
       diagnostics.record("session_closing", { details: { reason } });
       await session.close().catch(() => undefined);
       await t3Client.close().catch(() => undefined);
@@ -280,6 +551,8 @@ export default defineAgent({
     };
 
     ctx.addShutdownCallback(async () => {
+      turnCoordinator?.close("job_shutdown");
+      t3Llm.preemptNonFinal();
       await t3Client.close().catch(() => undefined);
       diagnostics.record("room_closed", { details: { reason: "job_shutdown" } });
     });
@@ -311,6 +584,8 @@ export default defineAgent({
 
       if (control.type === "interrupt") {
         const activeRunId = t3Llm.currentActiveRunId ?? undefined;
+        turnCoordinator?.cancelAll(control.reason ?? "synthetic_interrupt");
+        t3Llm.preemptNonFinal();
         diagnostics.record("interruption_requested", {
           runId: activeRunId,
           details: {
@@ -348,7 +623,10 @@ export default defineAgent({
     });
 
     await session.start({
-      agent: new SuperbotThreadAgent(threadId),
+      agent: new SuperbotThreadAgent(threadId, {
+        segmentGeminiAcknowledgment: speechBundle.provider === "gemini-live",
+        turnCoordinator,
+      }),
       room: ctx.room,
       // Disable cloud recording/upload so no unintended cloud billing or unredacted audio export occurs
       record: false,
@@ -370,6 +648,8 @@ export default defineAgent({
       });
     namedJob?.ready(
       () => {
+        turnCoordinator?.cancelAll("named_talk_interrupt");
+        t3Llm.preemptNonFinal();
         void (async () => {
           try {
             await session.interrupt({ force: true }).await;

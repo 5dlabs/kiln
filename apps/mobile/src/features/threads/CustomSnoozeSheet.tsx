@@ -1,37 +1,16 @@
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import {
-  DatePicker,
-  Host,
-  HStack,
-  Picker,
-  Popover,
-  RNHostView,
-  Spacer,
-  Text,
-  VStack,
-} from "@expo/ui/swift-ui";
-import {
-  accessibilityHidden,
-  clipped,
-  font,
-  datePickerStyle,
-  foregroundStyle,
-  frame,
-  labelsHidden,
-  padding,
-  pickerStyle,
-  tag,
-} from "@expo/ui/swift-ui/modifiers";
-import {
   localSnoozeDate,
   localSnoozeTime,
   resolveCustomSnooze,
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { useState, type ReactNode } from "react";
-import { StandaloneStack } from "../layout/nested-stacks";
-import { ScrollView, useWindowDimensions, View } from "react-native";
+import { Modal, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 
+import { AppText } from "../../components/ui/AppText";
+import { expoSwiftUI } from "../../native/expoSwiftUI";
+import { StandaloneStack } from "../layout/nested-stacks";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 
 const durationAmounts = Array.from({ length: 99 }, (_, index) => index + 1);
@@ -56,6 +35,7 @@ export function CustomSnoozeSheet(props: {
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
   const { themeVariables: colors, themeAppearance } = useAppearancePreferences();
+  const swiftUI = expoSwiftUI;
   const popoverWidth = Math.min(360, width - 32);
   const popoverHeight = Math.min(error ? 364 : 324, height - 96);
   const updateDate = (value: Date) => {
@@ -79,6 +59,45 @@ export function CustomSnoozeSheet(props: {
     props.onClose();
   };
 
+  if (!swiftUI) {
+    return (
+      <Modal transparent animationType="fade" visible onRequestClose={props.onClose}>
+        <View className="flex-1 items-center justify-center bg-black/40 p-6">
+          <View className="w-full max-w-[340px] gap-3 rounded-2xl bg-sheet p-5">
+            <AppText className="text-base font-t3-semibold text-foreground">
+              Custom snooze unavailable
+            </AppText>
+            <AppText className="text-sm text-foreground-muted">
+              Custom snooze pickers require the native T3 Code iOS build.
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              onPress={props.onClose}
+              className="self-end rounded-lg bg-primary px-4 py-2"
+            >
+              <AppText className="text-sm font-t3-medium text-primary-foreground">Close</AppText>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    );
+  }
+
+  const { DatePicker, Host, HStack, Picker, Popover, RNHostView, Spacer, Text, VStack } =
+    swiftUI.ui;
+  const {
+    accessibilityHidden,
+    clipped,
+    font,
+    datePickerStyle,
+    foregroundStyle,
+    frame,
+    labelsHidden,
+    padding,
+    pickerStyle,
+    tag,
+  } = swiftUI.modifiers;
+
   return (
     <Host
       style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
@@ -97,114 +116,134 @@ export function CustomSnoozeSheet(props: {
           />
         </Popover.Trigger>
         <Popover.Content>
-          <SnoozePopoverNavigation
-            width={popoverWidth}
-            height={popoverHeight}
-            onClose={props.onClose}
-            onSubmit={submit}
-          >
-            <Host
-              matchContents={{ vertical: true }}
-              colorScheme={themeAppearance}
-              style={{ width: popoverWidth }}
-            >
-              <VStack
-                spacing={16}
-                modifiers={[padding({ all: 16 }), foregroundStyle(colors["--color-foreground"])]}
+          <VStack modifiers={[frame({ width: popoverWidth, height: popoverHeight })]}>
+            <RNHostView>
+              <SnoozePopoverNavigation
+                width={popoverWidth}
+                height={popoverHeight}
+                onClose={props.onClose}
+                onSubmit={submit}
               >
-                <Picker
-                  label="Snooze mode"
-                  selection={mode}
-                  onSelectionChange={(value: CustomSnoozeInput["mode"]) => {
-                    setMode(value);
-                    setError(null);
-                  }}
-                  modifiers={[pickerStyle("segmented")]}
+                <Host
+                  matchContents={{ vertical: true }}
+                  colorScheme={themeAppearance}
+                  style={{ width: popoverWidth }}
                 >
-                  {modes.map((option) => (
-                    <Text key={option.value} modifiers={[tag(option.value)]}>
-                      {option.label}
-                    </Text>
-                  ))}
-                </Picker>
-                {mode === "date" ? (
-                  <DatePicker
-                    title="Snooze until"
-                    selection={date}
-                    displayedComponents={["date", "hourAndMinute"]}
-                    onDateChange={updateDate}
+                  <VStack
+                    spacing={16}
                     modifiers={[
-                      datePickerStyle("wheel"),
-                      labelsHidden(),
-                      frame({ maxWidth: Infinity, minHeight: 180, maxHeight: 180 }),
+                      padding({ all: 16 }),
+                      foregroundStyle(colors["--color-foreground"]),
                     ]}
-                  />
-                ) : (
-                  <HStack spacing={0}>
+                  >
                     <Picker
-                      label="Duration amount"
-                      selection={amount}
-                      onSelectionChange={(value: number) => {
-                        setAmount(value);
+                      label="Snooze mode"
+                      selection={mode}
+                      onSelectionChange={(value: CustomSnoozeInput["mode"]) => {
+                        setMode(value);
                         setError(null);
                       }}
-                      modifiers={[
-                        pickerStyle("wheel"),
-                        labelsHidden(),
-                        frame({ minWidth: 0, maxWidth: Infinity, minHeight: 180, maxHeight: 180 }),
-                        clipped(),
-                      ]}
+                      modifiers={[pickerStyle("segmented")]}
                     >
-                      {durationAmounts.map((value) => (
-                        <Text
-                          key={value}
-                          modifiers={[tag(value), foregroundStyle(colors["--color-foreground"])]}
-                        >
-                          {String(value)}
-                        </Text>
-                      ))}
-                    </Picker>
-                    <Picker
-                      label="Duration unit"
-                      selection={unit}
-                      onSelectionChange={(value: typeof unit) => {
-                        setUnit(value);
-                        setError(null);
-                      }}
-                      modifiers={[
-                        pickerStyle("wheel"),
-                        labelsHidden(),
-                        frame({ minWidth: 0, maxWidth: Infinity, minHeight: 180, maxHeight: 180 }),
-                        clipped(),
-                      ]}
-                    >
-                      {units.map((option) => (
-                        <Text
-                          key={option.value}
-                          modifiers={[
-                            tag(option.value),
-                            foregroundStyle(colors["--color-foreground"]),
-                          ]}
-                        >
+                      {modes.map((option) => (
+                        <Text key={option.value} modifiers={[tag(option.value)]}>
                           {option.label}
                         </Text>
                       ))}
                     </Picker>
-                  </HStack>
-                )}
-                {error ? (
-                  <Text
-                    modifiers={[
-                      font({ textStyle: "footnote" }),
-                      foregroundStyle(colors["--color-danger-foreground"]),
-                    ]}
-                  >
-                    {error}
-                  </Text>
-                ) : null}
-              </VStack>
-            </Host>
-          </SnoozePopoverNavigation>
+                    {mode === "date" ? (
+                      <DatePicker
+                        title="Snooze until"
+                        selection={date}
+                        displayedComponents={["date", "hourAndMinute"]}
+                        onDateChange={updateDate}
+                        modifiers={[
+                          datePickerStyle("wheel"),
+                          labelsHidden(),
+                          frame({ maxWidth: Infinity, minHeight: 180, maxHeight: 180 }),
+                        ]}
+                      />
+                    ) : (
+                      <HStack spacing={0}>
+                        <Picker
+                          label="Duration amount"
+                          selection={amount}
+                          onSelectionChange={(value: number) => {
+                            setAmount(value);
+                            setError(null);
+                          }}
+                          modifiers={[
+                            pickerStyle("wheel"),
+                            labelsHidden(),
+                            frame({
+                              minWidth: 0,
+                              maxWidth: Infinity,
+                              minHeight: 180,
+                              maxHeight: 180,
+                            }),
+                            clipped(),
+                          ]}
+                        >
+                          {durationAmounts.map((value) => (
+                            <Text
+                              key={value}
+                              modifiers={[
+                                tag(value),
+                                foregroundStyle(colors["--color-foreground"]),
+                              ]}
+                            >
+                              {String(value)}
+                            </Text>
+                          ))}
+                        </Picker>
+                        <Picker
+                          label="Duration unit"
+                          selection={unit}
+                          onSelectionChange={(value: typeof unit) => {
+                            setUnit(value);
+                            setError(null);
+                          }}
+                          modifiers={[
+                            pickerStyle("wheel"),
+                            labelsHidden(),
+                            frame({
+                              minWidth: 0,
+                              maxWidth: Infinity,
+                              minHeight: 180,
+                              maxHeight: 180,
+                            }),
+                            clipped(),
+                          ]}
+                        >
+                          {units.map((option) => (
+                            <Text
+                              key={option.value}
+                              modifiers={[
+                                tag(option.value),
+                                foregroundStyle(colors["--color-foreground"]),
+                              ]}
+                            >
+                              {option.label}
+                            </Text>
+                          ))}
+                        </Picker>
+                      </HStack>
+                    )}
+                    {error ? (
+                      <Text
+                        modifiers={[
+                          font({ textStyle: "footnote" }),
+                          foregroundStyle(colors["--color-danger-foreground"]),
+                        ]}
+                      >
+                        {error}
+                      </Text>
+                    ) : null}
+                  </VStack>
+                </Host>
+              </SnoozePopoverNavigation>
+            </RNHostView>
+          </VStack>
         </Popover.Content>
       </Popover>
     </Host>
@@ -219,25 +258,18 @@ function SnoozePopoverNavigation(props: {
   readonly children: ReactNode;
 }) {
   return (
-    <VStack modifiers={[frame({ width: props.width, height: props.height })]}>
-      <RNHostView>
-        <View style={{ width: props.width, height: props.height }}>
-          <StandaloneStack>
-            <SheetHeader
-              title="Custom snooze"
-              onCancel={props.onClose}
-              accessibilityLabel="Cancel custom snooze"
-              confirm={{ label: "Snooze", onPress: props.onSubmit }}
-            />
-            <ScrollView
-              contentInsetAdjustmentBehavior="automatic"
-              showsVerticalScrollIndicator={false}
-            >
-              {props.children}
-            </ScrollView>
-          </StandaloneStack>
-        </View>
-      </RNHostView>
-    </VStack>
+    <View style={{ width: props.width, height: props.height }}>
+      <StandaloneStack>
+        <SheetHeader
+          title="Custom snooze"
+          onCancel={props.onClose}
+          accessibilityLabel="Cancel custom snooze"
+          confirm={{ label: "Snooze", onPress: props.onSubmit }}
+        />
+        <ScrollView contentInsetAdjustmentBehavior="automatic" showsVerticalScrollIndicator={false}>
+          {props.children}
+        </ScrollView>
+      </StandaloneStack>
+    </View>
   );
 }

@@ -169,6 +169,33 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   );
 });
 
+export const enrollRemoteNamedTalkDevice = Effect.fn(
+  "clientRuntime.authorization.enrollRemoteNamedTalkDevice",
+)(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly bearerToken: string;
+  readonly dpopProof: string;
+  readonly requestOwnerApproval?: boolean;
+  readonly timeoutMs?: number;
+}) {
+  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  return yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(input.httpBaseUrl, "/api/auth/named-talk/enroll"),
+    input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+    client.enrollNamedTalkDevice({
+      headers: {
+        authorization: `Bearer ${input.bearerToken}`,
+        dpop: input.dpopProof,
+      },
+      payload: {
+        ...(input.requestOwnerApproval !== undefined
+          ? { requestOwnerApproval: input.requestOwnerApproval }
+          : {}),
+      },
+    }),
+  );
+});
+
 export const fetchRemoteSessionState = Effect.fn(
   "clientRuntime.authorization.fetchRemoteSessionState",
 )(function* (input: {

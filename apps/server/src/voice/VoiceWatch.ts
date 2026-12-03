@@ -158,6 +158,7 @@ const make = Effect.gen(function* () {
     if (
       router === null ||
       thread.id === router ||
+      thread.id === current.superbotThreadId ||
       thread.id === current.voiceWatchdogThreadId ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null
@@ -242,6 +243,7 @@ const make = Effect.gen(function* () {
     if (thread.lineage.relationshipToParent === "subagent" && thread.delegatedFrom == null) return;
     const router = yield* audience(thread);
     if (router === undefined) return;
+    const current = yield* settings.getSettings;
     const records = yield* projections.getThreadRecords(
       event.threadId,
       ["messages", "turnItems", "providerTurns"],
@@ -257,6 +259,15 @@ const make = Effect.gen(function* () {
       (yield* projections.getRunMessage(event.threadId, run.id));
     // Housekeeping the app runs by itself is not news.
     if (asked?.text.trimStart().startsWith("/compact")) return;
+    // Explicit MCP delegations from the voice router or durable Superbot thread are returned exactly once by SuperbotDelegationRelay.
+    if (
+      asked?.createdBy === "agent" &&
+      asked.creationSource === "mcp" &&
+      (asked.senderThreadId === router ||
+        (current.superbotThreadId !== null && asked.senderThreadId === current.superbotThreadId))
+    ) {
+      return;
+    }
     const { text } = subagentResultForRun(records, run);
     const { title, link } = describe(thread);
     yield* reportResult(router, {

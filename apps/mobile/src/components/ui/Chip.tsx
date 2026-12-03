@@ -1,4 +1,4 @@
-import { GlassView } from "expo-glass-effect";
+import { GlassView } from "../../native/glassEffect";
 import { Pressable, View } from "react-native";
 import { withUniwind } from "uniwind";
 

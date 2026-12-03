@@ -1558,4 +1558,32 @@ describe("DesktopWindow", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("allows Superbot popout windows wide enough for side-by-side split-screen", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const openHandler = vi.mocked(fakeWindow.window.webContents.setWindowOpenHandler).mock
+          .calls[0]?.[0];
+        assert.isDefined(openHandler);
+        const decision = openHandler!({
+          url: "about:blank",
+          frameName: "t3-superbot-voice",
+        } as Electron.HandlerDetails);
+        assert.equal(decision.action, "allow");
+        if (decision.action === "allow") {
+          assert.equal(decision.overrideBrowserWindowOptions?.width, 840);
+          assert.equal(decision.overrideBrowserWindowOptions?.height, 680);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });
+

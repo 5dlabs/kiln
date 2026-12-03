@@ -2,22 +2,25 @@ import { selectedNavigationTab, visibleNavigationTabs } from "./navigation-tab-o
 import { requireNativeView } from "expo";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
+import { hasExpoNativeView } from "../../../native/optionalNative";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
-const NativeSidebarTabBar = requireNativeView<
-  ViewProps & {
-    tabs: readonly string[];
-    selectedTab: string;
-    selectedColor: string;
-    appearance: string;
-    showsCompose: boolean;
-    compact?: boolean;
-    onSelectionChange: (event: NativeSyntheticEvent<{ tab: string }>) => void;
-    onCompose: () => void;
-  }
->("T3NativeControls", "SidebarTabBar");
+const NativeSidebarTabBar = hasExpoNativeView("T3NativeControls")
+  ? requireNativeView<
+      ViewProps & {
+        tabs: readonly string[];
+        selectedTab: string;
+        selectedColor: string;
+        appearance: string;
+        showsCompose: boolean;
+        compact?: boolean;
+        onSelectionChange: (event: NativeSyntheticEvent<{ tab: string }>) => void;
+        onCompose: () => void;
+      }
+    >("T3NativeControls", "SidebarTabBar")
+  : null;
 
 export function WorkspaceSidebarTabs(props: {
   readonly onNewTask?: () => void;
@@ -30,6 +33,7 @@ export function WorkspaceSidebarTabs(props: {
   const tabs = [...visibleNavigationTabs(order, hidden), "settings" as const];
   const selectTab = useSelectWorkspaceTab();
   const { colors, colorScheme } = useControlTheme();
+  if (!NativeSidebarTabBar) return null;
   // UIKit loses accessible names when updating nil-titled items in place.
   const tabBarKey = tabs.join(":");
   return (

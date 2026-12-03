@@ -2,10 +2,11 @@ import "./intl-polyfills";
 import { resolveLocale } from "@t3tools/client-runtime/locales";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { GTProvider, initializeGT } from "gt-react-native";
+import type * as GtReactNativeModule from "gt-react-native";
 import { useDeferredValue, type ReactNode } from "react";
 import { Platform, TurboModuleRegistry, View, type TurboModule } from "react-native";
 
+import { hasTurboModule } from "../native/optionalNative";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 import de from "./translations/de.json";
@@ -17,8 +18,23 @@ import ptBR from "./translations/pt-BR.json";
 import ru from "./translations/ru.json";
 import zh from "./translations/zh.json";
 
+type GtExports = typeof GtReactNativeModule;
+
+function loadGtReactNative(): GtExports | null {
+  if (!hasTurboModule("GtReactNative", { fallbackWhenUnshimmed: true })) return null;
+  try {
+    return require("gt-react-native") as GtExports;
+  } catch {
+    return null;
+  }
+}
+
+const gtModule = loadGtReactNative();
+
+const fallbackTranslator = ((text: string) => text) as ReturnType<GtExports["useGT"]>;
+
 // Screens import GT from here so the polyfills above always load first.
-export { useGT } from "gt-react-native";
+export const useGT: GtExports["useGT"] = gtModule?.useGT ?? (() => fallbackTranslator);
 
 // Committed catalogs, so forks and offline installs never reach GT's CDN. English is the source.
 const TRANSLATIONS: Readonly<Record<string, Record<string, string>>> = {
@@ -32,7 +48,7 @@ const TRANSLATIONS: Readonly<Record<string, Record<string, string>>> = {
   ru,
 };
 
-initializeGT({
+gtModule?.initializeGT({
   defaultLocale: DEFAULT_LOCALE,
   locales: [...SUPPORTED_LOCALES],
   loadTranslations: async (locale: string) => TRANSLATIONS[locale] ?? {},
@@ -68,6 +84,10 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
   const locale = useDeferredValue(
     resolveLocale(useLanguagePreference(), readSystemLocales(), SUPPORTED_LOCALES, DEFAULT_LOCALE),
   );
+  if (!gtModule) {
+    return props.children;
+  }
+  const GTProvider = gtModule.GTProvider;
   return (
     <GTProvider locale={locale} fallback={<View className="flex-1 bg-screen" />}>
       {props.children}

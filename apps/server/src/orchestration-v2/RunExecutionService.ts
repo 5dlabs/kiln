@@ -1862,6 +1862,10 @@ export const layer: Layer.Layer<
           key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
           text: entry.text,
         }));
+        const configuredSuperbotThreadId = yield* serverSettings.getSettings.pipe(
+          Effect.map((current) => current.superbotThreadId),
+          Effect.orElseSucceed(() => null),
+        );
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -1879,7 +1883,11 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: withVoiceRouterBrief(input.message),
+          message: withVoiceRouterBrief(input.message, {
+            isSuperbotThread:
+              configuredSuperbotThreadId !== null &&
+              input.run.threadId === configuredSuperbotThreadId,
+          }),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),

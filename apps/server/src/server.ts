@@ -50,6 +50,7 @@ import { speechStreamRouteLayer } from "./speech/stream.ts";
 import * as ElevenLabsVoice from "./voice/ElevenLabsVoice.ts";
 import * as VoiceSessionService from "./voice/VoiceSessionService.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
+import * as SuperbotDelegationRelay from "./orchestration-v2/SuperbotDelegationRelay.ts";
 import * as VoiceWatch from "./voice/VoiceWatch.ts";
 import * as VoiceWatchdog from "./voice/VoiceWatchdog.ts";
 import { voiceRealtimeRouteLayer } from "./voice/voiceRealtimeRoute.ts";
@@ -152,6 +153,7 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
+import { temporaryTalkRoutes } from "./voice/temporaryTalkRoute.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
@@ -351,6 +353,7 @@ const layerRelayClient = Layer.unwrap(
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
+    yield* Effect.addFinalizer(() => Effect.sync(() => temporaryTalkRoutes.close()));
     // Before binding: a host the policy does not allow must never listen, not even briefly.
     const policy = yield* ManagedPolicy.ManagedPolicy;
     const bindHost = yield* ManagedLimits.checkServerReachability(policy, {
@@ -663,6 +666,17 @@ const layerVoiceWatch = VoiceWatch.layer.pipe(
   Layer.provide(layerServerSettings),
 );
 
+const layerSuperbotDelegationRelay = SuperbotDelegationRelay.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStoreV2.layer,
+      RuntimeLayer.layerEventSink,
+      CommandReceiptStoreV2.layerFromApplicationReceipts,
+    ),
+  ),
+  Layer.provide(layerServerSettings),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   HeldHooksWaker.layer,
@@ -704,6 +718,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(VoiceWatch.VoiceWatch.pipe(Effect.flatMap((watch) => watch.start()))).pipe(
     Layer.provide(layerVoiceWatch),
   ),
+  Layer.effectDiscard(
+    SuperbotDelegationRelay.SuperbotDelegationRelay.pipe(Effect.flatMap((relay) => relay.start())),
+  ).pipe(Layer.provide(layerSuperbotDelegationRelay)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,

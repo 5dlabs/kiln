@@ -67,6 +67,20 @@ describe("mobile DPoP", () => {
     }).pipe(Effect.provide(Dpop.layer)),
   );
 
+  it.effect("reads the signing key thumbprint without provisioning or replacing the key", () =>
+    Effect.gen(function* () {
+      secureStore.clear();
+      expect(yield* Effect.promise(Dpop.readExistingDpopThumbprint)).toBeNull();
+      expect(secureStore.size).toBe(0);
+
+      const signerKey = yield* loadOrCreateProofKey();
+      const expected = yield* DpopProof.thumbprint(signerKey.publicJwk);
+      const before = [...secureStore];
+      expect(yield* Effect.promise(Dpop.readExistingDpopThumbprint)).toBe(expected);
+      expect([...secureStore]).toEqual(before);
+    }).pipe(Effect.provide(Dpop.layer)),
+  );
+
   it.effect("rejects malformed persisted proof keys", () =>
     Effect.gen(function* () {
       secureStore.set("t3code.cloud.dpop-proof-key", `{"kty":"EC","crv":"P-256","d":42}`);

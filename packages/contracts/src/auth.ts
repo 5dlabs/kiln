@@ -245,12 +245,14 @@ export const AuthWebSocketTicketResult = Schema.Struct({
 export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
 
 /**
- * Media routes share a ticket across requests; RPC uses a separate ticket.
+ * Media routes share a ticket across requests; RPC uses a separate ticket; Named Talk off-LAN
+ * upgrades use a dedicated short-lived, proof-bound, environment/session-bound, atomic single-use
+ * ticket (`voice-named-talk`).
  * Use a path segment so the DPoP mint proof covers it; `htu` excludes query parameters,
  * which could be stripped to change the ticket's use.
- * Older clients mint at the bare path and receive tickets valid for either use.
+ * Older clients mint at the bare path and receive tickets valid for legacy rpc/media only.
  */
-export const AuthWebSocketTicketUse = Schema.Literals(["rpc", "media"]);
+export const AuthWebSocketTicketUse = Schema.Literals(["rpc", "media", "voice-named-talk"]);
 export type AuthWebSocketTicketUse = typeof AuthWebSocketTicketUse.Type;
 
 export const AuthWebSocketTicketParams = Schema.Struct({ use: AuthWebSocketTicketUse });
@@ -311,7 +313,19 @@ export function parseMcpApprovalCode(
   return access && { access, code: mcpApprovalCode(access, match[2]!.toUpperCase()) };
 }
 
+export const TemporaryTalkRouteMinutes = Schema.Literals([15, 30, 60, 120, 240]);
+export type TemporaryTalkRouteMinutes = typeof TemporaryTalkRouteMinutes.Type;
+export const TemporaryTalkRoute = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  origin: TrimmedNonEmptyString,
+  expiresAt: Schema.DateTimeUtc,
+});
+export type TemporaryTalkRoute = typeof TemporaryTalkRoute.Type;
+export const AuthStopTemporaryTalkRouteInput = Schema.Struct({ id: TrimmedNonEmptyString });
+export type AuthStopTemporaryTalkRouteInput = typeof AuthStopTemporaryTalkRouteInput.Type;
+
 export const AuthPairingCredentialResult = Schema.Struct({
+  temporaryTalkRoute: Schema.optionalKey(TemporaryTalkRoute),
   id: TrimmedNonEmptyString,
   credential: TrimmedNonEmptyString,
   label: Schema.optionalKey(TrimmedNonEmptyString),
@@ -447,8 +461,106 @@ export const AuthCreatePairingCredentialInput = Schema.Struct({
   scopes: Schema.optionalKey(AuthGrantScopes),
   /** Binds the code to one agent sign-in at this level. The server derives the scopes from it. */
   access: Schema.optionalKey(AuthMcpClientAccess),
+  /**
+   * Explicit owner opt-in to automatically enroll a server-verified device proof key for Named
+   * Talk when this narrow-scope (`orchestration:read` + `orchestration:operate`) pairing link is
+   * redeemed over an allowed encrypted ingress. Off by default.
+   */
+  namedTalkEnrollment: Schema.optionalKey(Schema.Boolean),
+  /** Explicit local-owner request for a temporary HTTPS route, not a pairing-code lifetime. */
+  temporaryTalkRouteMinutes: Schema.optionalKey(TemporaryTalkRouteMinutes),
 });
 export type AuthCreatePairingCredentialInput = typeof AuthCreatePairingCredentialInput.Type;
+
+export const AuthNamedTalkIngressMode = Schema.Literals([
+  "cloud-connect-tunnel",
+  "attested-https-proxy",
+]);
+export type AuthNamedTalkIngressMode = typeof AuthNamedTalkIngressMode.Type;
+
+export const AuthEnrollNamedTalkDeviceInput = Schema.Struct({
+  /**
+   * When `false` (e.g. best-effort enrollment during initial pairing), only consumes an existing
+   * owner pre-approval and refuses without creating a pending owner-approval request. Defaults to
+   * `true`.
+   */
+  requestOwnerApproval: Schema.optionalKey(Schema.Boolean),
+});
+export type AuthEnrollNamedTalkDeviceInput = typeof AuthEnrollNamedTalkDeviceInput.Type;
+
+export const AuthNamedTalkDeviceEnrollmentResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("enrolled"),
+    host: TrimmedNonEmptyString,
+    expiresAt: Schema.DateTimeUtc,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("pending_owner_approval"),
+    enrollmentId: TrimmedNonEmptyString,
+    verificationCode: TrimmedNonEmptyString,
+    host: TrimmedNonEmptyString,
+    expiresAt: Schema.DateTimeUtc,
+    isKeyRotation: Schema.Boolean,
+  }),
+  Schema.Struct({
+    status: Schema.Literal("not_preapproved"),
+  }),
+]);
+export type AuthNamedTalkDeviceEnrollmentResult = typeof AuthNamedTalkDeviceEnrollmentResult.Type;
+
+export const AuthNamedTalkPendingDeviceEnrollment = Schema.Struct({
+  enrollmentId: TrimmedNonEmptyString,
+  verificationCode: TrimmedNonEmptyString,
+  allowedHost: TrimmedNonEmptyString,
+  ingressMode: AuthNamedTalkIngressMode,
+  createdAt: Schema.DateTimeUtc,
+  expiresAt: Schema.DateTimeUtc,
+  isKeyRotation: Schema.Boolean,
+});
+export type AuthNamedTalkPendingDeviceEnrollment = typeof AuthNamedTalkPendingDeviceEnrollment.Type;
+
+export const AuthNamedTalkPairedDeviceState = Schema.Struct({
+  sessionId: AuthSessionId,
+  status: Schema.Literals(["active", "pending_approval", "revoked", "expired"]),
+  allowedHost: TrimmedNonEmptyString,
+  ingressMode: AuthNamedTalkIngressMode,
+  grantExpiresAt: Schema.optionalKey(Schema.DateTimeUtc),
+  grantRevokedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  pendingEnrollment: Schema.optionalKey(AuthNamedTalkPendingDeviceEnrollment),
+});
+export type AuthNamedTalkPairedDeviceState = typeof AuthNamedTalkPairedDeviceState.Type;
+
+export const AuthNamedTalkPairedDevicesResult = Schema.Struct({
+  ownerAuthorized: Schema.Boolean,
+  temporaryTalkRoute: Schema.optionalKey(TemporaryTalkRoute),
+  devices: Schema.Array(AuthNamedTalkPairedDeviceState),
+});
+export type AuthNamedTalkPairedDevicesResult = typeof AuthNamedTalkPairedDevicesResult.Type;
+
+export const AuthApproveNamedTalkDeviceInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  enrollmentId: TrimmedNonEmptyString,
+});
+export type AuthApproveNamedTalkDeviceInput = typeof AuthApproveNamedTalkDeviceInput.Type;
+
+export const AuthApproveNamedTalkDeviceResult = Schema.Struct({
+  approved: Schema.Literal(true),
+  sessionId: AuthSessionId,
+  allowedHost: TrimmedNonEmptyString,
+  ingressMode: AuthNamedTalkIngressMode,
+  expiresAt: Schema.DateTimeUtc,
+});
+export type AuthApproveNamedTalkDeviceResult = typeof AuthApproveNamedTalkDeviceResult.Type;
+
+export const AuthRevokeNamedTalkDeviceInput = Schema.Struct({
+  sessionId: AuthSessionId,
+});
+export type AuthRevokeNamedTalkDeviceInput = typeof AuthRevokeNamedTalkDeviceInput.Type;
+
+export const AuthRevokeNamedTalkDeviceResult = Schema.Struct({
+  revoked: Schema.Boolean,
+});
+export type AuthRevokeNamedTalkDeviceResult = typeof AuthRevokeNamedTalkDeviceResult.Type;
 
 export const AuthSessionState = Schema.Struct({
   authenticated: Schema.Boolean,

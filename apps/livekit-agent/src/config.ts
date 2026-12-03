@@ -162,6 +162,14 @@ export function loadLiveKitCredentials(env: NodeJS.ProcessEnv = process.env): Li
   };
 }
 
+export function isNamedDevTalkEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(
+    env.T3_DEV_NAMED_TALK_SOCKET_DIR?.trim() ||
+    env.T3_DEV_NAMED_TALK_WORKER_KEY?.trim() ||
+    env.T3_DEV_NAMED_TALK_ENVIRONMENT_ID?.trim(),
+  );
+}
+
 export function resolveSpeechProviderConfig(
   env: NodeJS.ProcessEnv = process.env,
   overrideProvider?: SpeechProviderKind | undefined,
@@ -181,14 +189,28 @@ export function resolveSpeechProviderConfig(
     );
   }
 
+  const namedDevTalk = isNamedDevTalkEnv(env);
+  const namedWorkerKey = env.T3_DEV_NAMED_TALK_WORKER_KEY?.trim() ?? "";
+  if (namedWorkerKey) {
+    registerRedactedSecret(namedWorkerKey);
+  }
+
+  if (namedDevTalk && rawProvider !== "gemini-live") {
+    throw new Error(
+      `Named Dev Talk only supports T3_SPEECH_PROVIDER="gemini-live" (got "${rawProvider}"). Fallback to ElevenLabs, Chirp (google-split), or fixtures is disabled.`,
+    );
+  }
+
   const allowMeteredSpeech = env.SUPERBOT_ALLOW_METERED_SPEECH === "1";
+  const namedSocketDir = env.T3_DEV_NAMED_TALK_SOCKET_DIR?.trim() ?? "";
+  const namedEnvironmentId = env.T3_DEV_NAMED_TALK_ENVIRONMENT_ID?.trim() ?? "";
   if (
     (rawProvider === "google-split" || rawProvider === "gemini-live") &&
     (!allowMeteredSpeech ||
-      !env.T3_DEV_NAMED_TALK_SOCKET_DIR ||
-      !env.T3_DEV_NAMED_TALK_ENVIRONMENT_ID ||
-      parseAuthorizedThreadIds(env.T3_AUTHORIZED_THREAD_IDS).size !== 1 ||
-      env.T3_AUTH_TOKEN)
+      !namedSocketDir.startsWith("/") ||
+      !namedEnvironmentId ||
+      !/^[a-f0-9]{64}$/.test(namedWorkerKey) ||
+      Boolean(env.T3_AUTH_TOKEN?.trim()))
   ) {
     throw new Error("Google speech requires an explicitly authorized named Dev Talk worker.");
   }

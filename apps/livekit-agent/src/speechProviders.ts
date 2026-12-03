@@ -20,6 +20,7 @@ import {
   createGoogleSpeech,
   geminiSpeechKey,
   TRANSCRIBE_MODEL,
+  validateGeminiSpeechKey,
 } from "./googleSpeech.ts";
 import type { DiagnosticTrace } from "./diagnostics.ts";
 
@@ -444,6 +445,10 @@ export function createSpeechProviders(
   options?: {
     readonly scriptedUtterances?: ReadonlyArray<string> | undefined;
     readonly minFramesPerSegment?: number | undefined;
+    readonly geminiApiKey?: string | undefined;
+    readonly geminiVoice?: string | undefined;
+    readonly getGeminiVoice?: (() => string | undefined) | undefined;
+    readonly requireExplicitGeminiApiKey?: boolean | undefined;
   },
 ): SpeechProviderBundle {
   if (config.provider === "fixture") {
@@ -467,15 +472,29 @@ export function createSpeechProviders(
 
   if (config.provider === "gemini-live") {
     if (!config.allowMeteredSpeech) throw new MeteredSpeechBlockedError("gemini-live");
-    const key = geminiSpeechKey(process.env);
+    // Named Dev Talk must consume the authenticated per-session T3 Settings grant without ambient env fallback.
+    const key =
+      options?.requireExplicitGeminiApiKey || options?.geminiApiKey !== undefined
+        ? validateGeminiSpeechKey(options.geminiApiKey)
+        : geminiSpeechKey(process.env);
+    const resolveGeminiVoice = () => options?.getGeminiVoice?.() ?? options?.geminiVoice;
     return {
       provider: "gemini-live",
       metered: true,
       stt: createGeminiTranscription(key),
-      tts: new GeminiNarrationTTS(openGeminiNarrator(key), {
-        open: openGeminiNarrator(key, true),
-        verify: createAcknowledgmentVerifier(key),
-      }),
+      tts: new GeminiNarrationTTS(
+        openGeminiNarrator(key, "final", resolveGeminiVoice),
+        {
+          open: openGeminiNarrator(key, "ack", resolveGeminiVoice),
+          verify: createAcknowledgmentVerifier(key),
+        },
+        {
+          plan: openGeminiNarrator(key, "plan", resolveGeminiVoice),
+          followUp: openGeminiNarrator(key, "followup", resolveGeminiVoice),
+          progress: openGeminiNarrator(key, "progress", resolveGeminiVoice),
+          diagnostics,
+        },
+      ),
       description: `Gemini Developer Live (${TRANSCRIBE_MODEL} input, ${NARRATION_MODEL} narration)`,
     };
   }

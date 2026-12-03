@@ -38,6 +38,7 @@ function setup(
   settings: Partial<typeof DEFAULT_SERVER_SETTINGS>,
   liveKitVoiceSettings = true,
   liveKitVoiceRuntime = false,
+  voiceNamedTalk = false,
 ) {
   revokeVoiceConversation();
   vi.mocked(useSecretSources).mockReturnValue([]);
@@ -55,6 +56,7 @@ function setup(
               voiceConversation: true,
               liveKitVoiceSettings,
               liveKitVoiceRuntime,
+              voiceNamedTalk,
             },
           },
         },
@@ -179,6 +181,7 @@ it("shows saved LiveKit config separately from runtime readiness", async () => {
       projectUrl: "wss://cto-fixture.livekit.cloud",
       apiKey: { provider, reference: "op://Fixture/LiveKit/apiKey" },
       apiSecret: { provider, reference: "op://Fixture/LiveKit/apiSecret" },
+      geminiApiKey: "",
     },
   });
   await using screen = await render(<VoiceConversationSettings />);
@@ -203,6 +206,7 @@ it("shows Idle when unconfigured or opted out, Ready by default once configured,
         projectUrl: "wss://cto-fixture.livekit.cloud",
         apiKey: "saved-redacted-marker",
         apiSecret: "saved-redacted-marker",
+        geminiApiKey: "",
       },
     },
     true,
@@ -259,4 +263,171 @@ it("blocks LiveKit saves against a settings server that has not been reloaded", 
     .element(screen.getByText("Relaunch T3 Dev to load the settings server before saving."))
     .toBeVisible();
   expect(save).not.toHaveBeenCalled();
+});
+
+it("shows named Gemini Live worker diagnostics and requires Gemini Live API key when voiceNamedTalk is enabled", async () => {
+  const provider = SecretProviderId.make("fixture");
+  setup(
+    {
+      liveKitVoice: {
+        enabled: true,
+        projectUrl: "wss://cto-fixture.livekit.cloud",
+        apiKey: { provider, reference: "op://Fixture/LiveKit/apiKey" },
+        apiSecret: { provider, reference: "op://Fixture/LiveKit/apiSecret" },
+        geminiApiKey: "",
+      },
+    },
+    true,
+    true,
+    true,
+  );
+  {
+    await using screen = await render(<VoiceConversationSettings />);
+    await expect.element(screen.getByText("Configuration · Not configured")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "Named LiveKit Talk requires a Gemini Live API key in Settings → Voice. Fallback to ElevenLabs, Chirp, or fixtures is disabled.",
+        ),
+      )
+      .toBeVisible();
+  }
+
+  setup(
+    {
+      liveKitVoice: {
+        enabled: true,
+        projectUrl: "wss://cto-fixture.livekit.cloud",
+        apiKey: { provider, reference: "op://Fixture/LiveKit/apiKey" },
+        apiSecret: { provider, reference: "op://Fixture/LiveKit/apiSecret" },
+        geminiApiKey: "saved-redacted-marker",
+      },
+    },
+    true,
+    true,
+    true,
+  );
+  {
+    await using screen = await render(<VoiceConversationSettings />);
+    await expect.element(screen.getByText("Configuration · Configured")).toBeVisible();
+    await expect
+      .element(
+        screen.getByText(
+          "Named LiveKit Talk (t3-superbot-local · Gemini Live) is enabled for this Dev environment. Fallback to ElevenLabs, Chirp, or fixtures is disabled.",
+        ),
+      )
+      .toBeVisible();
+  }
+
+  vi.mocked(useVoiceConversation).mockReturnValue({
+    environmentId,
+    phase: "live",
+    realtimeTransport: "livekit",
+    realtimeDiagnostic: {
+      attemptId: "attempt-gemini",
+      effectiveTransport: "livekit",
+      routeConfirmed: true,
+      namedAgent: true,
+      namedSpeechMode: "gemini-live",
+    },
+    acknowledged: false,
+    userSpeaking: false,
+    speaking: null,
+    heard: "",
+    heardFinal: false,
+    quiet: false,
+    queued: 0,
+    error: null,
+  } as never);
+  {
+    await using screen = await render(<VoiceConversationSettings />);
+    await expect
+      .element(screen.getByText("Connection · Connected (t3-superbot-local · Gemini Live)"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByText("Connected to t3-superbot-local (Gemini Live) over LiveKit."))
+      .toBeVisible();
+  }
+});
+
+it("saves, rotates, removes, and validates the write-only Gemini Live API key with optional 1Password reference and scope gating", async () => {
+  const provider = SecretProviderId.make("fixture");
+  const validKeyV1 = `AIza${"k".repeat(35)}`;
+  const validKeyV2 = `AQ.Ab8RN6${"q".repeat(44)}`;
+
+  // 1. Fresh entry: write-only password field rejects invalid input without saving, accepts valid AIza key.
+  {
+    const { save } = setup({});
+    vi.mocked(useSecretSources).mockReturnValue([
+      { id: provider, kind: SecretProviderKind.make("one_password"), label: "Fixture 1Password" },
+    ]);
+    await using screen = await render(<VoiceConversationSettings />);
+    const input = screen.getByLabelText("Gemini Live API key");
+    await expect.element(input).toHaveAttribute("type", "password");
+    await userEvent.fill(input, "not-a-valid-key");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(input).toHaveAttribute("aria-invalid", "true");
+    expect(save).not.toHaveBeenCalled();
+
+    await userEvent.fill(input, validKeyV1);
+    await userEvent.keyboard("{Enter}");
+    expect(save).toHaveBeenLastCalledWith({ liveKitVoice: { geminiApiKey: validKeyV1 } });
+
+    // Optional 1Password reference still works when explicitly chosen.
+    await userEvent.click(screen.getByRole("combobox", { name: "Gemini Live API key source" }));
+    await userEvent.click(screen.getByRole("option", { name: "Fixture 1Password" }));
+    const refInput = screen.getByRole("textbox", { name: "Gemini Live API key reference" });
+    await userEvent.fill(refInput, "op://Fixture/Gemini/api_key");
+    await userEvent.keyboard("{Enter}");
+    expect(save).toHaveBeenLastCalledWith({
+      liveKitVoice: { geminiApiKey: { provider, reference: "op://Fixture/Gemini/api_key" } },
+    });
+  }
+
+  // 2. Stored key: never displays raw secret, supports rotation and removal.
+  {
+    const { save } = setup({
+      liveKitVoice: {
+        ...DEFAULT_SERVER_SETTINGS.liveKitVoice,
+        geminiApiKey: "••••••",
+      },
+    });
+    await using screen = await render(<VoiceConversationSettings />);
+    const input = screen.getByLabelText("Gemini Live API key");
+    await expect.element(input).toHaveValue("");
+    await expect
+      .element(input)
+      .toHaveAttribute("placeholder", "Stored secret, enter a new value to replace");
+    await expect
+      .element(
+        screen.getByText(
+          "Saved in T3 secure storage on this environment and never shown again. Enter a new key to rotate, or remove it.",
+        ),
+      )
+      .toBeVisible();
+
+    await userEvent.fill(input, validKeyV2);
+    await userEvent.keyboard("{Enter}");
+    expect(save).toHaveBeenLastCalledWith({ liveKitVoice: { geminiApiKey: validKeyV2 } });
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove Gemini Live API key" }));
+    expect(save).toHaveBeenLastCalledWith({ liveKitVoice: { geminiApiKey: "" } });
+  }
+
+  // 3. Unauthorized client (missing AuthSettingsWriteScope): input and Remove are disabled.
+  {
+    const { save } = setup({
+      liveKitVoice: {
+        ...DEFAULT_SERVER_SETTINGS.liveKitVoice,
+        geminiApiKey: "••••••",
+      },
+    });
+    vi.mocked(useEnvironmentScope).mockReturnValue(false);
+    await using screen = await render(<VoiceConversationSettings />);
+    await expect.element(screen.getByLabelText("Gemini Live API key")).toBeDisabled();
+    await expect
+      .element(screen.getByRole("button", { name: "Remove Gemini Live API key" }))
+      .toBeDisabled();
+    expect(save).not.toHaveBeenCalled();
+  }
 });

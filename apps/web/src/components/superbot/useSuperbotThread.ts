@@ -1,0 +1,379 @@
+import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  ThreadId,
+  type EnvironmentId,
+  type ModelSelection,
+  type OrchestrationV2ShellSnapshot,
+  type ServerProvider,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
+import { useClientSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { randomUUID } from "../../lib/utils";
+import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
+import {
+  startVoiceConversation,
+  type EnsureRealtimeThreadResult,
+} from "../../speech/voiceConversation";
+import { useVoiceConversationGrant } from "../../speech/voiceConversationConsent";
+import {
+  realtimeChatVoiceBlocker,
+  voiceConversationBlocker,
+} from "../../speech/voiceConversationStatus";
+import { useThreadProjection, useVisibleThreadShells } from "../../state/entities";
+import { projectEnvironment } from "../../state/projects";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
+import { environmentSnapshotAtom, useEnvironmentShellHasSnapshot } from "../../state/shell";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import {
+  readCachedSuperbotThreadId,
+  resolveSuperbotConversationThreadId,
+  SUPERBOT_THREAD_STORAGE_PREFIX,
+} from "./superbotTaskContext";
+
+export { readCachedSuperbotThreadId, SUPERBOT_THREAD_STORAGE_PREFIX };
+
+const provisioningByEnv = new Map<EnvironmentId, Promise<ThreadId | null>>();
+let provisionedSnapshot: Readonly<Record<string, ThreadId>> = {};
+const provisionedListeners = new Set<() => void>();
+
+function setProvisionedSuperbotThreadId(environmentId: EnvironmentId, threadId: ThreadId): void {
+  if (provisionedSnapshot[environmentId] === threadId) return;
+  provisionedSnapshot = { ...provisionedSnapshot, [environmentId]: threadId };
+  for (const listener of provisionedListeners) listener();
+}
+
+function subscribeProvisioned(listener: () => void): () => void {
+  provisionedListeners.add(listener);
+  return () => {
+    provisionedListeners.delete(listener);
+  };
+}
+
+function getProvisionedSnapshot(): Readonly<Record<string, ThreadId>> {
+  return provisionedSnapshot;
+}
+
+export function resetProvisionedSuperbotThreadsForTests(): void {
+  provisioningByEnv.clear();
+  if (Object.keys(provisionedSnapshot).length === 0) return;
+  provisionedSnapshot = {};
+  for (const listener of provisionedListeners) listener();
+}
+
+export function writeCachedSuperbotThreadId(environmentId: EnvironmentId, threadId: ThreadId): void {
+  setProvisionedSuperbotThreadId(environmentId, threadId);
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(`${SUPERBOT_THREAD_STORAGE_PREFIX}${environmentId}`, threadId);
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
+const EMPTY_SERVER_SETTINGS_ATOM = Atom.make<ServerSettings | null>(null).pipe(
+  Atom.withLabel("web-superbot-shared-empty-server-settings"),
+);
+const EMPTY_SNAPSHOT_ATOM = Atom.make<OrchestrationV2ShellSnapshot | null>(null).pipe(
+  Atom.withLabel("web-superbot-shared-empty-shell-snapshot"),
+);
+
+export function useSuperbotThread(input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly selectedModelOverride?: ModelSelection | null | undefined;
+  readonly onError?: ((message: string) => void) | undefined;
+}) {
+  const { environmentId, selectedModelOverride = null, onError } = input;
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
+  const grant = useVoiceConversationGrant();
+  const microphoneId = useClientSettings().voiceMicrophone;
+  const hasShellSnapshot = useEnvironmentShellHasSnapshot(environmentId);
+  const shellSnapshotRaw = useAtomValue(
+    environmentId === null ? EMPTY_SNAPSHOT_ATOM : environmentSnapshotAtom(environmentId),
+  );
+  const shellSnapshot =
+    shellSnapshotRaw &&
+    typeof shellSnapshotRaw === "object" &&
+    "projects" in shellSnapshotRaw &&
+    Array.isArray(shellSnapshotRaw.projects)
+      ? shellSnapshotRaw
+      : null;
+  const serverSettingsRaw = useAtomValue(
+    environmentId === null
+      ? EMPTY_SERVER_SETTINGS_ATOM
+      : serverEnvironment.settingsValueAtom(environmentId),
+  );
+  const serverSettings =
+    serverSettingsRaw && typeof serverSettingsRaw === "object" && "elevenLabs" in serverSettingsRaw
+      ? serverSettingsRaw
+      : null;
+  const serverConfigsRaw = useAtomValue(environmentServerConfigsAtom);
+  const serverConfig =
+    environmentId !== null && serverConfigsRaw instanceof Map
+      ? serverConfigsRaw.get(environmentId)
+      : undefined;
+  const providers: ReadonlyArray<ServerProvider> = serverConfig?.providers ?? [];
+  const capabilities = serverConfig?.environment?.capabilities;
+  const voiceSupported = capabilities?.voiceConversation === true;
+  const realtimeSupported = capabilities?.voiceRealtime === true;
+  const namedTalkSupported = capabilities?.voiceNamedTalk === true;
+
+  const activeThreads = useVisibleThreadShells(canRead);
+  const provisionedByEnv = useSyncExternalStore(
+    subscribeProvisioned,
+    getProvisionedSnapshot,
+    getProvisionedSnapshot,
+  );
+  const updateEnvironmentSettings = useUpdateEnvironmentSettings(environmentId);
+  const createThread = useOrchestrationCommand(threadEnvironment.create, {
+    reportFailure: false,
+  });
+  const openScratchProject = useAtomCommand(projectEnvironment.openScratch, {
+    reportFailure: false,
+  });
+
+  const archivedThreadIds = new Set<ThreadId>(
+    (shellSnapshot?.archivedThreads ?? []).map((thread) => thread.id),
+  );
+
+  // One stable, identifiable T3/SQLite Super Thread independent of both the picked task
+  // and whichever regular task thread is currently open in the main workspace.
+  const cachedSuperbotThreadId =
+    environmentId === null
+      ? null
+      : (readCachedSuperbotThreadId(environmentId) ?? provisionedByEnv[environmentId] ?? null);
+  const conversationThreadId = resolveSuperbotConversationThreadId({
+    superbotThreadId: serverSettings?.superbotThreadId,
+    provisionedThreadId: cachedSuperbotThreadId,
+    voiceRouterThreadId: serverSettings?.voiceRouterThreadId,
+    unavailableThreadIds: archivedThreadIds,
+  });
+  const conversationThreadRef =
+    environmentId !== null && conversationThreadId !== null
+      ? { environmentId, threadId: conversationThreadId }
+      : null;
+  const conversationProjection = useThreadProjection(conversationThreadRef);
+  const conversationShell =
+    conversationThreadId === null
+      ? undefined
+      : activeThreads.find((thread) => thread.id === conversationThreadId);
+
+  const fallbackProjectId = shellSnapshot?.projects[0]?.id ?? null;
+  const resolvedDefaultModelSelection =
+    serverSettings?.defaultModelSelection ??
+    serverSettings?.fallbackModelSelection ??
+    (fallbackProjectId !== null && serverSettings !== null
+      ? resolveProjectDefaultProviderModelSelection(providers, serverSettings, fallbackProjectId)
+      : null);
+  const effectiveModelSelection: ModelSelection | null =
+    selectedModelOverride ??
+    conversationProjection?.projection?.thread?.modelSelection ??
+    conversationShell?.modelSelection ??
+    resolvedDefaultModelSelection;
+
+  const ensureSuperbotThread = async (): Promise<ThreadId | null> => {
+    if (conversationThreadId !== null) return conversationThreadId;
+    if (environmentId === null || !canOperate || serverSettings === null) {
+      onError?.("Connect to an environment before starting a Superbot conversation.");
+      return null;
+    }
+
+    const existingPromise = provisioningByEnv.get(environmentId);
+    if (existingPromise) return existingPromise;
+
+    const envId = environmentId;
+    const promise = (async (): Promise<ThreadId | null> => {
+      try {
+        let hostProjectId = shellSnapshot?.projects[0]?.id ?? null;
+        if (hostProjectId === null) {
+          const scratchResult = await openScratchProject({ environmentId: envId, input: {} });
+          if (AsyncResult.isSuccess(scratchResult)) {
+            hostProjectId = scratchResult.value.id;
+          }
+        }
+        if (hostProjectId === null) {
+          onError?.("Create or open a workspace before starting a Superbot conversation.");
+          return null;
+        }
+        const envProviders =
+          serverConfigsRaw instanceof Map ? (serverConfigsRaw.get(envId)?.providers ?? []) : [];
+        const modelSelection =
+          selectedModelOverride ??
+          serverSettings.defaultModelSelection ??
+          serverSettings.fallbackModelSelection ??
+          resolveProjectDefaultProviderModelSelection(envProviders, serverSettings, hostProjectId);
+        if (modelSelection === null) {
+          onError?.("Configure a default model before starting a Superbot conversation.");
+          return null;
+        }
+        const createdThreadId = ThreadId.make(randomUUID());
+        const createResult = await createThread({
+          environmentId: envId,
+          input: {
+            threadId: createdThreadId,
+            projectId: hostProjectId,
+            title: "Superbot",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          },
+        });
+        if (AsyncResult.isFailure(createResult)) {
+          const failure = squashAtomCommandFailure(createResult);
+          onError?.(
+            failure instanceof Error && failure.message.trim().length > 0
+              ? failure.message
+              : "Could not create the Superbot conversation thread.",
+          );
+          return null;
+        }
+        writeCachedSuperbotThreadId(envId, createdThreadId);
+        if (canWriteSettings) {
+          void updateEnvironmentSettings({ superbotThreadId: createdThreadId });
+        }
+        return createdThreadId;
+      } finally {
+        provisioningByEnv.delete(envId);
+      }
+    })();
+
+    provisioningByEnv.set(envId, promise);
+    return promise;
+  };
+
+  const ensureRealtimeSuperbotThread = async (): Promise<EnsureRealtimeThreadResult> => {
+    if (conversationThreadId !== null) {
+      return { ok: true, threadId: conversationThreadId };
+    }
+    if (environmentId === null || !canOperate || serverSettings === null) {
+      return {
+        ok: false,
+        message: "Connect to an environment before starting a Superbot conversation.",
+      };
+    }
+    const existingPromise = provisioningByEnv.get(environmentId);
+    if (existingPromise) {
+      const resolved = await existingPromise;
+      return resolved !== null
+        ? { ok: true, threadId: resolved }
+        : { ok: false, message: "Could not create the Superbot conversation thread." };
+    }
+    const created = await ensureSuperbotThread();
+    if (created !== null) {
+      return { ok: true, threadId: created };
+    }
+    return {
+      ok: false,
+      message: "Could not create the Superbot conversation thread.",
+    };
+  };
+
+  const elevenLabs = serverSettings?.elevenLabs;
+  const voiceBlocker =
+    environmentId === null
+      ? "Connect to an environment to start a voice conversation."
+      : realtimeSupported || namedTalkSupported
+        ? realtimeChatVoiceBlocker({
+            realtimeSupported: realtimeSupported || namedTalkSupported,
+            namedTalk: namedTalkSupported,
+            connected: prepared !== null && canOperate,
+            canRead,
+            keySaved: (elevenLabs?.apiKey ?? "") !== "",
+            voiceId: elevenLabs?.voiceId ?? "",
+            zeroRetention: elevenLabs?.zeroRetention ?? false,
+            serverLocation: elevenLabs?.serverLocation ?? "us",
+            consented: grant?.destination.environmentId === environmentId,
+          })
+        : voiceConversationBlocker({
+            connected: prepared !== null && canOperate,
+            keySaved: (elevenLabs?.apiKey ?? "") !== "",
+            voiceId: elevenLabs?.voiceId ?? "",
+            voiceThreadId: serverSettings?.voiceRouterThreadId ?? null,
+            consented: grant?.destination.environmentId === environmentId,
+          });
+
+  const startSuperbotVoice = (options?: {
+    readonly realtimeSupportedOverride?: boolean;
+    readonly namedTalkSupportedOverride?: boolean;
+    readonly blockerOverride?: string | undefined;
+    readonly onBlocked?: ((reason: string) => void) | undefined;
+  }): boolean => {
+    const effectiveRealtime = options?.realtimeSupportedOverride ?? realtimeSupported;
+    const effectiveNamedTalk = options?.namedTalkSupportedOverride ?? namedTalkSupported;
+    const effectiveBlocker =
+      options && "blockerOverride" in options ? options.blockerOverride : voiceBlocker;
+    if (effectiveBlocker !== undefined || environmentId === null || prepared === null || !grant) {
+      const reason =
+        effectiveBlocker ?? "Set up voice conversation in Settings before starting Talk.";
+      options?.onBlocked?.(reason);
+      onError?.(reason);
+      return false;
+    }
+
+    const useRealtime = effectiveRealtime || effectiveNamedTalk;
+    const targetThreadId = conversationThreadId;
+    const provisionalThreadId =
+      useRealtime && targetThreadId === null ? ThreadId.make(randomUUID()) : targetThreadId;
+
+    void startVoiceConversation({
+      prepared,
+      environmentId,
+      grantId: grant.id,
+      microphoneId,
+      ...(useRealtime && provisionalThreadId !== null
+        ? {
+            realtimeThreadId: provisionalThreadId,
+            ...(effectiveModelSelection
+              ? { realtimeModelSelection: effectiveModelSelection }
+              : {}),
+            ...(effectiveNamedTalk ? { requireNamedAgent: true } : {}),
+            ...(targetThreadId === null
+              ? { ensureRealtimeThread: ensureRealtimeSuperbotThread }
+              : {}),
+          }
+        : {}),
+    });
+    return true;
+  };
+
+  return {
+    canRead,
+    canOperate,
+    canWriteSettings,
+    prepared,
+    grant,
+    microphoneId,
+    hasShellSnapshot,
+    shellSnapshot,
+    serverSettings,
+    serverConfig,
+    providers,
+    voiceSupported,
+    realtimeSupported,
+    namedTalkSupported,
+    activeThreads,
+    archivedThreadIds,
+    conversationThreadId,
+    conversationProjection,
+    conversationShell,
+    effectiveModelSelection,
+    voiceBlocker,
+    ensureSuperbotThread,
+    ensureRealtimeSuperbotThread,
+    startSuperbotVoice,
+  };
+}

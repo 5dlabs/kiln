@@ -206,12 +206,42 @@ export const SkillContextRecord = Schema.Struct({
 });
 export type SkillContextRecord = typeof SkillContextRecord.Type;
 
+export const ThreadTaskContextSummary = Schema.Struct({
+  status: Schema.Literals([
+    "idle",
+    "preparing",
+    "queued",
+    "starting",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "rolled_back",
+  ]),
+  progressLabel: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  updatedAt: ShortString,
+  branch: Schema.optionalKey(NullableShortString),
+  hasPendingApprovals: Schema.optionalKey(Schema.Boolean),
+  hasPendingUserInput: Schema.optionalKey(Schema.Boolean),
+  latestSummary: Schema.optionalKey(BoundedString(1_200)),
+});
+export type ThreadTaskContextSummary = typeof ThreadTaskContextSummary.Type;
+
 export const ThreadContextRecord = Schema.Struct({
   ...recordBase,
   kind: Schema.Literal("thread"),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   title: ContextLabel,
+  /**
+   * `"superbot-task"` marks bounded read-only task context selected in the Superbot
+   * header picker. Server dispatch validates ownership/scopes and populates `taskSummary`.
+   */
+  scopeMode: Schema.optionalKey(Schema.Literals(["reference", "superbot-task"])),
+  /** Server-verified bounded progress snapshot; client-supplied values are stripped server-side. */
+  taskSummary: Schema.optionalKey(ThreadTaskContextSummary),
 });
 export type ThreadContextRecord = typeof ThreadContextRecord.Type;
 

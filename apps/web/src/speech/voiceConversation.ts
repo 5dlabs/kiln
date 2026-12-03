@@ -10,6 +10,7 @@ import {
 import { getEnvironmentMediaSocketUrl } from "@t3tools/client-runtime/voice-input";
 import {
   type EnvironmentId,
+  type GeminiLiveVoiceSetting,
   type ModelSelection,
   type ThreadId,
   VOICE_REALTIME_PATH,
@@ -30,6 +31,7 @@ import {
   type RealtimeVoiceTimeline,
 } from "./realtimeVoiceTimeline";
 import { openElevenRealtimeConversation } from "./elevenRealtimeConversation";
+import type { LiveKitRoomConnection } from "./liveKitRoomTransport";
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { bindVoiceConversationGrant, readVoiceAcknowledgement } from "./voiceConversationConsent";
@@ -64,6 +66,7 @@ export interface VoiceConversationSnapshot extends VoiceConversationState {
   /** The last turn was handed to the voice thread and nothing has answered yet. */
   readonly acknowledged: boolean;
   readonly micMuted?: boolean;
+  readonly speakerMuted?: boolean;
   readonly attemptId?: string;
   readonly realtimeDiagnostic?: VoiceRealtimeDiagnostic;
   readonly realtimeTarget?: {
@@ -80,19 +83,21 @@ export interface RealtimeVoiceModelSelectionUpdate {
   readonly blockedReason?: string | undefined;
 }
 
+interface ActiveVoiceSession {
+  readonly stop: () => void;
+  readonly selectThread: (threadId: ThreadId, modelSelection?: ModelSelection) => void;
+  readonly syncThreadModelSelection: (
+    threadId: ThreadId,
+    update: RealtimeVoiceModelSelectionUpdate,
+  ) => void;
+  readonly setMicMuted: (muted: boolean) => void;
+  readonly setSpeakerMuted: (muted: boolean) => void;
+  readonly setGeminiVoice: (voice: GeminiLiveVoiceSetting) => void;
+  readonly interrupt: () => void;
+}
+
 let snapshot: VoiceConversationSnapshot | null = null;
-let active:
-  | {
-      readonly stop: () => void;
-      readonly selectThread: (threadId: ThreadId, modelSelection?: ModelSelection) => void;
-      readonly syncThreadModelSelection: (
-        threadId: ThreadId,
-        update: RealtimeVoiceModelSelectionUpdate,
-      ) => void;
-      readonly setMicMuted: (muted: boolean) => void;
-      readonly interrupt: () => void;
-    }
-  | undefined;
+let active: ActiveVoiceSession | undefined;
 let liveInputLevel = 0;
 let liveOutputLevel = 0;
 const listeners = new Set<() => void>();
@@ -124,15 +129,23 @@ export function useVoiceConversation() {
   );
 }
 
-function audioSink(context: AudioContext, timeline?: RealtimeVoiceTimeline): VoiceAudioSink {
+function audioSink(
+  context: AudioContext,
+  timeline?: RealtimeVoiceTimeline,
+  isCurrent: () => boolean = () => true,
+  initialSpeakerMuted = false,
+): VoiceAudioSink & { readonly setSpeakerMuted: (muted: boolean) => void } {
   const gain = context.createGain();
+  let speakerMuted = initialSpeakerMuted;
+  let requestedVolume = 1;
+  gain.gain.value = speakerMuted ? 0 : requestedVolume;
   gain.connect(context.destination);
   let firstScheduledAt: number | undefined;
   let observedPlaybackClock = false;
   return {
     now: () => {
       const time = context.currentTime;
-      if (firstScheduledAt !== undefined && time >= firstScheduledAt) {
+      if (isCurrent() && firstScheduledAt !== undefined && time >= firstScheduledAt) {
         observedPlaybackClock = true;
         timeline?.("playback-clock-reached-start", "client");
         firstScheduledAt = undefined;
@@ -140,6 +153,9 @@ function audioSink(context: AudioContext, timeline?: RealtimeVoiceTimeline): Voi
       return time;
     },
     schedule: (samples, at) => {
+      if (!isCurrent()) {
+        return { stop: () => undefined };
+      }
       const buffer = context.createBuffer(1, samples.length, VOICE_SESSION_OUTPUT_SAMPLE_RATE);
       buffer.getChannelData(0).set(samples);
       const source = context.createBufferSource();
@@ -163,13 +179,23 @@ function audioSink(context: AudioContext, timeline?: RealtimeVoiceTimeline): Voi
       };
     },
     setVolume: (volume) => {
-      gain.gain.value = volume;
+      if (!isCurrent()) return;
+      requestedVolume = volume;
+      gain.gain.value = speakerMuted ? 0 : requestedVolume;
+    },
+    setSpeakerMuted: (muted) => {
+      if (!isCurrent()) return;
+      speakerMuted = muted;
+      gain.gain.value = speakerMuted ? 0 : requestedVolume;
     },
   };
 }
 
 /** A short, quiet tone: proof the turn was heard, well before any model answers. */
 function acknowledgeAloud(context: AudioContext) {
+  if (context.state === "suspended") {
+    void context.resume().catch(() => undefined);
+  }
   const tone = context.createOscillator();
   const gain = context.createGain();
   tone.frequency.value = 880;
@@ -192,6 +218,7 @@ export async function startVoiceConversation(input: {
   readonly realtimeThreadId?: ThreadId;
   readonly realtimeModelSelection?: ModelSelection;
   readonly realtimeThreadBlockedReason?: string;
+  readonly requireNamedAgent?: boolean;
   readonly ensureRealtimeThread?: () => Promise<EnsureRealtimeThreadResult>;
 }) {
   if (active) return;
@@ -209,12 +236,16 @@ export async function startVoiceConversation(input: {
           update: RealtimeVoiceModelSelectionUpdate,
         ) => void;
         readonly setMicMuted?: (muted: boolean) => void;
+        readonly setGeminiVoice?: (voice: GeminiLiveVoiceSetting) => void;
         readonly interrupt?: (reason?: "manual-stop" | "speech-barge-in") => void;
       })
     | undefined;
   let context: AudioContext | undefined;
   let stream: MediaStream | undefined;
+  let activeRoom: LiveKitRoomConnection | undefined;
+  let sinkController: { readonly setSpeakerMuted: (muted: boolean) => void } | undefined;
   let micMuted = false;
+  let speakerMuted = false;
   let transcriptEntries: Array<VoiceTranscriptEntry> = [];
   let lastFinalHeard = "";
   let activeAssistantEntryId: string | null = null;
@@ -248,15 +279,23 @@ export async function startVoiceConversation(input: {
   };
   const audioOutputError =
     "Audio output could not start. Check the browser’s sound permissions and try again.";
+  let sessionRef: ActiveVoiceSession | undefined;
+  const isCurrent = () => !stopped && active === sessionRef;
   const release = () => {
+    const wasActive = active === sessionRef;
     stopped = true;
-    liveInputLevel = 0;
-    liveOutputLevel = 0;
+    activeRoom = undefined;
+    sinkController = undefined;
+    if (wasActive) {
+      liveInputLevel = 0;
+      liveOutputLevel = 0;
+    }
     stream?.getTracks().forEach((track) => track.stop());
     void context?.close().catch(() => undefined);
-    if (active === session) active = undefined;
+    if (wasActive) active = undefined;
   };
   const failed = (message: string) => {
+    if (stopped || (active !== undefined && active !== sessionRef)) return;
     if (attemptId && !realtimeDiagnostic) {
       const stage =
         startupOperation === "ticket"
@@ -273,6 +312,7 @@ export async function startVoiceConversation(input: {
       ...INITIAL_VOICE_CONVERSATION_STATE,
       ...base,
       micMuted,
+      speakerMuted,
       transcript: transcriptEntries,
       ...(realtimeDiagnostic === undefined ? {} : { realtimeDiagnostic }),
       phase: "failed",
@@ -281,6 +321,7 @@ export async function startVoiceConversation(input: {
   };
   const session = {
     selectThread: (threadId: ThreadId, modelSelection?: ModelSelection) => {
+      if (!isCurrent()) return;
       if (modelSelection) {
         realtimeModelSelections.set(threadId, modelSelection);
         realtimeBlockedReasons.delete(threadId);
@@ -288,6 +329,7 @@ export async function startVoiceConversation(input: {
       conversation?.selectThread?.(threadId, modelSelection);
     },
     syncThreadModelSelection: (threadId: ThreadId, next: RealtimeVoiceModelSelectionUpdate) => {
+      if (!isCurrent()) return;
       const prevBlocked = realtimeBlockedReasons.get(threadId);
       const prevSelection = realtimeModelSelections.get(threadId);
       const nextBlocked = next.blockedReason;
@@ -317,30 +359,53 @@ export async function startVoiceConversation(input: {
           ...realtimeTarget,
           modelSelection: nextSelection,
         };
-        if (snapshot) publish({ ...snapshot, realtimeTarget });
+        if (snapshot && isCurrent()) publish({ ...snapshot, realtimeTarget });
       }
     },
     setMicMuted: (muted: boolean) => {
+      if (!isCurrent()) return;
       micMuted = muted;
       if (stream) {
         for (const track of stream.getAudioTracks()) track.enabled = !muted;
       }
       conversation?.setMicMuted?.(muted);
       if (muted) liveInputLevel = 0;
-      if (snapshot) publish({ ...snapshot, micMuted });
+      if (snapshot && isCurrent()) publish({ ...snapshot, micMuted });
+    },
+    setSpeakerMuted: (muted: boolean) => {
+      if (!isCurrent()) return;
+      speakerMuted = muted;
+      sinkController?.setSpeakerMuted(muted);
+      activeRoom?.setSpeakerMuted?.(muted);
+      if (muted) liveOutputLevel = 0;
+      if (snapshot && isCurrent()) publish({ ...snapshot, speakerMuted });
+    },
+    setGeminiVoice: (voice: GeminiLiveVoiceSetting) => {
+      if (!isCurrent()) return;
+      conversation?.setGeminiVoice?.(voice);
     },
     interrupt: () => {
+      if (!isCurrent()) return;
       conversation?.interrupt?.("manual-stop");
     },
     stop: () => {
-      if (conversation) conversation.stop();
-      else {
+      const activeConversation = conversation;
+      if (activeConversation) {
+        activeConversation.stop();
+        // Ensure the slot releases synchronously even if a transport's stop() emits `ended`
+        // asynchronously, so an immediate Stop → Talk in the same UI can start cleanly.
+        if (!stopped) {
+          release();
+          publish(null);
+        }
+      } else {
         timeline?.("ended", "client", { cause: "local-stop" });
         release();
         publish(null);
       }
     },
   };
+  sessionRef = session;
   if (input.realtimeThreadId && input.realtimeThreadBlockedReason) {
     startupOperation = "thread";
     realtimeDiagnostic = {
@@ -352,7 +417,7 @@ export async function startVoiceConversation(input: {
     return;
   }
   active = session;
-  publish({ ...INITIAL_VOICE_CONVERSATION_STATE, ...base, micMuted, transcript: [] });
+  publish({ ...INITIAL_VOICE_CONVERSATION_STATE, ...base, micMuted, speakerMuted, transcript: [] });
   try {
     // Resume while the start click still has user activation.
     context = new AudioContext();
@@ -488,17 +553,25 @@ export async function startVoiceConversation(input: {
         }
       }
     };
+    const playbackSink = audioSink(audio, timeline, isCurrent, speakerMuted);
+    sinkController = playbackSink;
     const options: Parameters<typeof openVoiceConversation>[0] = {
       url,
-      playback: createVoicePlayback(audioSink(audio, timeline)),
-      canSend,
+      playback: createVoicePlayback(playbackSink),
+      canSend: () => isCurrent() && canSend(),
       onAcknowledged: () => {
+        if (!isCurrent()) return;
         const mode = readVoiceAcknowledgement();
-        if (mode === "sound") acknowledgeAloud(audio);
-        if (mode === "visual" && snapshot) publish({ ...snapshot, acknowledged: true });
+        if (mode === "sound" && !speakerMuted) acknowledgeAloud(audio);
+        if (mode !== "off" && snapshot) publish({ ...snapshot, acknowledged: true });
         timeline?.("acknowledged", "client", { mode });
       },
       onState: (state) => {
+        if (state.phase === "ended" || state.phase === "failed") {
+          node.disconnect();
+          node.port.close();
+        }
+        if (!isCurrent()) return;
         reconcileTranscript(state);
         const answered = state.speaking !== null || state.userSpeaking;
         publish({
@@ -506,6 +579,7 @@ export async function startVoiceConversation(input: {
           environmentId: input.environmentId,
           acknowledged: answered ? false : (snapshot?.acknowledged ?? false),
           micMuted,
+          speakerMuted,
           transcript: transcriptEntries,
           ...(attemptId === undefined ? {} : { attemptId }),
           ...(realtimeDiagnostic === undefined ? {} : { realtimeDiagnostic }),
@@ -513,8 +587,6 @@ export async function startVoiceConversation(input: {
           ...(realtimeTransport === undefined ? {} : { realtimeTransport }),
         });
         if (state.phase === "ended" || state.phase === "failed") {
-          node.disconnect();
-          node.port.close();
           release();
         }
       },
@@ -528,15 +600,26 @@ export async function startVoiceConversation(input: {
         threadId: resolvedRealtimeThreadId,
         ...(initialModelSelection ? { modelSelection: initialModelSelection } : {}),
         ...(attemptId ? { attemptId } : {}),
+        ...(input.requireNamedAgent ? { requireNamedAgent: true } : {}),
         onDiagnostic: (diagnostic) => {
+          if (!isCurrent()) return;
           realtimeDiagnostic = diagnostic;
           if (snapshot) publish({ ...snapshot, realtimeDiagnostic });
         },
         microphoneStream: stream,
+        onRoomConnection: (room) => {
+          if (!isCurrent()) return;
+          activeRoom = room;
+          if (speakerMuted) {
+            room.setSpeakerMuted?.(true);
+          }
+        },
         onInputLevel: (level) => {
+          if (!isCurrent()) return;
           liveInputLevel = micMuted ? 0 : level;
         },
         onTarget: (threadId, title) => {
+          if (!isCurrent()) return;
           const selection = realtimeModelSelections.get(threadId);
           realtimeTarget = {
             threadId,
@@ -546,6 +629,7 @@ export async function startVoiceConversation(input: {
           if (snapshot) publish({ ...snapshot, realtimeTarget });
         },
         onTransport: (transport) => {
+          if (!isCurrent()) return;
           realtimeTransport = transport;
           if (snapshot) publish({ ...snapshot, realtimeTransport });
         },
@@ -570,17 +654,25 @@ export async function startVoiceConversation(input: {
     if (micMuted) conversation.setMicMuted?.(true);
     const live = conversation;
     node.port.onmessage = ({ data }: MessageEvent<Float32Array | number | string>) => {
+      if (!isCurrent()) return;
       if (data instanceof Float32Array) live.feed(data);
     };
     for (const track of stream.getTracks())
-      track.addEventListener("ended", () => live.stop(), { once: true });
+      track.addEventListener(
+        "ended",
+        () => {
+          if (!isCurrent()) return;
+          live.stop();
+        },
+        { once: true },
+      );
     audio.createMediaStreamSource(stream).connect(node);
     // The processor emits silence, keeping the graph active without microphone playback.
     node.connect(audio.destination);
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
     node.port.postMessage("start");
   } catch (error) {
-    if (stopped) return;
+    if (!isCurrent()) return;
     conversation?.stop();
     failed(
       error instanceof DOMException && error.name === "NotAllowedError"
@@ -608,6 +700,14 @@ export function syncRealtimeVoiceModelSelection(
 
 export function setVoiceConversationMicMuted(muted: boolean) {
   active?.setMicMuted(muted);
+}
+
+export function setVoiceConversationSpeakerMuted(muted: boolean) {
+  active?.setSpeakerMuted(muted);
+}
+
+export function setRealtimeVoiceGeminiVoice(voice: GeminiLiveVoiceSetting) {
+  active?.setGeminiVoice(voice);
 }
 
 export function interruptVoiceConversation() {

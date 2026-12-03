@@ -105,6 +105,7 @@ const SETTINGS_SEARCH_TERMS = {
     "submodules",
     "start from remote",
   ],
+  SettingsSuperbot: ["superbot", "harness", "entire trail", "send to chat", "target chat"],
   SettingsLabs: [
     "beta",
     "linked environments",

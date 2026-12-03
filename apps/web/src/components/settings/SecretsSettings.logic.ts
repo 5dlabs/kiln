@@ -115,7 +115,7 @@ export function secretProviderUses(
         ? [{ id: `voice:${provider}`, label: `Voice · ${CLOUD_SPEECH_LABELS[provider]}` }]
         : [];
     }),
-    ...(["projectUrl", "apiKey", "apiSecret"] as const).flatMap((field) => {
+    ...(["projectUrl", "apiKey", "apiSecret", "geminiApiKey"] as const).flatMap((field) => {
       const value = settings.liveKitVoice[field];
       return isSecretReference(value) && value.provider === providerId
         ? [
@@ -126,7 +126,9 @@ export function secretProviderUses(
                   ? "Voice · LiveKit project URL"
                   : field === "apiKey"
                     ? "Voice · LiveKit API key"
-                    : "Voice · LiveKit API secret",
+                    : field === "apiSecret"
+                      ? "Voice · LiveKit API secret"
+                      : "Voice · Gemini Live API key",
             },
           ]
         : [];

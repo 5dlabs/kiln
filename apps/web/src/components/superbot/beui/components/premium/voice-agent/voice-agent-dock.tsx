@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { HIDDEN_SCROLLBAR_CLASS } from "../../../../useFollowLatestScroll";
 import { cn } from "../../../lib/utils";
 import {
   HALO_DOCK_COLORS,
@@ -96,7 +97,12 @@ export function VoiceAgentDock({
 
       {(showTranscript || status === "error") && message ? (
         <div className="mt-2 border-t border-border/70 px-1 pt-2">
-          <VoiceAgentTranscript className="max-h-20 overflow-y-auto text-xs leading-relaxed text-muted-foreground">
+          <VoiceAgentTranscript
+            className={cn(
+              "max-h-20 overflow-y-auto text-xs leading-relaxed text-muted-foreground",
+              HIDDEN_SCROLLBAR_CLASS,
+            )}
+          >
             {message}
           </VoiceAgentTranscript>
           {status === "error" && transport?.diagnosticSummary ? (

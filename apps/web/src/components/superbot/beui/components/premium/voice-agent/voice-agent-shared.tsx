@@ -91,7 +91,7 @@ const LABELS: Record<VoiceAgentStatus, string> = {
 export const HALO_SESSION_COLORS = ["#45b9d8", "#e5fbff", "#16566b"] as const;
 export const HALO_DOCK_COLORS = ["#45b9d8", "#e5fbff", "#16566b"] as const;
 
-const SESSION_SIZES = { sm: "w-36", md: "w-44 sm:w-52", lg: "w-52 sm:w-60" };
+const SESSION_SIZES = { sm: "w-24", md: "w-28 sm:w-32", lg: "w-36 sm:w-44" };
 const DOCK_SIZES = { sm: "w-11", md: "w-14", lg: "w-16" };
 
 function isVoiceAgentConnected(status: VoiceAgentStatus) {
@@ -249,7 +249,7 @@ export function VoiceAgentOrb({
           data-slot="halo-orb-glow"
           className={cn(
             "pointer-events-none absolute inset-0 -z-10 rounded-full",
-            compact ? "blur-md" : "blur-2xl",
+            compact ? "blur-md" : "blur-xl",
           )}
           style={{
             background: `radial-gradient(circle at 30% 30%, ${colors[1]}, transparent 55%), radial-gradient(circle at 65% 60%, ${colors[0]}, transparent 70%)`,
@@ -303,7 +303,6 @@ export function VoiceAgentControls({
   onPopOut,
   onDockBack,
   primaryActionRef,
-  compact = false,
 }: Pick<
   VoiceAgentProps,
   | "status"
@@ -323,86 +322,113 @@ export function VoiceAgentControls({
   const endLabel = status === "connecting" ? "Cancel connection" : "End call";
   const startLabel = status === "error" ? "Retry Talk" : "Talk";
 
+  const primaryLabel = connected ? endLabel : startLabel;
+
   return (
     <div data-slot="voice-agent-controls" className="flex shrink-0 items-center gap-1.5">
       {connected && status === "speaking" && onInterrupt ? (
-        <Button
-          type="button"
-          variant="outline"
-          size={compact ? "icon-sm-pill" : "sm-pill"}
-          aria-label="Stop speaking"
-          title="Stop speaking immediately"
-          onClick={onInterrupt}
-        >
-          <Square aria-hidden="true" className="size-3.5 fill-current" />
-          {!compact && <span>Stop speaking</span>}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm-pill"
+                aria-label="Stop speaking"
+                onClick={onInterrupt}
+              >
+                <Square aria-hidden="true" className="size-3.5 fill-current" />
+              </Button>
+            }
+          />
+          <TooltipPopup side="top">Stop speaking immediately</TooltipPopup>
+        </Tooltip>
       ) : null}
 
       {connected && onMutedChange ? (
-        <Button
-          type="button"
-          variant={muted ? "secondary" : "outline"}
-          size="icon-sm-pill"
-          disabled={status === "connecting"}
-          aria-label={muteLabel}
-          aria-pressed={muted}
-          title={muteLabel}
-          onClick={() => onMutedChange(!muted)}
-        >
-          {muted ? (
-            <MicOff aria-hidden="true" className="size-4" />
-          ) : (
-            <Mic aria-hidden="true" className="size-4" />
-          )}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={muted ? "secondary" : "outline"}
+                size="icon-sm-pill"
+                disabled={status === "connecting"}
+                aria-label={muteLabel}
+                aria-pressed={muted}
+                onClick={() => onMutedChange(!muted)}
+              >
+                {muted ? (
+                  <MicOff aria-hidden="true" className="size-4" />
+                ) : (
+                  <Mic aria-hidden="true" className="size-4" />
+                )}
+              </Button>
+            }
+          />
+          <TooltipPopup side="top">{muteLabel}</TooltipPopup>
+        </Tooltip>
       ) : null}
 
       {onPopOut ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size={compact ? "icon-sm-pill" : "sm-pill"}
-          aria-label="Pop out Voice Assistant"
-          title="Pop out into standalone Voice Assistant window"
-          onClick={onPopOut}
-        >
-          <ExternalLink aria-hidden="true" className="size-3.5" />
-          {!compact && <span>Pop out</span>}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm-pill"
+                aria-label="Pop out Voice Assistant"
+                onClick={onPopOut}
+              >
+                <ExternalLink aria-hidden="true" className="size-3.5" />
+              </Button>
+            }
+          />
+          <TooltipPopup side="top">Pop out into standalone Voice Assistant window</TooltipPopup>
+        </Tooltip>
       ) : null}
 
       {onDockBack ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm-pill"
-          aria-label="Dock back into T3"
-          title="Dock back into T3 without interrupting the session"
-          onClick={onDockBack}
-        >
-          <Minimize2 aria-hidden="true" className="size-3.5" />
-          <span>Dock back</span>
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm-pill"
+                aria-label="Dock back into T3"
+                onClick={onDockBack}
+              >
+                <Minimize2 aria-hidden="true" className="size-3.5" />
+              </Button>
+            }
+          />
+          <TooltipPopup side="top">Dock back into T3 without interrupting the session</TooltipPopup>
+        </Tooltip>
       ) : null}
 
-      <Button
-        ref={primaryActionRef}
-        type="button"
-        variant={connected ? "destructive" : "default"}
-        size="sm-pill"
-        aria-label={connected ? endLabel : startLabel}
-        onClick={connected ? onEnd : onStart}
-      >
-        {connected ? (
-          <PhoneOff aria-hidden="true" className="size-3.5" />
-        ) : (
-          <Mic aria-hidden="true" className="size-3.5" />
-        )}
-        <span className="whitespace-nowrap">
-          {connected ? (compact ? "Stop" : endLabel) : startLabel}
-        </span>
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              ref={primaryActionRef}
+              type="button"
+              variant={connected ? "destructive" : "default"}
+              size="icon-sm-pill"
+              aria-label={primaryLabel}
+              onClick={connected ? onEnd : onStart}
+            >
+              {connected ? (
+                <PhoneOff aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Mic aria-hidden="true" className="size-3.5" />
+              )}
+            </Button>
+          }
+        />
+        <TooltipPopup side="top">{primaryLabel}</TooltipPopup>
+      </Tooltip>
     </div>
   );
 }
@@ -410,12 +436,23 @@ export function VoiceAgentControls({
 export function VoiceAgentTranscript({
   children,
   className,
+  scrollRef,
+  onScroll,
 }: {
   children?: ReactNode | undefined;
   className?: string | undefined;
+  scrollRef?: RefObject<HTMLDivElement | null> | undefined;
+  onScroll?: (() => void) | undefined;
 }) {
   return (
-    <div aria-live="polite" aria-atomic="true" className={cn("relative", className)}>
+    <div
+      ref={scrollRef}
+      data-slot="voice-agent-transcript"
+      aria-live="polite"
+      aria-atomic="false"
+      onScroll={onScroll}
+      className={cn("relative", className)}
+    >
       {children}
     </div>
   );

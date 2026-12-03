@@ -1,5 +1,6 @@
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { CloudSpeechError, SPEECH_STREAM_PATH } from "@t3tools/contracts";
@@ -19,6 +20,7 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   makeEnvironmentHttpApiGroupClient,
   makeEnvironmentHttpApiUrlBuilder,
+  RemoteEnvironmentAuthFetchError,
 } from "../rpc/http.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { VoiceTranscriptionError } from "./transcription.ts";
@@ -180,6 +182,297 @@ export const getEnvironmentMediaSocketUrl = (prepared: PreparedConnection, path:
     }),
   );
 };
+
+const NAMED_TALK_LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
+
+function isLoopbackHost(hostname: string): boolean {
+  return NAMED_TALK_LOOPBACK_HOSTS.has(hostname.trim().toLowerCase());
+}
+
+export class NamedTalkOwnerApprovalRequiredError extends Schema.TaggedError<NamedTalkOwnerApprovalRequiredError>()(
+  "NamedTalkOwnerApprovalRequiredError",
+  {
+    enrollmentId: Schema.String,
+    verificationCode: Schema.String,
+    host: Schema.String,
+    expiresAt: Schema.String,
+    isKeyRotation: Schema.Boolean,
+  },
+) {
+  override get message(): string {
+    return this.isKeyRotation
+      ? `Approve this device's rotated key on your Mac in Settings → Connections (code ${this.verificationCode}).`
+      : `Approve Named Talk for this device on your Mac in Settings → Connections (code ${this.verificationCode}).`;
+  }
+}
+
+export class NamedTalkProofKeyUnavailableError extends Schema.TaggedError<NamedTalkProofKeyUnavailableError>()(
+  "NamedTalkProofKeyUnavailableError",
+  {
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
+const isNamedTalkTicketNotAllowedError = (error: unknown): boolean => {
+  const candidate =
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "RemoteEnvironmentAuthFetchError" &&
+    "cause" in error
+      ? error.cause
+      : error;
+  return (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    "_tag" in candidate &&
+    candidate._tag === "EnvironmentOperationForbiddenError" &&
+    "reason" in candidate &&
+    candidate.reason === "named_talk_ticket_not_allowed"
+  );
+};
+
+const isNamedTalkKeyMismatchError = (error: unknown): boolean => {
+  const candidate =
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "RemoteEnvironmentAuthFetchError" &&
+    "cause" in error
+      ? error.cause
+      : error;
+  return (
+    typeof candidate === "object" &&
+    candidate !== null &&
+    "_tag" in candidate &&
+    candidate._tag === "EnvironmentAuthInvalidError" &&
+    "dpopFailureReason" in candidate &&
+    candidate.dpopFailureReason === "key_mismatch"
+  );
+};
+
+/**
+ * Enrolls this device's hardware-backed DPoP proof key for paired Named Talk over an allowed
+ * encrypted HTTPS ingress. Always signs a live DPoP proof (never transmits raw keys or trusts
+ * unsigned bearer tokens).
+ */
+export const enrollEnvironmentNamedTalkDevice = Effect.fn(
+  "clientRuntime.voiceInput.enrollEnvironmentNamedTalkDevice",
+)(function* (
+  prepared: PreparedConnection,
+  options?: { readonly requestOwnerApproval?: boolean },
+) {
+  const auth = prepared.httpAuthorization;
+  const preparedUrl = new URL("/api/auth/named-talk/enroll", prepared.httpBaseUrl);
+  if (preparedUrl.protocol !== "https:") {
+    return yield* new RemoteEnvironmentAuthFetchError({
+      message: "Remote Named Talk enrollment requires an encrypted https endpoint.",
+      cause: `insecure-protocol:${preparedUrl.protocol}`,
+    });
+  }
+  if (auth === null) {
+    return yield* new RemoteEnvironmentAuthFetchError({
+      message: "Remote Named Talk enrollment requires an authenticated paired session.",
+      cause: "missing-auth",
+    });
+  }
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  if (Option.isNone(signer)) {
+    return yield* new NamedTalkProofKeyUnavailableError({
+      message:
+        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native T3 Code app build with Secure Store enabled, sign in with T3 Connect, or use Named Talk directly on your Mac.",
+    });
+  }
+  let endpoint = prepared.httpBaseUrl;
+  return yield* request({
+    group: "auth",
+    prepared,
+    method: "POST",
+    path: (urls) => {
+      endpoint = urls.enrollNamedTalkDevice();
+      return endpoint;
+    },
+    run: Effect.fnUntraced(function* ({ client, headers }) {
+      const payload =
+        options?.requestOwnerApproval !== undefined
+          ? { requestOwnerApproval: options.requestOwnerApproval }
+          : {};
+      if (auth._tag === "Bearer") {
+        const enrollProof = yield* signer.value
+          .createProof({
+            method: "POST",
+            url: endpoint,
+            accessToken: auth.token,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new NamedTalkProofKeyUnavailableError({
+                  message:
+                    "Could not sign a device proof key for Named Talk. Reinstall or use the native T3 Code app build with hardware key support, sign in with T3 Connect, or use Named Talk on your Mac.",
+                  cause,
+                }),
+            ),
+          );
+        return yield* client.enrollNamedTalkDevice({
+          headers: { ...headers, dpop: enrollProof },
+          payload,
+        });
+      }
+      return yield* client.enrollNamedTalkDevice({
+        headers,
+        payload,
+      });
+    }),
+  });
+});
+
+/**
+ * Resolves the WebSocket URL for Named Talk:
+ * - For off-LAN / remote connections (Cloud Connect `DPoP` or paired `Bearer` over HTTPS):
+ *   fails closed on non-HTTPS URLs, mints a dedicated short-lived, single-use, proof-bound
+ *   `voice-named-talk` ticket with a live device DPoP proof, and attaches a `GET` upgrade DPoP
+ *   proof bound to the ticket and socket URL (`wss:` only).
+ * - If a paired `Bearer` device has not bound its device key yet (`named_talk_ticket_not_allowed`)
+ *   or rotated its device key (`dpopFailureReason === "key_mismatch"`), dynamically attempts
+ *   verified device-key enrollment on connect: if pre-approved during pairing, enrollment finishes
+ *   immediately and retries ticket minting; otherwise fails with `NamedTalkOwnerApprovalRequiredError`
+ *   carrying the short verification code for the Mac owner.
+ * - For local loopback desktop connections: preserves the existing `media` ticket path.
+ */
+export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
+  "clientRuntime.voiceInput.getEnvironmentNamedTalkSocketUrl",
+)(function* (prepared: PreparedConnection, path: string) {
+  const auth = prepared.httpAuthorization;
+  const preparedUrl = new URL(path, prepared.httpBaseUrl);
+  if (auth === null || (auth._tag === "Bearer" && isLoopbackHost(preparedUrl.hostname))) {
+    return yield* getEnvironmentMediaSocketUrl(prepared, path);
+  }
+  if (preparedUrl.protocol !== "https:") {
+    return yield* new RemoteEnvironmentAuthFetchError({
+      message: "Remote Named Talk requires an encrypted https/wss endpoint.",
+      cause: `insecure-protocol:${preparedUrl.protocol}`,
+    });
+  }
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  if (Option.isNone(signer)) {
+    return yield* new NamedTalkProofKeyUnavailableError({
+      message:
+        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native T3 Code app build with Secure Store enabled, sign in with T3 Connect, or use Named Talk directly on your Mac.",
+    });
+  }
+  const mintTicket = () => {
+    let endpoint = prepared.httpBaseUrl;
+    return request({
+      group: "auth",
+      prepared,
+      method: "POST",
+      path: (urls) => {
+        endpoint = urls.webSocketTicketFor({ params: { use: "voice-named-talk" } });
+        return endpoint;
+      },
+      run: Effect.fnUntraced(function* ({ client, headers }) {
+        if (auth._tag === "Bearer") {
+          const mintProof = yield* signer.value
+            .createProof({
+              method: "POST",
+              url: endpoint,
+              accessToken: auth.token,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new NamedTalkProofKeyUnavailableError({
+                    message:
+                      "Could not sign a device proof key for Named Talk. Reinstall or use the native T3 Code app build with hardware key support, sign in with T3 Connect, or use Named Talk on your Mac.",
+                    cause,
+                  }),
+              ),
+            );
+          return yield* client.webSocketTicketFor({
+            headers: { ...headers, dpop: mintProof },
+            params: { use: "voice-named-talk" },
+          });
+        }
+        return yield* client.webSocketTicketFor({
+          headers,
+          params: { use: "voice-named-talk" },
+        });
+      }),
+    }).pipe(Effect.map((result) => ({ ticket: result.ticket, endpoint })));
+  };
+
+  const firstAttempt = yield* Effect.result(mintTicket());
+  let ticket: Redacted.Redacted<string>;
+  let endpoint: string;
+  if (firstAttempt._tag === "Success") {
+    ticket = firstAttempt.success.ticket;
+    endpoint = firstAttempt.success.endpoint;
+  } else if (
+    auth._tag === "Bearer" &&
+    (isNamedTalkTicketNotAllowedError(firstAttempt.failure) ||
+      isNamedTalkKeyMismatchError(firstAttempt.failure))
+  ) {
+    const enrollmentResult = yield* Effect.result(
+      enrollEnvironmentNamedTalkDevice(prepared, { requestOwnerApproval: true }),
+    );
+    if (enrollmentResult._tag === "Failure") {
+      if (
+        enrollmentResult.failure._tag === "NamedTalkProofKeyUnavailableError"
+      ) {
+        return yield* enrollmentResult.failure;
+      }
+      return yield* firstAttempt.failure;
+    }
+    const enrollment = enrollmentResult.success;
+    if (enrollment.status === "enrolled") {
+      const retry = yield* mintTicket();
+      ticket = retry.ticket;
+      endpoint = retry.endpoint;
+    } else if (enrollment.status === "pending_owner_approval") {
+      return yield* new NamedTalkOwnerApprovalRequiredError({
+        enrollmentId: enrollment.enrollmentId,
+        verificationCode: enrollment.verificationCode,
+        host: enrollment.host,
+        expiresAt: enrollment.expiresAt.toString(),
+        isKeyRotation: enrollment.isKeyRotation,
+      });
+    } else {
+      return yield* firstAttempt.failure;
+    }
+  } else {
+    return yield* firstAttempt.failure;
+  }
+  const url = new URL(path, endpoint);
+  if (url.protocol !== "https:") {
+    return yield* new RemoteEnvironmentAuthFetchError({
+      message: "Remote Named Talk requires an encrypted https/wss endpoint.",
+      cause: `insecure-protocol:${url.protocol}`,
+    });
+  }
+  const rawTicket = Redacted.value(ticket);
+  const upgradeProof = yield* signer.value
+    .createProof({
+      method: "GET",
+      url: `${url.protocol}//${url.host}${url.pathname}`,
+      accessToken: rawTicket,
+    })
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new NamedTalkProofKeyUnavailableError({
+            message:
+              "Could not sign a device proof key for Named Talk. Reinstall or use the native T3 Code app build with hardware key support, sign in with T3 Connect, or use Named Talk on your Mac.",
+            cause,
+          }),
+      ),
+    );
+  url.protocol = "wss:";
+  url.searchParams.set("wsTicket", rawTicket);
+  url.searchParams.set("dpop", upgradeProof);
+  return url.toString();
+});
 
 export const getEnvironmentSpeechStreamUrl = (prepared: PreparedConnection) =>
   getEnvironmentMediaSocketUrl(prepared, SPEECH_STREAM_PATH);

@@ -1,11 +1,32 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { AgentServer, cli, initializeLogger, ServerOptions } from "@livekit/agents";
-import { loadWorkerRuntimeConfig } from "./config.ts";
+import { isNamedDevTalkEnv, loadWorkerRuntimeConfig } from "./config.ts";
 import { geminiSpeechKey, googleSpeechCredentials } from "./googleSpeech.ts";
 import { DiagnosticTrace } from "./diagnostics.ts";
 
 const WORKER_ENTRY_PATH = NodeURL.fileURLToPath(new URL("./worker.ts", import.meta.url));
+const CLI_ENTRY_PATH = NodeURL.fileURLToPath(import.meta.url);
+
+export function validateWorkerStartup(env: NodeJS.ProcessEnv = process.env) {
+  const config = loadWorkerRuntimeConfig(env);
+  const namedDevTalk = isNamedDevTalkEnv(env);
+  if (config.speech.provider === "gemini-live" && !namedDevTalk) {
+    geminiSpeechKey(env);
+  }
+  if (config.speech.provider === "google-split") {
+    googleSpeechCredentials(env);
+  }
+  return {
+    config,
+    namedDevTalk,
+    geminiKeySource:
+      config.speech.provider === "gemini-live" && namedDevTalk
+        ? ("t3-settings-grant" as const)
+        : ("env" as const),
+  };
+}
 
 function ensureEnvForChildProcesses(config: ReturnType<typeof loadWorkerRuntimeConfig>): void {
   process.env.LIVEKIT_URL = config.livekit.wsUrl;
@@ -15,11 +36,7 @@ function ensureEnvForChildProcesses(config: ReturnType<typeof loadWorkerRuntimeC
 }
 
 async function runServeMode(): Promise<void> {
-  const config = loadWorkerRuntimeConfig(process.env);
-  if (config.speech.provider === "gemini-live") {
-    geminiSpeechKey(process.env);
-  }
-  if (config.speech.provider === "google-split") googleSpeechCredentials(process.env);
+  const { config, namedDevTalk, geminiKeySource } = validateWorkerStartup(process.env);
   ensureEnvForChildProcesses(config);
 
   initializeLogger({
@@ -41,10 +58,13 @@ async function runServeMode(): Promise<void> {
       livekitProject: config.livekit.projectName,
       credentialSource: config.livekit.source,
       t3BaseUrl: config.t3.baseUrl,
-      t3ClientMode: config.t3.clientMode,
+      t3ClientMode: namedDevTalk ? "named-server-grant" : config.t3.clientMode,
+      namedDevTalk,
+      threadAuthorizationMode: namedDevTalk ? "server-session-grant" : "static-allowlist",
       authorizedThreadCount: config.t3.authorizedThreadIds.size,
       speechProvider: config.speech.provider,
       speechMetered: config.speech.provider !== "fixture",
+      geminiKeySource,
     },
   });
 
@@ -69,6 +89,7 @@ async function runServeMode(): Promise<void> {
         livekitUrl: config.livekit.wsUrl,
         livekitProject: config.livekit.projectName,
         configuredSpeechProvider: config.speech.provider,
+        geminiKeySource,
         mediaPlaybackActive: false,
       },
     });
@@ -94,11 +115,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const config = loadWorkerRuntimeConfig(process.env);
-  if (config.speech.provider === "gemini-live") {
-    geminiSpeechKey(process.env);
-  }
-  if (config.speech.provider === "google-split") googleSpeechCredentials(process.env);
+  const { config } = validateWorkerStartup(process.env);
   ensureEnvForChildProcesses(config);
 
   cli.runApp(
@@ -113,12 +130,17 @@ async function main(): Promise<void> {
   );
 }
 
-void main().catch((error) => {
-  process.stderr.write(
-    `${JSON.stringify({
-      stage: "error",
-      error: error instanceof Error ? error.message : String(error),
-    })}\n`,
-  );
-  process.exit(1);
-});
+const isMainModule =
+  typeof process.argv[1] === "string" && NodePath.resolve(process.argv[1]) === CLI_ENTRY_PATH;
+
+if (isMainModule) {
+  void main().catch((error) => {
+    process.stderr.write(
+      `${JSON.stringify({
+        stage: "error",
+        error: error instanceof Error ? error.message : String(error),
+      })}\n`,
+    );
+    process.exit(1);
+  });
+}

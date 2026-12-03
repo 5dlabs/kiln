@@ -8,6 +8,8 @@ import {
   decodeVoiceSessionAudioFrame,
   ElevenLabsSettings,
   encodeVoiceSessionAudioFrame,
+  isValidGeminiLiveApiKey,
+  LiveKitVoiceSettings,
   VoiceConversationGrant,
   VoiceHealthReport,
   VoiceRealtimeCommand,
@@ -30,16 +32,35 @@ it("defaults LiveKit routing to enabled and accepts LiveKit Cloud project origin
     projectUrl: "",
     apiKey: "",
     apiSecret: "",
+    geminiApiKey: "",
+    geminiVoice: "",
   });
+  expect(secretSettingsFields(LiveKitVoiceSettings)).toEqual([
+    "apiKey",
+    "apiSecret",
+    "geminiApiKey",
+  ]);
   const reference = { provider: "work", reference: "op://Work/LiveKit/key" };
   expect(
     ok(ServerSettingsPatch, {
-      liveKitVoice: { enabled: false, projectUrl: "wss://cto.livekit.cloud", apiKey: reference },
+      liveKitVoice: {
+        enabled: false,
+        projectUrl: "wss://cto.livekit.cloud",
+        apiKey: reference,
+        geminiApiKey: reference,
+        geminiVoice: "Aoede",
+      },
     }),
   ).toBe(true);
-  for (const field of ["apiKey", "apiSecret"] as const) {
+  expect(ok(ServerSettingsPatch, { liveKitVoice: { geminiVoice: "" } })).toBe(true);
+  expect(ok(ServerSettingsPatch, { liveKitVoice: { geminiVoice: "NotAVoice" } })).toBe(false);
+  for (const field of ["apiKey", "apiSecret", "geminiApiKey"] as const) {
     expect(ok(ServerSettingsPatch, { liveKitVoice: { [field]: "inline-key" } })).toBe(true);
   }
+  expect(isValidGeminiLiveApiKey("AIza" + "a".repeat(35))).toBe(true);
+  expect(isValidGeminiLiveApiKey("AQ.Ab8RN6" + "b".repeat(44))).toBe(true);
+  expect(isValidGeminiLiveApiKey("placeholder")).toBe(false);
+  expect(isValidGeminiLiveApiKey("")).toBe(false);
   for (const projectUrl of [
     "https://cto.livekit.cloud",
     "wss://cto.livekit.cloud/path",
@@ -178,6 +199,9 @@ describe("voice session frames", () => {
       true,
     ],
     [VoiceRealtimeCommand, { type: "speak", resultId: "", text: "Build passed." }, false],
+    [VoiceRealtimeCommand, { type: "set-voice", voice: "Aoede" }, true],
+    [VoiceRealtimeCommand, { type: "set-voice", voice: "" }, true],
+    [VoiceRealtimeCommand, { type: "set-voice", voice: "UnknownVoice" }, false],
     [
       VoiceRealtimeEvent,
       {

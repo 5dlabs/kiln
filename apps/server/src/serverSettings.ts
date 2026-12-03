@@ -19,6 +19,7 @@ import {
   type ManagedPolicySummary,
   globalIdleCompaction,
   isSecretReference,
+  isValidGeminiLiveApiKey,
   type SecretReference,
   withIdleCompaction,
 } from "@t3tools/contracts";
@@ -247,6 +248,7 @@ function ensureLiveKitReferencesAllowed(
     patch.liveKitVoice?.projectUrl,
     patch.liveKitVoice?.apiKey,
     patch.liveKitVoice?.apiSecret,
+    patch.liveKitVoice?.geminiApiKey,
   ]) {
     if (!isSecretReference(candidate)) continue;
     const provider = next.secretProviders[candidate.provider];
@@ -260,6 +262,23 @@ function ensureLiveKitReferencesAllowed(
         }),
       );
     }
+  }
+  const geminiCandidate = patch.liveKitVoice?.geminiApiKey;
+  if (
+    typeof geminiCandidate === "string" &&
+    geminiCandidate !== "" &&
+    geminiCandidate !== SECRET_REDACTED &&
+    !isValidGeminiLiveApiKey(geminiCandidate)
+  ) {
+    return Effect.fail(
+      new ServerSettingsError({
+        settingsPath,
+        operation: "write-secret",
+        cause: new Error(
+          "Enter a valid Gemini Live API key (AIza... or AQ....), or link a secret reference.",
+        ),
+      }),
+    );
   }
   return Effect.void;
 }

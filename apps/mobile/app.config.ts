@@ -389,6 +389,8 @@ const config: ExpoConfig = {
         enableBackgroundRecording: false,
       },
     ],
+    // Superbot Talk: LiveKit's pod source and native setup. Microphone permission comes from expo-audio.
+    "@livekit/react-native-expo-plugin",
     [
       "expo-camera",
       {

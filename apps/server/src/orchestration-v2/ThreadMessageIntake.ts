@@ -1,6 +1,10 @@
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
-import type { ChatAttachment, OrchestrationV2Command } from "@t3tools/contracts";
+import type {
+  AuthEnvironmentScope,
+  ChatAttachment,
+  OrchestrationV2Command,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -8,8 +12,13 @@ import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
+import { resolveMessageSuperbotTaskContext } from "./SuperbotTaskContext.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+
+export interface ThreadMessageIntakeOptions {
+  readonly callerScopes?: ReadonlyArray<AuthEnvironmentScope> | undefined;
+}
 
 // These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
 function dispatchWasNotAccepted(
@@ -85,9 +94,28 @@ const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments
 
 export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
   incoming: OrchestrationV2Command,
+  options?: ThreadMessageIntakeOptions,
 ) {
-  const command =
+  const commandWithGuest =
     incoming.type === "message.dispatch" ? yield* withGuestAttachments(incoming) : incoming;
+  const command =
+    commandWithGuest.type === "message.dispatch" || commandWithGuest.type === "queued-run.edit"
+      ? {
+          ...commandWithGuest,
+          ...(commandWithGuest.context !== undefined
+            ? {
+                context: yield* resolveMessageSuperbotTaskContext({
+                  context: commandWithGuest.context,
+                  ...(commandWithGuest.type === "message.dispatch"
+                    ? { guestMessageId: commandWithGuest.guestMessageId }
+                    : {}),
+                  callerScopes: options?.callerScopes,
+                  targetThreadId: commandWithGuest.threadId,
+                }),
+              }
+            : {}),
+        }
+      : commandWithGuest;
   const threads = yield* ThreadManagement.ThreadManagementService;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
@@ -209,8 +237,26 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
 });
 
 export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
-  input: ThreadLaunch.ThreadLaunchInput,
+  rawInput: ThreadLaunch.ThreadLaunchInput,
+  options?: ThreadMessageIntakeOptions,
 ) {
+  const resolvedContext = rawInput.initialMessage?.context
+    ? yield* resolveMessageSuperbotTaskContext({
+        context: rawInput.initialMessage.context,
+        callerScopes: options?.callerScopes,
+        targetThreadId: rawInput.threadId,
+      })
+    : undefined;
+  const input: ThreadLaunch.ThreadLaunchInput =
+    rawInput.initialMessage && resolvedContext !== undefined
+      ? {
+          ...rawInput,
+          initialMessage: {
+            ...rawInput.initialMessage,
+            context: resolvedContext,
+          },
+        }
+      : rawInput;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {

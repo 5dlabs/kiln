@@ -10,7 +10,7 @@ import {
   type VoicePlayback,
 } from "@t3tools/client-runtime/voice-conversation";
 import type { ModelSelection, ThreadId } from "@t3tools/contracts";
-import { connectLiveKitRoom } from "./liveKitRoomTransport";
+import { connectLiveKitRoom, type LiveKitRoomConnection } from "./liveKitRoomTransport";
 import type { SpeechBargeInGateOptions } from "./speechBargeInGate";
 
 /**
@@ -23,6 +23,7 @@ export function openElevenRealtimeConversation(input: {
   readonly threadId: ThreadId;
   readonly modelSelection?: ModelSelection;
   readonly attemptId?: string;
+  readonly requireNamedAgent?: boolean;
   readonly onDiagnostic?: (diagnostic: RealtimeVoiceDiagnostic) => void;
   readonly onTarget?: (threadId: ThreadId, title: string) => void;
   readonly onTransport?: (transport: "direct" | "livekit") => void;
@@ -31,6 +32,7 @@ export function openElevenRealtimeConversation(input: {
     readonly reason: "speech-barge-in" | "manual-stop";
     readonly latencyMs: number;
   }) => void;
+  readonly onRoomConnection?: (connection: LiveKitRoomConnection) => void;
   readonly playback: VoicePlayback;
   readonly microphoneStream?: MediaStream;
   readonly canSend: () => boolean;
@@ -43,7 +45,7 @@ export function openElevenRealtimeConversation(input: {
   readonly createSocket?: (url: string, protocols?: string[]) => WebSocket;
   readonly connectRoom?: typeof connectLiveKitRoom;
 }): RealtimeVoiceConversation {
-  const { microphoneStream, createSocket, connectRoom, ...shared } = input;
+  const { microphoneStream, createSocket, connectRoom, onRoomConnection, ...shared } = input;
   return openRealtimeVoiceConversation({
     ...shared,
     ...(createSocket
@@ -58,10 +60,12 @@ export function openElevenRealtimeConversation(input: {
         return { disconnect: () => undefined };
       }
       const connector = connectRoom ?? connectLiveKitRoom;
-      return connector({
+      const connection = connector({
         ...roomInput,
         microphoneStream: microphoneStream as MediaStream,
       });
+      onRoomConnection?.(connection);
+      return connection;
     },
   });
 }

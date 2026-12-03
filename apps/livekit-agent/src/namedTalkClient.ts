@@ -1,9 +1,33 @@
 import * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
-import { ProviderInstanceId, type ModelSelection } from "@t3tools/contracts";
-import type { T3ThreadClient, T3TurnResult, T3TurnSubmitInput } from "./t3ThreadClientTypes.ts";
+import {
+  isValidGeminiLiveVoice,
+  ProviderInstanceId,
+  type ModelSelection,
+} from "@t3tools/contracts";
+import { registerRedactedSecret } from "./diagnostics.ts";
+import {
+  isProgressMilestone,
+  type T3ThreadClient,
+  type T3TurnResult,
+  type T3TurnSubmitInput,
+} from "./t3ThreadClientTypes.ts";
 
 export const NAMED_TALK_PROTOCOL = "t3-dev-talk-v1";
+
+function isValidNamedTalkThreadId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 256 &&
+    value.trim() === value &&
+    !/[\r\n\0]/.test(value)
+  );
+}
+
+function isValidNamedTalkGeminiVoice(value: unknown): value is string {
+  return typeof value === "string" && (value === "" || isValidGeminiLiveVoice(value));
+}
 
 export async function connectNamedTalkWorker(
   metadata: Record<string, unknown>,
@@ -11,8 +35,8 @@ export async function connectNamedTalkWorker(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   const { correlationId, environmentId, threadId } = metadata;
-  const directory = env.T3_DEV_NAMED_TALK_SOCKET_DIR ?? "";
-  const key = env.T3_DEV_NAMED_TALK_WORKER_KEY ?? "";
+  const directory = env.T3_DEV_NAMED_TALK_SOCKET_DIR?.trim() ?? "";
+  const key = env.T3_DEV_NAMED_TALK_WORKER_KEY?.trim() ?? "";
   if (
     metadata.protocol !== NAMED_TALK_PROTOCOL ||
     typeof correlationId !== "string" ||
@@ -20,10 +44,8 @@ export async function connectNamedTalkWorker(
     room !== `t3-talk-${correlationId}` ||
     typeof environmentId !== "string" ||
     !environmentId ||
-    environmentId !== env.T3_DEV_NAMED_TALK_ENVIRONMENT_ID ||
-    typeof threadId !== "string" ||
-    !threadId ||
-    threadId !== env.T3_AUTHORIZED_THREAD_IDS ||
+    environmentId !== env.T3_DEV_NAMED_TALK_ENVIRONMENT_ID?.trim() ||
+    !isValidNamedTalkThreadId(threadId) ||
     !directory.startsWith("/") ||
     !/^[a-f0-9]{64}$/.test(key)
   )
@@ -35,6 +57,8 @@ export async function connectNamedTalkWorker(
     browserIdentity: string;
     title: string;
     modelSelection: ModelSelection;
+    geminiApiKey?: string | undefined;
+    geminiVoice?: string | undefined;
   }>();
   let pending:
     | {
@@ -43,21 +67,26 @@ export async function connectNamedTalkWorker(
         runId: string;
         messageId: string;
         sequence: number;
+        progressSequence: number;
         deltaCount: number;
         accepted: boolean;
       }
     | undefined;
   let speechMode: "fixture" | "google-split" | "gemini-live" = "fixture";
+  let currentGeminiVoice: string | undefined;
   let onInterrupt: (() => void) | undefined;
   let onDisconnect: (() => void) | undefined;
+  let onVoiceChange: ((voice: string | undefined) => void) | undefined;
   const send = (event: object) => socket.write(JSON.stringify(event) + "\n");
   const reject = () => {
     const error = new Error("Named Talk worker channel closed.");
     grant.reject(error);
     pending?.result.reject(error);
+    messages.close();
     socket.destroy();
   };
-  socket.once("error", reject);
+  socket.on("error", reject);
+  messages.on("error", reject);
   socket.once("close", () => {
     reject();
     onDisconnect?.();
@@ -74,11 +103,38 @@ export async function connectNamedTalkWorker(
           typeof frame.browserIdentity !== "string" ||
           typeof frame.title !== "string" ||
           typeof frame.modelSelection?.model !== "string" ||
-          typeof frame.modelSelection?.instanceId !== "string"
+          typeof frame.modelSelection?.instanceId !== "string" ||
+          (frame.environmentId !== undefined && frame.environmentId !== environmentId) ||
+          (frame.threadId !== undefined && frame.threadId !== threadId) ||
+          (frame.geminiApiKey !== undefined &&
+            (typeof frame.geminiApiKey !== "string" || frame.geminiApiKey.trim().length === 0)) ||
+          (frame.geminiVoice !== undefined && !isValidNamedTalkGeminiVoice(frame.geminiVoice))
         ) {
           return reject();
         }
-        grant.resolve(frame);
+        const geminiApiKey =
+          typeof frame.geminiApiKey === "string" ? frame.geminiApiKey.trim() : undefined;
+        const geminiVoice =
+          typeof frame.geminiVoice === "string" && frame.geminiVoice !== ""
+            ? frame.geminiVoice
+            : undefined;
+        currentGeminiVoice = geminiVoice;
+        if (geminiApiKey) {
+          registerRedactedSecret(geminiApiKey);
+        }
+        grant.resolve({
+          browserIdentity: frame.browserIdentity,
+          title: frame.title,
+          modelSelection: frame.modelSelection,
+          ...(geminiApiKey !== undefined ? { geminiApiKey } : {}),
+          ...(geminiVoice !== undefined ? { geminiVoice } : {}),
+        });
+      } else if (frame.type === "voice") {
+        if (!isValidNamedTalkGeminiVoice(frame.voice)) {
+          return reject();
+        }
+        currentGeminiVoice = frame.voice === "" ? undefined : frame.voice;
+        onVoiceChange?.(currentGeminiVoice);
       } else if (frame.type === "interrupt") {
         onInterrupt?.();
       } else if (pending && frame.type === "accepted" && speechMode === "gemini-live") {
@@ -105,6 +161,26 @@ export async function connectNamedTalkWorker(
           status: "running",
           modelSelection: frame.modelSelection ?? observedModel,
         });
+      } else if (pending && frame.type === "progress" && speechMode === "gemini-live") {
+        if (
+          !pending.accepted ||
+          !pending.runId ||
+          frame.runId !== pending.runId ||
+          frame.turnId !== pending.input.turnId ||
+          !Number.isSafeInteger(frame.sequence) ||
+          !isProgressMilestone(frame.milestone)
+        )
+          return reject();
+        if (frame.sequence <= pending.progressSequence) return;
+        pending.progressSequence = frame.sequence;
+        if (!pending.input.signal?.aborted) {
+          pending.input.onProgress?.({
+            runId: pending.runId,
+            turnId: pending.input.turnId!,
+            sequence: frame.sequence,
+            milestone: frame.milestone,
+          });
+        }
       } else if (pending && frame.type === "delta" && speechMode === "google-split") {
         if (
           typeof frame.text !== "string" ||
@@ -172,6 +248,29 @@ export async function connectNamedTalkWorker(
       throw new Error("Named Talk binding unavailable.");
   };
 
+  const waitForSettledOrAbort = async (
+    promise: Promise<unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<void> => {
+    const settled = promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    if (!signal) {
+      await settled;
+      return;
+    }
+    signal.throwIfAborted();
+    await new Promise<void>((resolve, rejectWait) => {
+      const onAbort = () => rejectWait(signal.reason ?? new Error("Aborted"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      void settled.then(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      });
+    });
+  };
+
   const client: T3ThreadClient = {
     async verifyThreadAccess(selected) {
       assertThread(selected);
@@ -185,6 +284,11 @@ export async function connectNamedTalkWorker(
     async submitTurn(input) {
       assertThread(input.threadId);
       input.signal?.throwIfAborted();
+      while (pending && pending.input.signal?.aborted) {
+        await waitForSettledOrAbort(pending.result.promise, input.signal);
+        assertThread(input.threadId);
+        input.signal?.throwIfAborted();
+      }
       if (pending) throw new Error("A named Talk turn is already active.");
       const result = Promise.withResolvers<T3TurnResult>();
       pending = {
@@ -193,6 +297,7 @@ export async function connectNamedTalkWorker(
         runId: "",
         messageId: "",
         sequence: 0,
+        progressSequence: 0,
         deltaCount: 0,
         accepted: false,
       };
@@ -226,15 +331,21 @@ export async function connectNamedTalkWorker(
   };
   return {
     client,
+    threadId,
     browserIdentity: accepted.browserIdentity,
+    geminiApiKey: accepted.geminiApiKey,
+    geminiVoice: accepted.geminiVoice,
+    getGeminiVoice: () => currentGeminiVoice,
     ready(
       interrupt: () => void,
       disconnect: () => void,
       mode: "fixture" | "google-split" | "gemini-live" = "fixture",
+      voiceChange?: (voice: string | undefined) => void,
     ) {
       if (socket.destroyed) throw new Error("Named Talk worker channel closed before readiness.");
       onInterrupt = interrupt;
       onDisconnect = disconnect;
+      onVoiceChange = voiceChange;
       speechMode = mode;
       send({ type: "ready", speechMode });
     },

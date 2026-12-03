@@ -7,12 +7,14 @@ import {
   useVoiceConversation,
   type VoiceConversationSnapshot,
 } from "../../speech/voiceConversation";
+import { dockBackSuperbot, popOutSuperbot } from "../superbot/superbotSurfaceStore";
 import { VoiceLiveTranscript } from "./VoiceLiveTranscript";
 
 vi.mock(import("../../hooks/useSettings"), { spy: true });
 vi.mock(import("../../speech/voiceConversation"), { spy: true });
 
 const environmentId = EnvironmentId.make("voice-env");
+const superbotThread = ThreadId.make("superbot-durable");
 const voiceThread = ThreadId.make("voice-router");
 const otherThread = ThreadId.make("worker");
 const live: VoiceConversationSnapshot = {
@@ -23,11 +25,20 @@ const live: VoiceConversationSnapshot = {
 };
 const speaking = { text: "The build passed.", priority: "reply" } as const;
 
-function show(snapshot: VoiceConversationSnapshot | null) {
+function show(
+  snapshot: VoiceConversationSnapshot | null,
+  overrides?: { readonly superbotThreadId?: ThreadId | null },
+) {
+  dockBackSuperbot({ focusDock: false });
   vi.mocked(useEnvironmentSettings).mockImplementation(((
     _id: unknown,
     select: (value: unknown) => unknown,
-  ) => select({ ...DEFAULT_SERVER_SETTINGS, voiceRouterThreadId: voiceThread })) as never);
+  ) =>
+    select({
+      ...DEFAULT_SERVER_SETTINGS,
+      voiceRouterThreadId: voiceThread,
+      superbotThreadId: overrides?.superbotThreadId ?? superbotThread,
+    })) as never);
   vi.mocked(useVoiceConversation).mockReturnValue(snapshot);
 }
 
@@ -64,6 +75,36 @@ it("shows what the bot is saying, except where its reply is already on screen", 
     <VoiceLiveTranscript environmentId={environmentId} threadId={otherThread} />,
   );
   expect(screen.getByRole("status").query()).toBeNull();
+});
+
+it("hides realtime transcript in regular task views and whenever Superbot is popped out", async () => {
+  show({
+    ...live,
+    heard: "check staging status",
+    heardFinal: false,
+    speaking,
+    realtimeTarget: { threadId: superbotThread, title: "Superbot" },
+  });
+  await using screen = await render(
+    <VoiceLiveTranscript environmentId={environmentId} threadId={otherThread} />,
+  );
+  // Regular task view never shows Superbot's live transcript.
+  expect(screen.getByRole("status").query()).toBeNull();
+
+  // Even if viewing the Superbot thread directly, once popped out the popout owns live transcript.
+  await screen.rerender(
+    <VoiceLiveTranscript environmentId={environmentId} threadId={superbotThread} />,
+  );
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("Assistant The build passed.You check staging status…");
+
+  popOutSuperbot();
+  await screen.rerender(
+    <VoiceLiveTranscript environmentId={environmentId} threadId={superbotThread} />,
+  );
+  expect(screen.getByRole("status").query()).toBeNull();
+  dockBackSuperbot({ focusDock: false });
 });
 
 it.each([

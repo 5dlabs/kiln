@@ -45,6 +45,8 @@ function createTooltipHoverTracker() {
 
 type TooltipHoverTracker = ReturnType<typeof createTooltipHoverTracker>;
 const TooltipHoverContext = createContext<TooltipActionsRef | null>(null);
+const TooltipPortalContainerContext = createContext<HTMLElement | null>(null);
+const TooltipPortalContainerProvider = TooltipPortalContainerContext;
 const TooltipScrollContext = createContext<TooltipHoverTracker | null>(null);
 
 function TooltipScrollDismissArea({ onScrollCapture, ...props }: ComponentProps<"div">) {
@@ -135,8 +137,9 @@ function TooltipPopup({
   variant?: "default" | "glass" | "code";
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
 }) {
+  const portalContainer = use(TooltipPortalContainerContext);
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal {...(portalContainer ? { container: portalContainer } : {})}>
       <TooltipPositioner align={align} anchor={anchor} side={side} sideOffset={sideOffset}>
         <TooltipPrimitive.Popup
           className={cn(
@@ -161,4 +164,11 @@ function TooltipPopup({
   );
 }
 
-export { TooltipProvider, Tooltip, TooltipTrigger, TooltipPopup, TooltipScrollDismissArea };
+export {
+  TooltipProvider,
+  Tooltip,
+  TooltipTrigger,
+  TooltipPopup,
+  TooltipScrollDismissArea,
+  TooltipPortalContainerProvider,
+};

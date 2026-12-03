@@ -114,9 +114,20 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 );
               }),
             )
+            .handle("stopTemporaryTalkRoute", () =>
+              unexpectedEndpoint("auth.stopTemporaryTalkRoute"),
+            )
             .handle("revokePairingLink", () => unexpectedEndpoint("auth.revokePairingLink"))
             .handle("revokeClient", () => unexpectedEndpoint("auth.revokeClient"))
-            .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients")),
+            .handle("revokeOtherClients", () => unexpectedEndpoint("auth.revokeOtherClients"))
+            .handle("enrollNamedTalkDevice", () => unexpectedEndpoint("auth.enrollNamedTalkDevice"))
+            .handle("listNamedTalkDevices", () => unexpectedEndpoint("auth.listNamedTalkDevices"))
+            .handle("approveNamedTalkDevice", () =>
+              unexpectedEndpoint("auth.approveNamedTalkDevice"),
+            )
+            .handle("revokeNamedTalkDevice", () =>
+              unexpectedEndpoint("auth.revokeNamedTalkDevice"),
+            ),
         ),
       ]),
       Effect.provideService(EnvironmentAuthenticatedAuth, authenticatedAuth),

@@ -17,17 +17,21 @@ import {
   useSuperbotActivityValue,
   useSuperbotSurface,
 } from "../superbot/superbotSurfaceStore";
+import { useSuperbotThread } from "../superbot/useSuperbotThread";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /**
  * Docked Superbot Voice Dock (beUI Pro Voice Dock + Halo Orb).
- * Always keeps a live microphone visible and one click from mute, interrupt, Pop out, or Stop.
+ * Always keeps a live microphone visible and one click from mute, interrupt, Pop out, or Stop,
+ * while hiding the realtime transcript until the Superbot conversation window is opened.
  */
 export function SidebarVoiceConversation() {
   const snapshot = useVoiceConversation();
   const surfaceState = useSuperbotSurface();
   const activity = useSuperbotActivityValue();
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
+  const superbot = useSuperbotThread({ environmentId: snapshot?.environmentId ?? null });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers the docked button focus target in the surface store while mounted.
   useEffect(() => {
@@ -63,38 +67,43 @@ export function SidebarVoiceConversation() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            ref={primaryActionRef}
-            type="button"
-            variant="outline"
-            size="sm-pill"
-            aria-label="Dock back Voice Assistant"
-            onClick={() => dockBackSuperbot({ focusDock: true })}
-          >
-            <Minimize2 aria-hidden="true" className="size-3" />
-            <span>Dock</span>
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon-sm-pill"
-            aria-label="End voice conversation"
-            title="End voice conversation"
-            onClick={stopVoiceConversation}
-          >
-            <PhoneOff aria-hidden="true" className="size-3" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  ref={primaryActionRef}
+                  type="button"
+                  variant="outline"
+                  size="icon-sm-pill"
+                  aria-label="Dock back Voice Assistant"
+                  onClick={() => dockBackSuperbot({ focusDock: true })}
+                >
+                  <Minimize2 aria-hidden="true" className="size-3" />
+                </Button>
+              }
+            />
+            <TooltipPopup side="top">Dock back Voice Assistant</TooltipPopup>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="icon-sm-pill"
+                  aria-label="End voice conversation"
+                  onClick={stopVoiceConversation}
+                >
+                  <PhoneOff aria-hidden="true" className="size-3" />
+                </Button>
+              }
+            />
+            <TooltipPopup side="top">End voice conversation</TooltipPopup>
+          </Tooltip>
         </div>
       </div>
     );
   }
-
-  const latestTranscript = snapshot.transcript?.at(-1);
-  const captionText =
-    snapshot.speaking?.text ??
-    (latestTranscript
-      ? `${latestTranscript.role === "user" ? "You: " : "Superbot: "}${latestTranscript.text}`
-      : undefined);
 
   return (
     <VoiceAgentDock
@@ -104,10 +113,12 @@ export function SidebarVoiceConversation() {
       status={status}
       muted={snapshot.micMuted ?? false}
       activity={activity}
-      showTranscript={Boolean(captionText || snapshot.error)}
-      transcript={captionText}
+      showTranscript={false}
+      transcript={undefined}
       error={snapshot.error?.message}
-      onStart={() => undefined}
+      onStart={() => {
+        superbot.startSuperbotVoice();
+      }}
       onEnd={stopVoiceConversation}
       onMutedChange={setVoiceConversationMicMuted}
       onInterrupt={interruptVoiceConversation}

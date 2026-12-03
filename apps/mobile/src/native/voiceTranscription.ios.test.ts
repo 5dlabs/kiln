@@ -263,4 +263,34 @@ describe("getLocalVoiceTranscriber", () => {
     expect(error).toMatchObject({ code: "cancelled" });
     expect(mocks.transcribe).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["empty recording", new ArrayBuffer(0), null, "No audio was captured. Try recording again."],
+    [
+      "native error",
+      audio,
+      { code: "file:///private/voice.m4a", message: "private transcript" },
+      "Voice transcription failed.",
+    ],
+  ] as const)(
+    "handles %s without including recording details in diagnostics",
+    async (_name, buffer, nativeError, message) => {
+      using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mocks.readAudio.mockResolvedValue(buffer);
+      if (nativeError) mocks.transcribe.mockRejectedValue(nativeError);
+
+      await expect(transcribeOnce()).resolves.toMatchObject({
+        code: "transcription-failed",
+        message,
+      });
+      if (nativeError) {
+        expect(warn.mock.calls).toEqual([
+          ["[voice-input] iOS speech error", "transcription-failed"],
+        ]);
+      } else {
+        expect(mocks.transcribe).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
+      }
+    },
+  );
 });

@@ -15,6 +15,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as RpcHttp from "../rpc/http.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
 import { fetchRemoteSessionState } from "../authorization/remote.ts";
 import {
   BearerConnectionCredential,
@@ -666,5 +667,45 @@ describe("connection onboarding", () => {
         credential: { token: "bearer-token" },
       });
     }),
+  );
+
+  it.effect(
+    "best-effort enrolls a verified DPoP key during HTTPS pairing without blocking ordinary links",
+    () =>
+      Effect.gen(function* () {
+        const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+        const signer = ManagedRelay.ManagedRelayDpopSigner.of({
+          thumbprint: Effect.succeed("jkt-pairing-phone"),
+          createProof: (input) =>
+            Effect.succeed(`proof:${input.method}:${input.url}:${input.accessToken ?? ""}`),
+        });
+
+        const registration = yield* preparePairingRegistration({
+          host: "https://remote.example.test",
+          pairingCode: "pairing-token",
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerPairingOnboarding({}, calls),
+              Layer.succeed(ManagedRelay.ManagedRelayDpopSigner, signer),
+            ),
+          ),
+        );
+
+        expect(registration.credential.token).toBe("bearer-token");
+        const enrollCall = calls.find((call) =>
+          call.url.endsWith("/api/auth/named-talk/enroll"),
+        );
+        expect(enrollCall).toBeDefined();
+        expect(enrollCall?.init.method).toBe("POST");
+        const headers = new Headers(enrollCall?.init.headers);
+        expect(headers.get("authorization")).toBe("Bearer bearer-token");
+        expect(headers.get("dpop")).toBe(
+          "proof:POST:https://remote.example.test/api/auth/named-talk/enroll:bearer-token",
+        );
+        expect(JSON.parse(String(enrollCall?.init.body))).toEqual({
+          requestOwnerApproval: false,
+        });
+      }),
   );
 });

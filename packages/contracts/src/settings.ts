@@ -1393,6 +1393,8 @@ export const ServerSettings = Schema.Struct({
   voiceRouterThreadId: Schema.NullOr(ThreadId).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  // The stable, identifiable T3 thread backing Superbot's durable conversation on this environment.
+  superbotThreadId: Schema.NullOr(ThreadId).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   // A thread a scheduled task drives to check on the voice thread and its workers.
   voiceWatchdogThreadId: Schema.NullOr(ThreadId).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -1859,6 +1861,7 @@ export const ServerSettingsPatch = Schema.Struct({
   elevenLabs: Schema.optionalKey(ElevenLabsSettingsPatch),
   liveKitVoice: Schema.optionalKey(LiveKitVoiceSettingsPatch),
   voiceRouterThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+  superbotThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
   voiceWatchedThreadIds: Schema.optionalKey(VoiceWatchedThreadIds),
   voiceAnnounceAllThreads: Schema.optionalKey(Schema.Boolean),
   voiceWatchdogThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),

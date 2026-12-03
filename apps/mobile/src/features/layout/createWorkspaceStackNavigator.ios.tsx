@@ -80,6 +80,7 @@ import {
   WorkspaceSlotOptionsContext,
   slotScreenOptions,
 } from "../../native/v5-workspace-context";
+import { hasV5ScreensSupport } from "../../native/optionalNative";
 
 type ViewProps = ComponentProps<typeof NativeStackView>;
 type Descriptor = ViewProps["descriptors"][string];
@@ -641,6 +642,28 @@ function WorkspaceStackNavigator({
     screenLayout,
     UNSTABLE_router,
   });
+  if (!hasV5ScreensSupport()) {
+    const settingsOpen = settingsOpenIn(
+      state.routes.slice(0, state.index + 1).filter((route) => {
+        return !isPresentedRoute(descriptors[route.key]?.options);
+      }),
+    );
+    return (
+      <NativeWorkspaceModeContext value={false}>
+        <NavigationContent>
+          <WorkspaceTabsProvider settingsOpen={settingsOpen}>
+            <NativeStackView
+              {...rest}
+              state={state}
+              describe={describe}
+              descriptors={descriptors}
+              navigation={navigation}
+            />
+          </WorkspaceTabsProvider>
+        </NavigationContent>
+      </NativeWorkspaceModeContext>
+    );
+  }
   if (!nativeWorkspaceColumnsReady) return null;
   const settingsOpen = settingsOpenIn(
     state.routes.slice(0, state.index + 1).filter((route) => {

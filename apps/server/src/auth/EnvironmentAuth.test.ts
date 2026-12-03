@@ -3,13 +3,16 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   authScopeResponse,
   AuthStandardClientScopes,
+  EnvironmentId,
   VOICE_REALTIME_PATH,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
@@ -895,6 +898,215 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect(
+      "enforces short-lived, environment-bound, proof-bound, atomic single-use voice-named-talk tickets",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const envId = sessions.environmentId;
+          const ownerKey = makeDpopKey();
+          const otherKey = makeDpopKey();
+          const host = "env-mobile-talk.connect.t3.codes";
+          const socketUrl = `https://${host}${VOICE_REALTIME_PATH}`;
+
+          const issued = yield* sessions.issue({
+            subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+            scopes: AuthStandardClientScopes,
+            method: "dpop-access-token",
+            client: requestMetadata,
+            proofKeyThumbprint: ownerKey.thumbprint,
+          });
+          const ownerSession = yield* sessions.verify(issued.token);
+
+          // Mint short-lived voice-named-talk ticket (~45s TTL).
+          const nowBeforeMint = yield* DateTime.now;
+          const namedTalkTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, {
+            use: "voice-named-talk",
+          });
+          const ttlMs =
+            namedTalkTicket.expiresAt.epochMilliseconds - nowBeforeMint.epochMilliseconds;
+          expect(ttlMs).toBeGreaterThan(0);
+          expect(ttlMs).toBeLessThanOrEqual(Duration.toMillis(EnvironmentAuth.NAMED_TALK_TICKET_TTL));
+
+          const rawTicket = Redacted.value(namedTalkTicket.ticket);
+          const makeUpgradeRequest = (
+            ticket: string | null,
+            proof: string | null,
+            headers: Record<string, string> = {},
+          ) => {
+            const params = new URLSearchParams();
+            if (ticket !== null) params.set("wsTicket", ticket);
+            if (proof !== null) params.set("dpop", proof);
+            const query = params.toString();
+            return {
+              method: "GET",
+              protocol: "https",
+              url: `${VOICE_REALTIME_PATH}${query ? `?${query}` : ""}`,
+              cookies: {},
+              headers: {
+                host,
+                "x-forwarded-proto": "https",
+                ...headers,
+              },
+            } as never;
+          };
+
+          const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+
+          // Generic media, rpc, and legacy tickets cannot authenticate voice-named-talk upgrades.
+          const mediaTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, { use: "media" });
+          const rpcTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, { use: "rpc" });
+          const legacyTicket = yield* serverAuth.issueWebSocketTicket(ownerSession);
+          for (const wrongTicket of [mediaTicket, rpcTicket, legacyTicket]) {
+            const raw = Redacted.value(wrongTicket.ticket);
+            const proof = ownerKey.sign({ method: "GET", url: socketUrl, token: raw, iat });
+            const err = yield* Effect.flip(
+              serverAuth.authenticateWebSocketUpgrade(
+                makeUpgradeRequest(raw, proof),
+                "voice-named-talk",
+              ),
+            );
+            expect(err._tag).toBe("ServerAuthInvalidCredentialError");
+          }
+
+          // A voice-named-talk ticket cannot authenticate generic media or rpc upgrades.
+          const mediaUseErr = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(makeUpgradeRequest(rawTicket, null), "media"),
+          );
+          expect(mediaUseErr._tag).toBe("ServerAuthInvalidCredentialError");
+
+          // Missing wsTicket never falls back to bearer/cookie on voice-named-talk.
+          const missingTicketErr = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(
+              makeUpgradeRequest(null, null, { authorization: `Bearer ${issued.token}` }),
+              "voice-named-talk",
+            ),
+          );
+          expect(missingTicketErr._tag).toBe("ServerAuthMissingCredentialError");
+
+          // Wrong DPoP key fails with key_mismatch without consuming the single-use ticket.
+          const wrongKeyProof = otherKey.sign({
+            method: "GET",
+            url: socketUrl,
+            token: rawTicket,
+            iat,
+          });
+          const wrongKeyErr = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(
+              makeUpgradeRequest(rawTicket, wrongKeyProof),
+              "voice-named-talk",
+            ),
+          );
+          expect(wrongKeyErr._tag).toBe("ServerAuthInvalidCredentialError");
+          if (wrongKeyErr._tag === "ServerAuthInvalidCredentialError") {
+            expect(wrongKeyErr.dpopFailureReason).toBe("key_mismatch");
+          }
+
+          // Concurrent race with TWO DISTINCT valid DPoP proofs against the SAME ticket:
+          // strictly ONE succeeds and the other fails atomically with replay.
+          const proofA = ownerKey.sign({ method: "GET", url: socketUrl, token: rawTicket, iat });
+          const proofB = ownerKey.sign({ method: "GET", url: socketUrl, token: rawTicket, iat });
+          const [resA, resB] = yield* Effect.all(
+            [
+              serverAuth
+                .authenticateWebSocketUpgrade(
+                  makeUpgradeRequest(rawTicket, proofA),
+                  "voice-named-talk",
+                )
+                .pipe(Effect.result),
+              serverAuth
+                .authenticateWebSocketUpgrade(
+                  makeUpgradeRequest(rawTicket, proofB),
+                  "voice-named-talk",
+                )
+                .pipe(Effect.result),
+            ],
+            { concurrency: 2 },
+          );
+          const successes = [resA, resB].filter((r) => r._tag === "Success");
+          const failures = [resA, resB].filter((r) => r._tag === "Failure");
+          expect(successes).toHaveLength(1);
+          expect(failures).toHaveLength(1);
+          if (successes[0]?._tag === "Success") {
+            expect(successes[0].success.webSocketTicket?.audience).toBe("voice-named-talk");
+            expect(successes[0].success.webSocketTicket?.environmentId).toBe(envId);
+            expect(successes[0].success.webSocketTicket?.tokenId).toBeTruthy();
+          }
+          if (failures[0]?._tag === "Failure") {
+            expect(failures[0].failure._tag).toBe("ServerAuthInvalidCredentialError");
+            if (failures[0].failure._tag === "ServerAuthInvalidCredentialError") {
+              expect(failures[0].failure.dpopFailureReason).toBe("replay");
+            }
+          }
+
+          // Cross-environment ticket fails closed even when signed with the server key.
+          const wrongEnvToken = yield* sessions.issueWebSocketToken(ownerSession.sessionId, {
+            ttl: EnvironmentAuth.NAMED_TALK_TICKET_TTL,
+            audience: "voice-named-talk",
+            proofKeyThumbprint: ownerKey.thumbprint,
+            environmentId: EnvironmentId.make("env-completely-different"),
+            singleUse: true,
+          });
+          const wrongEnvProof = ownerKey.sign({
+            method: "GET",
+            url: socketUrl,
+            token: wrongEnvToken.token,
+            iat,
+          });
+          const wrongEnvErr = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(
+              makeUpgradeRequest(wrongEnvToken.token, wrongEnvProof),
+              "voice-named-talk",
+            ),
+          );
+          expect(wrongEnvErr._tag).toBe("ServerAuthInvalidCredentialError");
+
+          // Expired ticket fails past its short TTL.
+          const expiringTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, {
+            use: "voice-named-talk",
+          });
+          yield* TestClock.adjust(Duration.seconds(46));
+          const expiredIat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+          const expiredRaw = Redacted.value(expiringTicket.ticket);
+          const expiredProof = ownerKey.sign({
+            method: "GET",
+            url: socketUrl,
+            token: expiredRaw,
+            iat: expiredIat,
+          });
+          const expiredErr = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(
+              makeUpgradeRequest(expiredRaw, expiredProof),
+              "voice-named-talk",
+            ),
+          );
+          expect(expiredErr._tag).toBe("ServerAuthInvalidCredentialError");
+
+          // Revoked session fails immediately even for a fresh ticket.
+          const preRevokeTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, {
+            use: "voice-named-talk",
+          });
+          yield* serverAuth.revokeSession(ownerSession.sessionId);
+          const preRevokeRaw = Redacted.value(preRevokeTicket.ticket);
+          const preRevokeProof = ownerKey.sign({
+            method: "GET",
+            url: socketUrl,
+            token: preRevokeRaw,
+            iat: expiredIat,
+          });
+          const revokedErr = yield* Effect.flip(
+            serverAuth.authenticateWebSocketUpgrade(
+              makeUpgradeRequest(preRevokeRaw, preRevokeProof),
+              "voice-named-talk",
+            ),
+          );
+          expect(revokedErr._tag).toBe("ServerAuthInvalidCredentialError");
+        }).pipe(
+          Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+        ),
     );
   },
 );

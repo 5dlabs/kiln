@@ -14978,11 +14978,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "queue.resume" ||
       command.type === "queued-run.start" ||
+      command.type === "thread.unarchive" ||
+      command.type === "queued-run.cancel" ||
+      (command.type === "thread.metadata.update" && command.limitRecovery === null) ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
+      const explicitUserStart =
+        command.type === "queue.resume" || command.type === "queued-run.start";
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
-          userStarted: command.type !== "thread.runtime-mode.set",
+          userStarted: explicitUserStart,
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );

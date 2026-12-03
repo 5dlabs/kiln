@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema";
-import AppleTranscription from "@react-native-ai/apple/src/NativeAppleTranscription";
+import type AppleTranscriptionSpec from "@react-native-ai/apple/src/NativeAppleTranscription";
 import { File } from "expo-file-system";
-import { Settings } from "react-native";
+// oxlint-disable-next-line eslint/no-restricted-imports -- namespace access avoids Vitest strict-mock errors when tests mock react-native without TurboModuleRegistry
+import * as ReactNative from "react-native";
 
 import {
   VoiceTranscriptionError,
@@ -13,9 +14,44 @@ import {
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
+type NativeAppleTranscriptionApi = typeof AppleTranscriptionSpec;
+
+let cachedAppleTranscription: NativeAppleTranscriptionApi | null | undefined;
+
+function hasAppleTranscriptionTurboModule(): boolean {
+  try {
+    const registry = (ReactNative as { readonly TurboModuleRegistry?: { readonly get?: unknown } })
+      .TurboModuleRegistry;
+    if (typeof registry?.get !== "function") return true;
+    return (registry.get as (name: string) => unknown)("NativeAppleTranscription") != null;
+  } catch {
+    return true;
+  }
+}
+
+async function getAppleTranscription(): Promise<NativeAppleTranscriptionApi | null> {
+  if (cachedAppleTranscription !== undefined) return cachedAppleTranscription;
+  if (!hasAppleTranscriptionTurboModule()) {
+    cachedAppleTranscription = null;
+    return null;
+  }
+  try {
+    const loaded = await import("@react-native-ai/apple/src/NativeAppleTranscription");
+    cachedAppleTranscription = loaded?.default ?? null;
+  } catch {
+    cachedAppleTranscription = null;
+  }
+  return cachedAppleTranscription;
+}
+
 /** The user's ordered Language & Region list, then the app locale; the app ships in English only. */
 function getPreferredLocales(): string[] {
-  const languages: unknown = Settings.get("AppleLanguages");
+  let languages: unknown;
+  try {
+    languages = ReactNative.Settings.get("AppleLanguages");
+  } catch {
+    // Some dev clients cannot read native settings.
+  }
   const preferred = Array.isArray(languages)
     ? languages.filter(
         (language): language is string => typeof language === "string" && language.length > 0,
@@ -44,10 +80,20 @@ function getNativeErrorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
+function warnNativeFailure(error: unknown, fallbackCode: string) {
+  const code = getNativeErrorCode(error);
+  console.warn(
+    "[voice-input] iOS speech error",
+    code === "AppleTranscription" ? code : fallbackCode,
+  );
+}
+
 export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
+  const appleTranscription = await getAppleTranscription();
+  if (!appleTranscription) return null;
   const locales = getPreferredLocales();
   // Availability is a device and OS check; which languages have a model only `prepare` knows.
-  if (!AppleTranscription.isAvailable(locales[0]!)) return null;
+  if (!appleTranscription.isAvailable(locales[0]!)) return null;
   return { prepare: (options) => prepareVoiceTranscription(locales, options) };
 }
 
@@ -56,7 +102,8 @@ async function prepareVoiceTranscription(
   { signal }: VoiceTranscriptionOptions,
 ): Promise<PreparedVoiceTranscription> {
   throwIfVoiceTranscriptionAborted(signal);
-  if (!AppleTranscription.isAvailable(locales[0]!)) {
+  const appleTranscription = await getAppleTranscription();
+  if (!appleTranscription || !appleTranscription.isAvailable(locales[0]!)) {
     throw new VoiceTranscriptionError({
       code: "unavailable",
       message: "Voice transcription requires a supported device with iOS 26 or later.",
@@ -112,7 +159,14 @@ async function prepareLocales(locales: readonly string[], signal: AbortSignal): 
 
 async function prepareLocale(locale: string, signal: AbortSignal): Promise<string> {
   try {
-    const supportedLocale = await AppleTranscription.prepare(locale);
+    const appleTranscription = await getAppleTranscription();
+    if (!appleTranscription) {
+      throw new VoiceTranscriptionError({
+        code: "unavailable",
+        message: "Voice transcription requires a supported device with iOS 26 or later.",
+      });
+    }
+    const supportedLocale = await appleTranscription.prepare(locale);
     throwIfVoiceTranscriptionAborted(signal);
     return supportedLocale;
   } catch (error) {
@@ -125,6 +179,7 @@ async function prepareLocale(locale: string, signal: AbortSignal): Promise<strin
       });
     }
 
+    warnNativeFailure(error, "preparation-failed");
     throw wrapError(
       "preparation-failed",
       "Voice transcription could not prepare this language.",
@@ -140,9 +195,22 @@ async function transcribeVoiceRecording(
 ): Promise<string> {
   try {
     throwIfVoiceTranscriptionAborted(signal);
+    const appleTranscription = await getAppleTranscription();
+    if (!appleTranscription) {
+      throw new VoiceTranscriptionError({
+        code: "unavailable",
+        message: "Voice transcription requires a supported device with iOS 26 or later.",
+      });
+    }
     const audio = await new File(uri).arrayBuffer();
     throwIfVoiceTranscriptionAborted(signal);
-    const result = await AppleTranscription.transcribe(audio, locale);
+    if (audio.byteLength === 0) {
+      throw new VoiceTranscriptionError({
+        code: "transcription-failed",
+        message: "No audio was captured. Try recording again.",
+      });
+    }
+    const result = await appleTranscription.transcribe(audio, locale);
     throwIfVoiceTranscriptionAborted(signal);
     return result.segments
       .map((segment) => segment.text)
@@ -150,6 +218,7 @@ async function transcribeVoiceRecording(
       .trim();
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
+    if (!isVoiceTranscriptionError(error)) warnNativeFailure(error, "transcription-failed");
     throw wrapError("transcription-failed", "Voice transcription failed.", error);
   }
 }

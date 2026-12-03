@@ -1,13 +1,14 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
-import type { ComponentProps } from "react";
+import { createRef, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   projection: null as unknown,
   workflow: null as unknown,
+  commandCalls: [] as Array<{ readonly command: unknown; readonly arg: unknown }>,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -40,7 +41,10 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => undefined) as never,
+  useAtomCommand: ((command: unknown) => async (arg: unknown) => {
+    state.commandCalls.push({ command, arg });
+    return undefined;
+  }) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -51,11 +55,13 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 
 import "~/index.css";
 import { render as renderUi } from "../../../test/render";
-import { QueuedRunsControl } from "./QueuedRunsControl";
+import { threadEnvironment } from "../../state/threads";
+import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
   state.projection = null;
   state.workflow = null;
+  state.commandCalls = [];
 }
 
 const baseProps = {
@@ -230,4 +236,73 @@ it("stays inside the timeline scroller instead of growing the chat column", asyn
   await expect.element(page.getByText("Later", { exact: true })).toBeInTheDocument();
   const column = screen.getByTestId("column").element();
   expect(column.scrollHeight).toBe(column.clientHeight);
+});
+
+it("omits the redundant Send now button across active, compaction, and held states while keeping edit, remove, and keyboard shortcuts", async () => {
+  for (const workflowCase of [
+    {
+      name: "active turn",
+      workflow: { activeRun: { id: "run:active" }, canPromoteToSteer: true, canSendNow: false },
+      expectedCommand: threadEnvironment.promoteQueuedRun,
+    },
+    {
+      name: "compaction",
+      workflow: {
+        activeRun: { id: "run:compact" },
+        canPromoteToSteer: true,
+        promoteSkipsCompaction: true,
+        canSendNow: false,
+      },
+      expectedCommand: threadEnvironment.promoteQueuedRun,
+    },
+    {
+      name: "held idle queue",
+      workflow: { activeRun: null, isHeld: true, canSendNow: true, canPromoteToSteer: false },
+      expectedCommand: threadEnvironment.resumeThreadQueue,
+    },
+  ]) {
+    setup();
+    state.projection = { projection: { messages: [] } };
+    state.workflow = {
+      ...workflowCase.workflow,
+      queuedRuns: [
+        {
+          run: { id: "run:queued-1", userMessageId: "message:queued-1" },
+          text: `Queued for ${workflowCase.name}`,
+          attachments: [],
+        },
+      ],
+    };
+    const ref = createRef<QueuedRunsControlHandle>();
+    const onEditQueuedRun = vi.fn();
+    await using _screen = await renderQueue({ ref, onEditQueuedRun });
+
+    await expect
+      .element(page.getByText(`Queued for ${workflowCase.name}`, { exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Edit queued message", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove queued message", exact: true }))
+      .toBeVisible();
+
+    // Keyboard shortcuts remain wired for power users without a redundant Send now button.
+    expect(ref.current?.editLatest(false)).toBe(true);
+    expect(onEditQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ runId: "run:queued-1", text: `Queued for ${workflowCase.name}` }),
+    );
+    expect(ref.current?.steerNext(false)).toBe(true);
+    await expect
+      .poll(() => state.commandCalls.length)
+      .toBe(1);
+    expect(state.commandCalls[0]?.command).toBe(workflowCase.expectedCommand);
+
+    // Independent Remove control still cancels the queued run.
+    await page.getByRole("button", { name: "Remove queued message", exact: true }).click();
+    await expect
+      .poll(() => state.commandCalls.some((call) => call.command === threadEnvironment.cancelQueuedRun))
+      .toBe(true);
+  }
 });

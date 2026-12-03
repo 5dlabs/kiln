@@ -5,12 +5,14 @@ import { WorkspaceSettingsList } from "../../settings/SettingsRouteScreen";
 import { WorkspaceSectionToolbar } from "./WorkspaceSectionToolbar";
 import { useNavigation } from "@react-navigation/native";
 import { use } from "react";
-import { View, useWindowDimensions } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { Pressable, View, useWindowDimensions } from "react-native";
+import { useKeyboardState } from "../../../native/keyboardController";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CompactBrandTitle } from "../../../components/CompactBrandTitle";
+import { AppText as Text } from "../../../components/ui/AppText";
 import { HeaderItemsWidthContext } from "../../../native/header-items-width";
+import { hasV5ScreensSupport } from "../../../native/optionalNative";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { NativePrimaryColumnContext } from "../../../native/v5-workspace-context";
 import { isDuoDevice } from "../../../lib/device-type";
@@ -32,6 +34,7 @@ import {
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
 import { WORKSPACE_DOCK, workspaceDockBottomClearance } from "./workspace-tabs-state";
 import { WorkspaceSidebarTabs } from "./WorkspaceSidebarTabs";
+import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 import {
   useCompactWorkspaceTabs,
   useSidebarWorkspaceTabs,
@@ -171,8 +174,53 @@ function WorkspaceRootContent() {
         ) : (
           <WorkspaceSectionToolbar onNewTask={startNewTask} showCompose={false} />
         )}
+        {!hasV5ScreensSupport() ? <ExpoGoWorkspaceTabBar bottomInset={insets.bottom} /> : null}
       </View>
     </WorkspaceTabsContext>
+  );
+}
+
+function ExpoGoWorkspaceTabBar(props: { readonly bottomInset: number }) {
+  const workspace = useWorkspaceTabs()!;
+  const enabled = useEnabledNavigationTabs();
+  const selectTab = useSelectWorkspaceTab();
+  const items = [...enabled, "settings" as const];
+  return (
+    <View
+      style={{ paddingBottom: Math.max(props.bottomInset, 8) }}
+      className="flex-row items-center justify-around border-t border-border bg-surface px-2 pt-2"
+    >
+      {items.map((item) => {
+        const active =
+          item === "settings"
+            ? workspace.settingsOpen
+            : !workspace.settingsOpen && workspace.state.selectedTab === item;
+        const label = item === "settings" ? "Settings" : TAB_TITLES[item];
+        return (
+          <Pressable
+            key={item}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            onPress={() => selectTab(item)}
+            className={
+              active
+                ? "min-h-10 items-center justify-center rounded-full bg-primary/15 px-3 py-1.5"
+                : "min-h-10 items-center justify-center rounded-full px-3 py-1.5"
+            }
+          >
+            <Text
+              className={
+                active
+                  ? "text-xs font-semibold text-primary"
+                  : "text-xs font-medium text-muted-foreground"
+              }
+            >
+              {label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 

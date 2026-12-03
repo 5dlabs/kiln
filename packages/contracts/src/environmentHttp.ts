@@ -11,9 +11,13 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   AuthAccessTokenResult,
+  AuthApproveNamedTalkDeviceInput,
+  AuthApproveNamedTalkDeviceResult,
   AuthBrowserSessionRequest,
   AuthBrowserSessionResult,
   AuthCreatePairingCredentialInput,
+  AuthStopTemporaryTalkRouteInput,
+  AuthEnrollNamedTalkDeviceInput,
   AuthMcpApprovalDecisionRequest,
   AuthMcpApprovalDetails,
   AuthMcpApprovalError,
@@ -27,8 +31,12 @@ import {
   AuthMcpTokenError,
   AuthMcpTokenRequest,
   AuthMcpTokenResult,
+  AuthNamedTalkDeviceEnrollmentResult,
+  AuthNamedTalkPairedDevicesResult,
   AuthPairingCredentialResult,
   AuthRevokeClientSessionInput,
+  AuthRevokeNamedTalkDeviceInput,
+  AuthRevokeNamedTalkDeviceResult,
   AuthRevokePairingLinkInput,
   AuthEnvironmentScope,
   AuthTokenExchangeRequest,
@@ -126,6 +134,10 @@ export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.T
 
 export const EnvironmentOperationForbiddenReason = Schema.Literals([
   "current_session_revoke_not_allowed",
+  "named_talk_ticket_not_allowed",
+  "named_talk_enrollment_not_allowed",
+  "named_talk_management_not_allowed",
+  "named_talk_enrollment_not_found",
 ]);
 export type EnvironmentOperationForbiddenReason = typeof EnvironmentOperationForbiddenReason.Type;
 
@@ -136,10 +148,14 @@ export const EnvironmentInternalErrorReason = Schema.Literals([
   "access_token_issuance_failed",
   "websocket_ticket_issuance_failed",
   "pairing_credential_issuance_failed",
+  "temporary_talk_route_start_failed",
   "pairing_links_load_failed",
   "pairing_link_revoke_failed",
   "client_sessions_load_failed",
   "client_session_revoke_failed",
+  "named_talk_enrollment_failed",
+  "named_talk_devices_load_failed",
+  "named_talk_device_update_failed",
   "project_snapshot_failed",
   "project_mutation_failed",
   "orchestration_snapshot_failed",
@@ -369,6 +385,7 @@ const EnvironmentPairingCredentialErrors = [
   EnvironmentRequestInvalidError,
   // The managed policy does not allow remote clients.
   EnvironmentHttpForbiddenError,
+  EnvironmentOperationForbiddenError,
   ...EnvironmentScopedOperationErrors,
 ] as const;
 const EnvironmentSessionRevokeErrors = [
@@ -594,7 +611,12 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalBearerHeaders,
       params: AuthWebSocketTicketParams,
       success: AuthWebSocketTicketResult,
-      error: [EnvironmentInternalError],
+      error: [
+        EnvironmentAuthInvalidError,
+        EnvironmentScopeRequiredError,
+        EnvironmentOperationForbiddenError,
+        EnvironmentInternalError,
+      ],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -603,6 +625,14 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthCreatePairingCredentialInput,
       success: AuthPairingCredentialResult,
       error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("stopTemporaryTalkRoute", "/api/auth/named-talk/temporary-route/stop", {
+      headers: OptionalBearerHeaders,
+      payload: AuthStopTemporaryTalkRouteInput,
+      success: Schema.Struct({ stopped: Schema.Boolean }),
+      error: [...EnvironmentScopedOperationErrors, EnvironmentOperationForbiddenError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -626,6 +656,54 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalBearerHeaders,
       success: AuthOtherClientSessionsRevokeResult,
       error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("enrollNamedTalkDevice", "/api/auth/named-talk/enroll", {
+      headers: OptionalBearerHeaders,
+      payload: AuthEnrollNamedTalkDeviceInput,
+      success: AuthNamedTalkDeviceEnrollmentResult,
+      error: [
+        EnvironmentAuthInvalidError,
+        EnvironmentScopeRequiredError,
+        EnvironmentOperationForbiddenError,
+        EnvironmentInternalError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("listNamedTalkDevices", "/api/auth/named-talk/devices", {
+      headers: OptionalBearerHeaders,
+      success: AuthNamedTalkPairedDevicesResult,
+      error: [
+        EnvironmentScopeRequiredError,
+        EnvironmentOperationForbiddenError,
+        EnvironmentInternalError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("approveNamedTalkDevice", "/api/auth/named-talk/devices/approve", {
+      headers: OptionalBearerHeaders,
+      payload: AuthApproveNamedTalkDeviceInput,
+      success: AuthApproveNamedTalkDeviceResult,
+      error: [
+        EnvironmentScopeRequiredError,
+        EnvironmentOperationForbiddenError,
+        EnvironmentInternalError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("revokeNamedTalkDevice", "/api/auth/named-talk/devices/revoke", {
+      headers: OptionalBearerHeaders,
+      payload: AuthRevokeNamedTalkDeviceInput,
+      success: AuthRevokeNamedTalkDeviceResult,
+      error: [
+        EnvironmentScopeRequiredError,
+        EnvironmentOperationForbiddenError,
+        EnvironmentInternalError,
+      ],
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 

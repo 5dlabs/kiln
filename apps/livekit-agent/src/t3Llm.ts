@@ -1,7 +1,18 @@
 import { DEFAULT_API_CONNECT_OPTIONS, llm, type APIConnectOptions } from "@livekit/agents";
-import { ACK_MARKER } from "./geminiAcknowledgment.ts";
+import {
+  ACK_MARKER,
+  RESULT_MARKER,
+  encodePlanSegment,
+  encodeProgressSegment,
+} from "./geminiAcknowledgment.ts";
 import type { DiagnosticTrace } from "./diagnostics.ts";
 import type { T3ThreadClient } from "./t3Client.ts";
+import type { T3TurnProgressMilestone } from "./t3ThreadClientTypes.ts";
+
+export const DEFAULT_PROGRESS_INITIAL_DELAY_MS = 2_500;
+export const DEFAULT_PROGRESS_MIN_INTERVAL_MS = 6_000;
+export const DEFAULT_MAX_PROGRESS_UPDATES_PER_TURN = 3;
+export const DEFAULT_MAX_TURN_WAIT_MS = 185_000;
 
 export interface T3ThreadLLMOptions {
   readonly client: T3ThreadClient;
@@ -9,6 +20,13 @@ export interface T3ThreadLLMOptions {
   readonly diagnostics?: DiagnosticTrace | undefined;
   readonly noRetry?: boolean;
   readonly geminiAcknowledgment?: boolean;
+  readonly earlyPlan?: boolean;
+  readonly progressInitialDelayMs?: number;
+  readonly progressMinIntervalMs?: number;
+  readonly maxProgressUpdatesPerTurn?: number;
+  readonly maxTurnWaitMs?: number;
+  readonly onPreemptNarration?: (() => void) | undefined;
+  readonly now?: (() => number) | undefined;
 }
 
 function extractLatestUserUtterance(chatCtx: llm.ChatContext) {
@@ -31,10 +49,18 @@ export class T3ThreadLLM extends llm.LLM {
   private readonly diagnostics: DiagnosticTrace | undefined;
   private readonly noRetry: boolean;
   readonly geminiAcknowledgment: boolean;
+  readonly earlyPlan: boolean;
+  readonly progressInitialDelayMs: number;
+  readonly progressMinIntervalMs: number;
+  readonly maxProgressUpdatesPerTurn: number;
+  readonly maxTurnWaitMs: number;
+  readonly now: () => number;
+  private readonly onPreemptNarration: (() => void) | undefined;
   private readonly heard = new Set<string>();
   private lastModelName = "t3-thread-managed";
   private lastProviderName = "t3-native";
   private activeRunId: string | null = null;
+  private activeTurnId: string | null = null;
   private readonly completedRunIds: string[] = [];
 
   constructor(options: T3ThreadLLMOptions) {
@@ -44,6 +70,15 @@ export class T3ThreadLLM extends llm.LLM {
     this.diagnostics = options.diagnostics;
     this.noRetry = options.noRetry ?? false;
     this.geminiAcknowledgment = options.geminiAcknowledgment ?? false;
+    this.earlyPlan = options.earlyPlan ?? false;
+    this.progressInitialDelayMs =
+      options.progressInitialDelayMs ?? DEFAULT_PROGRESS_INITIAL_DELAY_MS;
+    this.progressMinIntervalMs = options.progressMinIntervalMs ?? DEFAULT_PROGRESS_MIN_INTERVAL_MS;
+    this.maxProgressUpdatesPerTurn =
+      options.maxProgressUpdatesPerTurn ?? DEFAULT_MAX_PROGRESS_UPDATES_PER_TURN;
+    this.maxTurnWaitMs = Math.max(1, options.maxTurnWaitMs ?? DEFAULT_MAX_TURN_WAIT_MS);
+    this.onPreemptNarration = options.onPreemptNarration;
+    this.now = options.now ?? (() => Date.now());
   }
 
   acceptUtterance(id: string): boolean {
@@ -51,6 +86,25 @@ export class T3ThreadLLM extends llm.LLM {
     if (this.heard.has(id) || this.heard.size >= 4096) return false;
     this.heard.add(id);
     return true;
+  }
+
+  beginTurn(turnId: string): void {
+    this.activeTurnId = turnId;
+    this.preemptNonFinal();
+  }
+
+  isCurrentTurn(turnId: string): boolean {
+    return this.activeTurnId === turnId;
+  }
+
+  endTurn(turnId: string): void {
+    if (this.activeTurnId === turnId) {
+      this.activeTurnId = null;
+    }
+  }
+
+  preemptNonFinal(): void {
+    this.onPreemptNarration?.();
   }
 
   label(): string {
@@ -108,6 +162,7 @@ export class T3ThreadLLM extends llm.LLM {
   }
 
   override async aclose(): Promise<void> {
+    this.preemptNonFinal();
     await super.aclose();
   }
 }
@@ -146,40 +201,110 @@ export class T3ThreadLLMStream extends llm.LLMStream {
       return;
     }
 
+    this.ownerLlm.beginTurn(utterance.id);
+    const onAbort = () => this.ownerLlm.preemptNonFinal();
+    this.abortController.signal.addEventListener("abort", onAbort, { once: true });
+
+    const turnWaitController = new AbortController();
+    const turnTimedOut = Promise.withResolvers<null>();
+    const turnWaitTimer = setTimeout(() => {
+      if (!turnWaitController.signal.aborted) {
+        this.ownerLlm.preemptNonFinal();
+        turnWaitController.abort(new Error("T3 turn wait timed out."));
+      }
+      turnTimedOut.resolve(null);
+    }, this.ownerLlm.maxTurnWaitMs);
+    const turnSignal = AbortSignal.any([this.abortController.signal, turnWaitController.signal]);
+
     let ownedRunId: string | null = null;
     let acknowledged = false;
+    let acceptedAt = 0;
+    let finalArrived = false;
+    let lastProgressAt = 0;
+    let lastProgressMilestone: T3TurnProgressMilestone | null = null;
+    let progressCount = 0;
 
     try {
-      const result = await this.client.submitTurn({
+      const submitPromise = this.client.submitTurn({
         threadId: this.threadId,
         text: utterance.text,
         ...(this.ownerLlm.geminiAcknowledgment
           ? {
               turnId: utterance.id,
               onAccepted: () => {
-                if (!acknowledged && !this.abortController.signal.aborted && !this.closed) {
+                if (
+                  !acknowledged &&
+                  !finalArrived &&
+                  this.ownerLlm.isCurrentTurn(utterance.id) &&
+                  !turnSignal.aborted &&
+                  !this.closed
+                ) {
                   acknowledged = true;
+                  acceptedAt = this.ownerLlm.now();
                   this.queue.put({
                     id: utterance.id,
-                    delta: { role: "assistant", content: ACK_MARKER },
+                    delta: {
+                      role: "assistant",
+                      content: this.ownerLlm.earlyPlan
+                        ? encodePlanSegment(utterance.id, utterance.text)
+                        : ACK_MARKER,
+                    },
                   });
                 }
+              },
+              onProgress: (event) => {
+                if (
+                  !acknowledged ||
+                  finalArrived ||
+                  !ownedRunId ||
+                  event.runId !== ownedRunId ||
+                  event.turnId !== utterance.id ||
+                  !this.ownerLlm.isCurrentTurn(utterance.id) ||
+                  turnSignal.aborted ||
+                  this.closed
+                ) {
+                  return;
+                }
+                if (event.milestone === lastProgressMilestone) {
+                  return;
+                }
+                if (progressCount >= this.ownerLlm.maxProgressUpdatesPerTurn) {
+                  return;
+                }
+                const nowMs = this.ownerLlm.now();
+                if (progressCount === 0) {
+                  if (nowMs - acceptedAt < this.ownerLlm.progressInitialDelayMs) {
+                    return;
+                  }
+                } else if (nowMs - lastProgressAt < this.ownerLlm.progressMinIntervalMs) {
+                  return;
+                }
+                lastProgressMilestone = event.milestone;
+                lastProgressAt = nowMs;
+                progressCount += 1;
+                this.queue.put({
+                  id: `${ownedRunId}:progress:${event.sequence}`,
+                  delta: {
+                    role: "assistant",
+                    content: encodeProgressSegment({
+                      turnId: utterance.id,
+                      runId: ownedRunId,
+                      milestone: event.milestone,
+                    }),
+                  },
+                });
               },
             }
           : {}),
         correlationId: this.diagnostics?.correlationId,
-        signal: this.abortController.signal,
+        signal: turnSignal,
         onRunCreated: (info) => {
           ownedRunId = info.runId;
           this.ownerLlm.setActiveRunId(info.runId);
           this.ownerLlm.setObservedModel(info.modelSelection.instanceId, info.modelSelection.model);
         },
         onDelta: (delta) => {
-          if (
-            this.ownerLlm.geminiAcknowledgment ||
-            this.abortController.signal.aborted ||
-            this.closed
-          ) {
+          if (this.ownerLlm.geminiAcknowledgment || turnSignal.aborted || this.closed) {
             return;
           }
           if (!delta.text) return;
@@ -192,7 +317,13 @@ export class T3ThreadLLMStream extends llm.LLMStream {
           });
         },
       });
+      void submitPromise.catch(() => undefined);
+      const result = await Promise.race([submitPromise, turnTimedOut.promise]);
+      if (result === null || turnWaitController.signal.aborted) {
+        return;
+      }
 
+      finalArrived = true;
       if (
         this.ownerLlm.geminiAcknowledgment &&
         acknowledged &&
@@ -200,16 +331,29 @@ export class T3ThreadLLMStream extends llm.LLMStream {
         result.runId === ownedRunId &&
         result.status === "completed" &&
         result.text &&
-        !this.abortController.signal.aborted &&
+        this.ownerLlm.isCurrentTurn(utterance.id) &&
+        !turnSignal.aborted &&
         !this.closed
       ) {
-        this.queue.put({ id: ownedRunId, delta: { role: "assistant", content: result.text } });
+        this.ownerLlm.preemptNonFinal();
+        this.queue.put({
+          id: ownedRunId,
+          delta: { role: "assistant", content: `${RESULT_MARKER}${result.text}` },
+        });
       }
       this.ownerLlm.setObservedModel(result.modelSelection.instanceId, result.modelSelection.model);
       if (result.runId) {
         ownedRunId = result.runId;
       }
+    } catch (error) {
+      if (turnWaitController.signal.aborted && !this.abortController.signal.aborted) {
+        return;
+      }
+      throw error;
     } finally {
+      clearTimeout(turnWaitTimer);
+      this.abortController.signal.removeEventListener("abort", onAbort);
+      this.ownerLlm.endTurn(utterance.id);
       if (ownedRunId && this.ownerLlm.currentActiveRunId === ownedRunId) {
         this.ownerLlm.setActiveRunId(null);
       }
