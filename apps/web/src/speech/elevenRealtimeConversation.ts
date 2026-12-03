@@ -21,6 +21,7 @@ import type { SpeechBargeInGateOptions } from "./speechBargeInGate";
 export function openElevenRealtimeConversation(input: {
   readonly url: string;
   readonly threadId: ThreadId;
+  readonly watchedThreadId?: ThreadId | null;
   readonly modelSelection?: ModelSelection;
   readonly attemptId?: string;
   readonly requireNamedAgent?: boolean;

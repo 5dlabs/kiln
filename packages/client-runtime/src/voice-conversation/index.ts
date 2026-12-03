@@ -30,3 +30,15 @@ export {
   type VoiceConversation,
   type VoiceConversationState,
 } from "./session.ts";
+export {
+  buildSuperbotMessageWithWatchedContext,
+  compareWatchableThreads,
+  formatRelativeTimeCompact,
+  resolveSuperbotThreads,
+  summarizeWatchedThreadProgress,
+  type ResolvedSuperbotThreads,
+  type SuperbotWorkspaceThread,
+  type WatchedThreadMessagePreview,
+  type WatchedThreadPhase,
+  type WatchedThreadProgress,
+} from "./superbotWorkspace.ts";

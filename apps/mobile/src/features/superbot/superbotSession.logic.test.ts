@@ -1,12 +1,15 @@
+import type { SuperbotWorkspaceThread } from "@t3tools/client-runtime/voice-conversation";
 import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerConfig,
   ThreadId,
   TrimmedNonEmptyString,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -18,7 +21,7 @@ import {
   resolveSuperbotConversationThreadId,
   resolveSuperbotModelSelection,
 } from "./superbotSession.logic";
-import type { SuperbotWorkspaceThread } from "./superbotWorkspace.logic";
+import { superbotTalkBlock } from "./talk/superbotTalk.logic";
 
 const ENV_A = EnvironmentId.make("env-mini");
 const ENV_B = EnvironmentId.make("env-cloud");
@@ -26,6 +29,7 @@ const THREAD_SUPER = ThreadId.make("thread-superbot");
 const THREAD_LEGACY = ThreadId.make("thread-legacy-router");
 const THREAD_TASK_1 = ThreadId.make("thread-task-1");
 const THREAD_TASK_2 = ThreadId.make("thread-task-2");
+const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 
 function threadFixture(input: {
   readonly environmentId?: EnvironmentId;
@@ -196,6 +200,71 @@ describe("resolveDedicatedSuperbotOwner", () => {
     expect(owner.superbotThread?.environmentId).toBe(ENV_B);
     expect(owner.superbotThread?.id).toBe(THREAD_LEGACY);
     expect(owner.watchableThreads.map((t) => t.id)).toEqual([THREAD_TASK_1]);
+  });
+
+  it("preserves superbotThreadId through ServerConfig wire decode when legacy voiceRouterThreadId points elsewhere", () => {
+    const wireServerConfig = {
+      environment: {
+        environmentId: ENV_A,
+        label: "Mini",
+        platform: { os: "darwin", arch: "arm64", machine: "mac-mini" },
+        serverVersion: "0.1.9",
+        capabilities: {
+          voiceRealtime: true,
+          liveKitVoiceRuntime: true,
+        },
+      },
+      auth: {
+        policy: "desktop-managed-local",
+        bootstrapMethods: [],
+        sessionMethods: ["bearer-access-token"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/Users/edge/t3code",
+      keybindingsConfigPath: "/Users/edge/.t3/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/Users/edge/.t3/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+      },
+      settings: {
+        superbotThreadId: THREAD_SUPER,
+        voiceRouterThreadId: THREAD_LEGACY,
+      },
+    };
+    const decodedConfig = decodeServerConfig(wireServerConfig);
+    expect(decodedConfig.settings.superbotThreadId).toBe(THREAD_SUPER);
+    expect(decodedConfig.settings.voiceRouterThreadId).toBe(THREAD_LEGACY);
+
+    const threads = [
+      threadFixture({ environmentId: ENV_A, id: THREAD_SUPER, title: "Superbot" }),
+      threadFixture({ environmentId: ENV_A, id: THREAD_TASK_1, title: "Ordinary task" }),
+    ];
+    const owner = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs: new Map([[ENV_A, decodedConfig]]),
+    });
+    expect(owner.isDedicatedSuperThread).toBe(true);
+    expect(owner.superbotThread?.id).toBe(THREAD_SUPER);
+    expect(owner.superbotThread?.title).toBe("Superbot");
+    expect(
+      superbotTalkBlock({
+        connected: true,
+        canOperate: true,
+        canRead: true,
+        serverRealtime: decodedConfig.environment.capabilities.voiceRealtime === true,
+        serverLiveKit: decodedConfig.environment.capabilities.liveKitVoiceRuntime === true,
+        modelAvailable: true,
+        hasDedicatedThread: owner.superbotThread !== null,
+        nativeLiveKit: true,
+        liveVerified: true,
+      }),
+    ).toBeNull();
   });
 });
 

@@ -49,3 +49,6 @@ node_modules/
 
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/
+
+# Private beUI Pro Mobile source, theme, and local adapter
+/apps/mobile/components/beui-pro/

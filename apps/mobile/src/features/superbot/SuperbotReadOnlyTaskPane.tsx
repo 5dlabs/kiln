@@ -1,5 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import {
+  summarizeWatchedThreadProgress,
+  type WatchedThreadPhase,
+} from "@t3tools/client-runtime/voice-conversation";
 import type { ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useMemo } from "react";
@@ -15,10 +19,6 @@ import {
   type SuperbotDialogueMode,
   type SuperbotDialogueSourceMessage,
 } from "./superbotDialogue.logic";
-import {
-  summarizeWatchedThreadProgress,
-  type WatchedThreadPhase,
-} from "./superbotWorkspace.logic";
 
 function phaseTextClass(phase: WatchedThreadPhase): string {
   switch (phase) {

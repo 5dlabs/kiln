@@ -50,7 +50,7 @@ function getPreferredLocales(): string[] {
   try {
     languages = ReactNative.Settings.get("AppleLanguages");
   } catch {
-    // Some dev clients cannot read native settings.
+    languages = undefined;
   }
   const preferred = Array.isArray(languages)
     ? languages.filter(
@@ -80,12 +80,25 @@ function getNativeErrorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
-function warnNativeFailure(error: unknown, fallbackCode: string) {
-  const code = getNativeErrorCode(error);
-  console.warn(
-    "[voice-input] iOS speech error",
-    code === "AppleTranscription" ? code : fallbackCode,
-  );
+function getNativeErrorMessage(error: unknown): string | undefined {
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (error instanceof Error) {
+    const trimmed = error.message.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    const trimmed = error.message.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
 }
 
 export async function getLocalVoiceTranscriber(): Promise<VoiceTranscriber | null> {
@@ -179,7 +192,11 @@ async function prepareLocale(locale: string, signal: AbortSignal): Promise<strin
       });
     }
 
-    warnNativeFailure(error, "preparation-failed");
+    console.warn("[voice-input] iOS speech prepare failed", {
+      locale,
+      code: getNativeErrorCode(error),
+      detail: getNativeErrorMessage(error),
+    });
     throw wrapError(
       "preparation-failed",
       "Voice transcription could not prepare this language.",
@@ -218,7 +235,20 @@ async function transcribeVoiceRecording(
       .trim();
   } catch (error) {
     throwIfVoiceTranscriptionAborted(signal);
-    if (!isVoiceTranscriptionError(error)) warnNativeFailure(error, "transcription-failed");
-    throw wrapError("transcription-failed", "Voice transcription failed.", error);
+    if (isVoiceTranscriptionError(error)) {
+      throw error;
+    }
+    const detail = getNativeErrorMessage(error);
+    console.warn("[voice-input] iOS speech transcription failed", {
+      locale,
+      uri,
+      code: getNativeErrorCode(error),
+      detail,
+    });
+    throw wrapError(
+      "transcription-failed",
+      detail ? `Voice transcription failed: ${detail}` : "Voice transcription failed.",
+      error,
+    );
   }
 }

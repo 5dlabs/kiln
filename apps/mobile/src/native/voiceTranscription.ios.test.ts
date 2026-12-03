@@ -264,33 +264,28 @@ describe("getLocalVoiceTranscriber", () => {
     expect(mocks.transcribe).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["empty recording", new ArrayBuffer(0), null, "No audio was captured. Try recording again."],
-    [
-      "native error",
-      audio,
-      { code: "file:///private/voice.m4a", message: "private transcript" },
-      "Voice transcription failed.",
-    ],
-  ] as const)(
-    "handles %s without including recording details in diagnostics",
-    async (_name, buffer, nativeError, message) => {
-      using warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      mocks.readAudio.mockResolvedValue(buffer);
-      if (nativeError) mocks.transcribe.mockRejectedValue(nativeError);
+  it("preserves native string rejection messages from iOS transcription", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.transcribe.mockRejectedValue("Invalid audio data");
 
-      await expect(transcribeOnce()).resolves.toMatchObject({
-        code: "transcription-failed",
-        message,
-      });
-      if (nativeError) {
-        expect(warn.mock.calls).toEqual([
-          ["[voice-input] iOS speech error", "transcription-failed"],
-        ]);
-      } else {
-        expect(mocks.transcribe).not.toHaveBeenCalled();
-        expect(warn).not.toHaveBeenCalled();
-      }
-    },
-  );
+    const error = await transcribeOnce();
+    expect(error).toBeInstanceOf(VoiceTranscriptionError);
+    expect(error).toMatchObject({
+      code: "transcription-failed",
+      message: "Voice transcription failed: Invalid audio data",
+    });
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
+  it("rejects empty audio recordings before invoking native transcription", async () => {
+    mocks.readAudio.mockResolvedValue(new ArrayBuffer(0));
+
+    const error = await transcribeOnce();
+    expect(error).toBeInstanceOf(VoiceTranscriptionError);
+    expect(error).toMatchObject({
+      code: "transcription-failed",
+      message: "No audio was captured. Try recording again.",
+    });
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+  });
 });

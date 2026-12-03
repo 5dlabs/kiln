@@ -4,6 +4,20 @@ const { pathToFileURL } = require("node:url");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
 const extraThemes = require("./generated-uniwind-theme-names.json");
+const privateVoiceMode =
+  process.env.APP_VARIANT === "development" &&
+  process.env.EXPO_PUBLIC_ENABLE_PRIVATE_BEUI_VOICE_MODE === "1";
+const privateVoiceModeRoot = path.join(__dirname, "components", "beui-pro");
+const cssEntryFile = privateVoiceMode ? "./components/beui-pro/global.private.css" : "./global.css";
+const appEntry = path.join(__dirname, "src", "App.tsx");
+const voiceModeVendor = path.join(
+  __dirname,
+  "src",
+  "features",
+  "superbot",
+  "talk",
+  "voiceModeVendor.ts",
+);
 
 /** @type {import("expo/metro-config").MetroConfig} */
 const config = getDefaultConfig(__dirname);
@@ -20,8 +34,23 @@ const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-str
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
+const defaultResolveRequest = config.resolver.resolveRequest;
 config.resolver = {
   ...config.resolver,
+  resolveRequest(context, moduleName, platform) {
+    if (privateVoiceMode) {
+      if (moduleName === "../global.css" && context.originModulePath === appEntry) {
+        return { type: "sourceFile", filePath: path.resolve(__dirname, cssEntryFile) };
+      }
+      if (moduleName === "./voiceModeAdapter" && context.originModulePath === voiceModeVendor) {
+        return {
+          type: "sourceFile",
+          filePath: path.join(privateVoiceModeRoot, "voice-mode-adapter.tsx"),
+        };
+      }
+    }
+    return (defaultResolveRequest ?? context.resolveRequest)(context, moduleName, platform);
+  },
   blockList: [
     ...(Array.isArray(config.resolver?.blockList)
       ? config.resolver.blockList
@@ -113,7 +142,7 @@ async function prepareStreamScripts() {
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
   () =>
     withUniwindConfig(config, {
-      cssEntryFile: "./global.css",
+      cssEntryFile,
       extraThemes,
       polyfills: { rem: 14 },
     }),

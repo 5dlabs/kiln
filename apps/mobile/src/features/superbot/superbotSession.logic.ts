@@ -115,7 +115,12 @@ export function deriveSuperbotHarnessModelOptions(
   if (!providers || providers.length === 0) return [];
   const options: SuperbotHarnessModelOption[] = [];
   for (const provider of providers) {
-    if (!provider.enabled || provider.status === "disabled" || provider.models.length === 0) {
+    if (
+      !provider.enabled ||
+      provider.status === "disabled" ||
+      !Array.isArray(provider.models) ||
+      provider.models.length === 0
+    ) {
       continue;
     }
     const providerLabel = providerDisplayLabel(provider);
@@ -164,7 +169,9 @@ export function formatSuperbotModelLabel(
 ): string {
   const provider = providers?.find((candidate) => candidate.instanceId === selection.instanceId);
   const providerLabel = provider ? providerDisplayLabel(provider) : selection.instanceId;
-  const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+  const model = Array.isArray(provider?.models)
+    ? provider.models.find((candidate) => candidate.slug === selection.model)
+    : undefined;
   const modelLabel = model ? (model.shortName ?? model.name) : selection.model;
   return `${providerLabel} · ${modelLabel}`;
 }

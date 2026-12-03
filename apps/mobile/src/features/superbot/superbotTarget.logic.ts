@@ -7,6 +7,7 @@ import {
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
 
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 
 type TargetThread = Pick<EnvironmentThreadShell, "archivedAt" | "updatedAt">;
@@ -21,12 +22,13 @@ export function superbotTargets<T extends TargetThread>(threads: ReadonlyArray<T
 /** Why text cannot be sent to the target right now, or null when it can. */
 export function superbotSendBlock(input: {
   readonly text: string;
+  readonly hasAttachments?: boolean;
   readonly connection: EnvironmentConnectionPresentation;
   readonly canOperate: boolean;
 }): string | null {
   if (!input.canOperate) return "This device cannot start turns on that environment.";
   if (input.connection.phase !== "connected") return "The environment is not connected.";
-  if (input.text.trim().length === 0) return "Type a message.";
+  if (input.text.trim().length === 0 && !input.hasAttachments) return "Type a message.";
   return null;
 }
 
@@ -37,6 +39,7 @@ export function superbotSendBlock(input: {
 export function superbotQueuedMessage(input: {
   readonly thread: Pick<EnvironmentThreadShell, "environmentId" | "id">;
   readonly text: string;
+  readonly attachments?: ReadonlyArray<DraftComposerAttachment> | undefined;
   readonly context?: OrchestrationMessageContext | undefined;
   readonly modelSelection?: ModelSelection | undefined;
   readonly messageId: string;
@@ -51,7 +54,7 @@ export function superbotQueuedMessage(input: {
     text: input.text.trim(),
     ...(input.context ? { context: input.context } : {}),
     ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-    attachments: [],
+    attachments: input.attachments ? [...input.attachments] : [],
     dispatchMode: "auto",
     createdAt: input.createdAt,
   };

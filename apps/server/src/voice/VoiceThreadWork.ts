@@ -2,6 +2,7 @@ import {
   CommandId,
   MessageId,
   type ModelSelection,
+  type OrchestrationMessageContext,
   type ProjectId,
   type RunId,
   type ThreadId,
@@ -54,6 +55,7 @@ export function bindVoiceThreadWork(
       text: string,
       modelSelection?: ModelSelection,
       mode: "auto" | "immediate" = "auto",
+      context?: OrchestrationMessageContext,
     ) {
       const receipt = yield* threads.sendToThread({
         projectId,
@@ -61,6 +63,7 @@ export function bindVoiceThreadWork(
         commandId: CommandId.make(operationKey(operationId)),
         messageId: operationMessageId(operationId),
         text: `${VOICE_UTTERANCE_PREFIX}${text}`,
+        ...(context === undefined ? {} : { context }),
         attachments: [],
         ...(modelSelection === undefined ? {} : { modelSelection }),
         createdBy: "user",

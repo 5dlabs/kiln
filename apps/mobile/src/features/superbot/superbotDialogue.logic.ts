@@ -1,4 +1,4 @@
-import { formatRelativeTimeCompact } from "./superbotWorkspace.logic";
+import { formatRelativeTimeCompact } from "@t3tools/client-runtime/voice-conversation";
 import type { OrchestrationV2ConversationMessage, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 

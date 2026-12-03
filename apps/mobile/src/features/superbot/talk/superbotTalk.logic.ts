@@ -43,6 +43,32 @@ export interface SuperbotTalkPresentation {
   readonly accessibilityLabel: string;
 }
 
+export function superbotTalkStatusLabel(
+  state: SuperbotTalkState,
+  options?: {
+    readonly micMuted?: boolean;
+    readonly speakerMuted?: boolean;
+  },
+): string {
+  switch (state.phase) {
+    case "stopped":
+      return "Talk off";
+    case "connecting":
+      return "Connecting…";
+    case "reconnecting":
+      return "Reconnecting…";
+    case "listening":
+      if (options?.micMuted && options?.speakerMuted) return "Mic & speaker muted";
+      if (options?.micMuted) return "Mic muted";
+      return "Listening";
+    case "speaking":
+      if (options?.speakerMuted) return "Speaking · Muted";
+      return "Speaking";
+    case "error":
+      return "Connection issue";
+  }
+}
+
 export function superbotTalkPresentation(
   state: SuperbotTalkState,
   target: string,

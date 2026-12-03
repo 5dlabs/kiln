@@ -76,7 +76,7 @@ describe("superbot drafts", () => {
     expect(store.draft(superbotDraftKey(B))).toBe("hello B");
   });
 
-  it("attaches Option B watched-thread context when watching a different T3 thread", async () => {
+  it("keeps the old supervised composer context bound to a different selected T3 thread", async () => {
     const store = createSuperbotDraftStore();
     store.setDraft(superbotDraftKey(A), "pause that");
     const sent: QueuedThreadMessage[] = [];

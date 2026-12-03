@@ -18,6 +18,15 @@ export function liveKitTalkAvailable(): boolean {
   return Boolean(NativeModules.LivekitReactNativeModule && NativeModules.WebRTCModule);
 }
 
+export interface MobileLiveKitRoomInput extends RealtimeLiveKitRoomInput {
+  readonly onReplySpeaking?: (speaking: boolean) => void;
+}
+
+export interface MobileLiveKitRoomConnection extends RealtimeLiveKitRoomConnection {
+  /** Independently mutes or unmutes playback of the remote reply track without affecting barge-in fencing or mic capture. */
+  readonly setSpeakerMuted?: (muted: boolean) => void;
+}
+
 let globalsRegistered = false;
 
 /**
@@ -25,9 +34,9 @@ let globalsRegistered = false;
  * track and plays only the server's named reply track. `onConnected` means both are in place.
  */
 export async function connectLiveKitTalkRoom(
-  input: RealtimeLiveKitRoomInput,
+  input: MobileLiveKitRoomInput,
   signal: AbortSignal,
-): Promise<RealtimeLiveKitRoomConnection> {
+): Promise<MobileLiveKitRoomConnection> {
   const { AudioSession, registerGlobals } = await import("@livekit/react-native");
   const { Room, RoomEvent, Track, createLocalAudioTrack } = await import("livekit-client");
   if (signal.aborted) throw new Error("The voice room closed while joining.");
@@ -42,6 +51,7 @@ export async function connectLiveKitTalkRoom(
   let audioSessionToken: ReturnType<typeof acquireAudioSession> | null = null;
   let micOpening: Promise<unknown> | null = null;
   let outputFenced = false;
+  let speakerMuted = false;
   let audioPlayingReported = false;
   let audioCheckTimer: ReturnType<typeof setInterval> | null = null;
   let checkingAudio = false;
@@ -49,6 +59,7 @@ export async function connectLiveKitTalkRoom(
     readonly mediaStreamTrack: { enabled: boolean };
     readonly getRTCStatsReport?: () => Promise<Map<string, Record<string, unknown>> | undefined>;
   } | null = null;
+  let replySpeaking = false;
   let microphone: Awaited<ReturnType<typeof createLocalAudioTrack>> | null = null;
 
   const stopAudioCheck = () => {
@@ -59,15 +70,17 @@ export async function connectLiveKitTalkRoom(
     checkingAudio = false;
   };
 
+  const isOutputAudible = () => !outputFenced && !speakerMuted;
+
   const startAudioCheck = () => {
-    if (!input.onAudioPlaying || closed || outputFenced || audioPlayingReported || !replyTrack)
+    if (!input.onAudioPlaying || closed || !isOutputAudible() || audioPlayingReported || !replyTrack)
       return;
     if (audioCheckTimer !== null) return;
     audioCheckTimer = setInterval(() => {
       if (
         !input.onAudioPlaying ||
         closed ||
-        outputFenced ||
+        !isOutputAudible() ||
         audioPlayingReported ||
         !replyTrack ||
         checkingAudio
@@ -79,7 +92,7 @@ export async function connectLiveKitTalkRoom(
       void replyTrack
         .getRTCStatsReport()
         .then((stats) => {
-          if (closed || outputFenced || audioPlayingReported || !stats) return;
+          if (closed || !isOutputAudible() || audioPlayingReported || !stats) return;
           for (const stat of stats.values()) {
             if (
               stat.type === "inbound-rtp" &&
@@ -102,13 +115,24 @@ export async function connectLiveKitTalkRoom(
     }, 500);
   };
 
+  const setReplySpeaking = (speaking: boolean) => {
+    if (replySpeaking === speaking) return;
+    replySpeaking = speaking;
+    input.onReplySpeaking?.(speaking);
+  };
+
   const applyOutputFence = () => {
+    const audible = isOutputAudible();
     for (const participant of room.remoteParticipants.values())
       for (const publication of participant.audioTrackPublications.values())
         if (publication.trackName === input.outputTrack && publication.track)
-          publication.track.mediaStreamTrack.enabled = !outputFenced;
-    if (outputFenced) stopAudioCheck();
-    else startAudioCheck();
+          publication.track.mediaStreamTrack.enabled = audible;
+    if (!audible) {
+      if (outputFenced) setReplySpeaking(false);
+      stopAudioCheck();
+    } else {
+      startAudioCheck();
+    }
   };
 
   const disconnect = () => {
@@ -142,10 +166,28 @@ export async function connectLiveKitTalkRoom(
   room.on(RoomEvent.TrackUnsubscribed, (track) => {
     if (track === replyTrack) {
       replyTrack = null;
+      setReplySpeaking(false);
       audioPlayingReported = false;
       stopAudioCheck();
     }
   });
+  if (input.onReplySpeaking) {
+    room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
+      setReplySpeaking(
+        !closed &&
+          !outputFenced &&
+          replyTrack !== null &&
+          speakers.some(
+            (speaker) =>
+              speaker !== room.localParticipant &&
+              [...speaker.audioTrackPublications.values()].some(
+                (publication) =>
+                  publication.trackName === input.outputTrack && publication.track === replyTrack,
+              ),
+          ),
+      );
+    });
+  }
   room.on(RoomEvent.Reconnecting, () => input.onReconnecting?.());
   room.on(RoomEvent.Reconnected, () => input.onReconnected?.());
   room.on(RoomEvent.Disconnected, () => {
@@ -199,6 +241,10 @@ export async function connectLiveKitTalkRoom(
     unfenceOutput: () => {
       outputFenced = false;
       audioPlayingReported = false;
+      applyOutputFence();
+    },
+    setSpeakerMuted: (muted) => {
+      speakerMuted = muted;
       applyOutputFence();
     },
     setMicMuted: async (muted) => {
