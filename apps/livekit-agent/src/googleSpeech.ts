@@ -1,7 +1,13 @@
 import * as NodeCrypto from "node:crypto";
 import { TextToSpeechClient } from "@google-cloud/text-to-speech";
 import { GoogleGenAI, Modality, type LiveServerMessage } from "@google/genai";
-import { stt, tts, type AudioBuffer, type APIConnectOptions } from "@livekit/agents";
+import {
+  APIConnectionError,
+  stt,
+  tts,
+  type AudioBuffer,
+  type APIConnectOptions,
+} from "@livekit/agents";
 import { AudioFrame } from "@livekit/rtc-node";
 import { isValidGeminiLiveApiKey } from "@t3tools/contracts";
 import { registerRedactedSecret } from "./diagnostics.ts";
@@ -11,6 +17,7 @@ export const CHIRP_VOICE = "en-US-Chirp3-HD-Charon";
 const INPUT_RATE = 16000;
 const OUTPUT_RATE = 24000;
 const NO_RETRY = { maxRetry: 0, retryIntervalMs: 0, timeoutMs: 15_000 };
+const STT_STREAM_RETRY = { maxRetry: 5, retryIntervalMs: 250, timeoutMs: 15_000 };
 
 export function validateGeminiSpeechKey(raw: string | undefined): string {
   const geminiKey = raw?.trim() ?? "";
@@ -138,10 +145,25 @@ export async function streamTranscription(
         if (!signal.aborted) throw new Error("Gemini transcription stream closed.");
       }),
     ]);
-    if (invalidOutput) throw new Error("Unexpected transcription output.");
-  } catch {
-    if (!signal.aborted) throw new Error("Gemini transcription stream failed.");
+    if (invalidOutput) {
+      throw new APIConnectionError({
+        message: "Gemini transcription stream failed.",
+        options: { retryable: false },
+      });
+    }
+  } catch (error) {
+    if (!signal.aborted) {
+      if (error instanceof APIConnectionError) throw error;
+      throw new APIConnectionError({
+        message: "Gemini transcription stream failed.",
+        options: { retryable: !invalidOutput },
+      });
+    }
   } finally {
+    if (speaking && !signal.aborted) {
+      output({ type: stt.SpeechEventType.END_OF_SPEECH });
+      speaking = false;
+    }
     closing = true;
     signal.removeEventListener("abort", close);
     socket.close();
@@ -173,7 +195,7 @@ class GeminiSpeechStream extends stt.SpeechStream {
   override label = "google.transcribe-live.stream";
   private readonly open: OpenTranscription;
   constructor(owner: GeminiTranscribeSTT, open: OpenTranscription) {
-    super(owner, INPUT_RATE, NO_RETRY);
+    super(owner, INPUT_RATE, STT_STREAM_RETRY);
     this.open = open;
   }
   protected override async run() {
@@ -357,7 +379,10 @@ export function createGeminiTranscription(geminiKey: string) {
         callbacks,
       })
       .catch(() => {
-        throw new Error("Gemini transcription connection failed.");
+        throw new APIConnectionError({
+          message: "Gemini transcription connection failed.",
+          options: { retryable: true },
+        });
       }),
   );
 }

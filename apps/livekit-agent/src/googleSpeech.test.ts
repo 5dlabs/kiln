@@ -1,4 +1,5 @@
 import { initializeLogger, llm, stt, tts } from "@livekit/agents";
+import { AudioFrame } from "@livekit/rtc-node";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { FixtureT3ThreadClient } from "./t3Client.ts";
 import { T3ThreadLLM } from "./t3Llm.ts";
@@ -6,6 +7,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   CHIRP_VOICE,
   ChirpTTS,
+  GeminiTranscribeSTT,
   geminiSpeechKey,
   googleSpeechCredentials,
   streamChirp,
@@ -59,6 +61,60 @@ it("accepts only input transcripts and disconnects when the transcription socket
   ]);
   expect(observed.mock.calls[2]?.[0].alternatives[0].text).toBe("hello T3");
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("reconnects GeminiTranscribeSTT transparently after a transient WebSocket close instead of terminating the session", async () => {
+  initializeLogger({ pretty: false, level: "error" });
+  let attempts = 0;
+  const secondOpened = Promise.withResolvers<void>();
+  const open: OpenTranscription = async (handlers) => {
+    attempts += 1;
+    if (attempts === 1) {
+      queueMicrotask(() => handlers.onclose());
+      return { sendRealtimeInput: vi.fn(), close: vi.fn() };
+    }
+    secondOpened.resolve();
+    return {
+      sendRealtimeInput(request) {
+        if (request.audio) {
+          handlers.onmessage({
+            serverContent: { inputTranscription: { text: "PulsePoll recovered" } },
+          });
+        }
+      },
+      close: vi.fn(),
+    };
+  };
+
+  const sttInstance = new GeminiTranscribeSTT(open);
+  const unrecoverableErrors: unknown[] = [];
+  sttInstance.on("error", (event) => {
+    if (!event.recoverable) unrecoverableErrors.push(event);
+  });
+
+  const stream = sttInstance.stream();
+  const transcripts: string[] = [];
+  const reader = (async () => {
+    for await (const event of stream) {
+      if (event.type === stt.SpeechEventType.FINAL_TRANSCRIPT) {
+        transcripts.push(event.alternatives?.[0]?.text ?? "");
+        break;
+      }
+    }
+  })();
+
+  await secondOpened.promise;
+  const frame = new AudioFrame(new Int16Array(1600), 16000, 1, 1600);
+  // Push two frames: the first drains any exited send loop from attempt 1, the second reaches attempt 2.
+  stream.pushFrame(frame);
+  stream.pushFrame(frame);
+  stream.endInput();
+  await reader;
+  await stream.close();
+
+  expect(attempts).toBeGreaterThanOrEqual(2);
+  expect(unrecoverableErrors).toEqual([]);
+  expect(transcripts).toEqual(["PulsePoll recovered"]);
 });
 
 it("writes exact chunks to one Chirp stream and drops frames arriving after interruption", async () => {
