@@ -2748,7 +2748,11 @@ it.live(
               getThreadShell: (id) =>
                 Effect.succeed(
                   id === durableSuperThread
-                    ? ({ ...(shell(id) as object), title: "Superbot", modelSelection: model } as never)
+                    ? ({
+                        ...(shell(id) as object),
+                        title: "Superbot",
+                        modelSelection: model,
+                      } as never)
                     : null,
                 ),
               sendToThread: (input) =>
@@ -3010,7 +3014,11 @@ it.live(
               getThreadShell: (id) =>
                 Effect.succeed(
                   id === durableSuperThread
-                    ? ({ ...(shell(id) as object), title: "Superbot", modelSelection: model } as never)
+                    ? ({
+                        ...(shell(id) as object),
+                        title: "Superbot",
+                        modelSelection: model,
+                      } as never)
                     : id === regularTaskThread
                       ? ({
                           ...(shell(id) as object),
@@ -3395,12 +3403,10 @@ it.live(
         );
         expect(pairedSession).toBeDefined();
         const pairedTicket = Redacted.value(
-          (
-            yield* auth.issueWebSocketTicket(
-              { sessionId: pairedSession!.sessionId },
-              { use: "media" },
-            )
-          ).ticket,
+          (yield* auth.issueWebSocketTicket(
+            { sessionId: pairedSession!.sessionId },
+            { use: "media" },
+          )).ticket,
         );
         expect(
           yield* Effect.promise(() =>
@@ -3423,8 +3429,10 @@ it.live(
           label: "Paired iPhone via T3 Connect",
         });
         const cloudTicket = Redacted.value(
-          (yield* auth.issueWebSocketTicket({ sessionId: cloudSession.sessionId }, { use: "media" }))
-            .ticket,
+          (yield* auth.issueWebSocketTicket(
+            { sessionId: cloudSession.sessionId },
+            { use: "media" },
+          )).ticket,
         );
         expect(
           yield* Effect.promise(() =>
@@ -3446,12 +3454,10 @@ it.live(
           label: "Read-only session",
         });
         const readOnlyTicket = Redacted.value(
-          (
-            yield* auth.issueWebSocketTicket(
-              { sessionId: readOnlySession.sessionId },
-              { use: "media" },
-            )
-          ).ticket,
+          (yield* auth.issueWebSocketTicket(
+            { sessionId: readOnlySession.sessionId },
+            { use: "media" },
+          )).ticket,
         );
         expect(
           yield* Effect.promise(() =>
@@ -4248,15 +4254,13 @@ it.live(
           ).toBe(401);
 
           // 5. Negative: cross-environment ticket fails with 401 before upgrade.
-          const wrongEnvTicket = (
-            yield* sessions.issueWebSocketToken(ownerSession.sessionId, {
-              ttl: EnvironmentAuth.NAMED_TALK_TICKET_TTL,
-              audience: "voice-named-talk",
-              proofKeyThumbprint: ownerKey.thumbprint,
-              environmentId: EnvironmentId.make(`${localEnvironmentId}-other`),
-              singleUse: true,
-            })
-          ).token;
+          const wrongEnvTicket = (yield* sessions.issueWebSocketToken(ownerSession.sessionId, {
+            ttl: EnvironmentAuth.NAMED_TALK_TICKET_TTL,
+            audience: "voice-named-talk",
+            proofKeyThumbprint: ownerKey.thumbprint,
+            environmentId: EnvironmentId.make(`${localEnvironmentId}-other`),
+            singleUse: true,
+          })).token;
           const wrongEnvProof = ownerKey.sign({
             method: "GET",
             url: socketUrl,
@@ -4341,8 +4345,10 @@ it.live(
             label: "Paired guest phone",
           });
           const guestTicket = Redacted.value(
-            (yield* auth.issueWebSocketTicket({ sessionId: pairedGuest.sessionId }, { use: "media" }))
-              .ticket,
+            (yield* auth.issueWebSocketTicket(
+              { sessionId: pairedGuest.sessionId },
+              { use: "media" },
+            )).ticket,
           );
           expect(
             yield* Effect.promise(() =>
@@ -4491,12 +4497,10 @@ it.live(
           );
           const desktopVerified = yield* sessions.verify(desktopExchanged.access_token);
           const desktopTicket = Redacted.value(
-            (
-              yield* auth.issueWebSocketTicket(
-                { sessionId: desktopVerified.sessionId },
-                { use: "media" },
-              )
-            ).ticket,
+            (yield* auth.issueWebSocketTicket(
+              { sessionId: desktopVerified.sessionId },
+              { use: "media" },
+            )).ticket,
           );
           const desktopResult = yield* Effect.promise(() =>
             upgradeAndStartNamedTalkOverRawSocket({
@@ -4601,7 +4605,9 @@ it.live(
             tailscaleServeEnabled: false,
           } satisfies ServerConfig["Service"];
         }),
-      ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-paired-talk-e2e-" })));
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-paired-talk-e2e-" })),
+      );
 
       const sharedStorage = Layer.mergeAll(
         ManagedPolicy.layerTest(),
@@ -4855,12 +4861,10 @@ it.live(
 
           // 5. Negative: generic media ticket over the same attested HTTPS proxy fails closed (403).
           const genericMediaTicket = Redacted.value(
-            (
-              yield* auth.issueWebSocketTicket(
-                { sessionId: pairedNarrow.sessionId },
-                { use: "media" },
-              )
-            ).ticket,
+            (yield* auth.issueWebSocketTicket(
+              { sessionId: pairedNarrow.sessionId },
+              { use: "media" },
+            )).ticket,
           );
           expect(
             yield* Effect.promise(() =>
@@ -4900,9 +4904,8 @@ it.live(
           // 8. Negative: revoking the grant AFTER mint fails closed on upgrade (403).
           const mintedBeforeGrantRevoke = yield* mintTicketFor(pairedNarrow.token, phoneKey);
           expect(mintedBeforeGrantRevoke.status).toBe(200);
-          const revokeGrantTicket = (
-            JSON.parse(mintedBeforeGrantRevoke.body) as { ticket: string }
-          ).ticket;
+          const revokeGrantTicket = (JSON.parse(mintedBeforeGrantRevoke.body) as { ticket: string })
+            .ticket;
           yield* writeGrant(pairedNarrow.sessionId, { revokedAt: DateTime.formatIso(now) });
           expect(
             yield* Effect.promise(() =>
@@ -4940,12 +4943,10 @@ it.live(
           );
           const desktopVerified = yield* sessions.verify(desktopExchanged.access_token);
           const desktopTicket = Redacted.value(
-            (
-              yield* auth.issueWebSocketTicket(
-                { sessionId: desktopVerified.sessionId },
-                { use: "media" },
-              )
-            ).ticket,
+            (yield* auth.issueWebSocketTicket(
+              { sessionId: desktopVerified.sessionId },
+              { use: "media" },
+            )).ticket,
           );
           const desktopResult = yield* Effect.promise(() =>
             upgradeAndStartNamedTalkOverRawSocket({
@@ -5142,6 +5143,123 @@ it.live(
     }).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer))),
 );
 
+it.live(
+  "treats active supervised worker threads as busy so Named Talk defers idle timeout while spawned work is running",
+  () =>
+    Effect.gen(function* () {
+      const primary = ThreadId.make("thread-superbot-busy-check");
+      const environmentId = EnvironmentId.make("env-busy-check");
+      const model = { provider: "codex" as const, model: "gpt-5.4-mini" };
+      let workerActiveRunId: RunId | null = RunId.make("run-worker-1");
+      let capturedIsBusy: (() => Promise<boolean> | boolean) | undefined;
 
+      const serverSettings = yield* ServerSettings.ServerSettingsService.pipe(
+        Effect.provide(
+          ServerSettings.ServerSettingsService.layerTest({
+            liveKitVoice: {
+              enabled: true,
+              projectUrl: "wss://busy-check.livekit.cloud",
+              apiKey: "livekit-test-key",
+              apiSecret: "livekit-test-secret",
+              geminiApiKey: "AIzaSyTestBusyCheckKey0123456789abcdef",
+              geminiVoice: "Puck",
+            },
+          }),
+        ),
+      );
+      const routes = voiceRealtimeRouteLayer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.effect(
+              ServerConfig,
+              Effect.map(ServerConfig, (config) => ({
+                ...config,
+                mode: "desktop" as const,
+                host: "127.0.0.1",
+                devUrl: new URL("http://127.0.0.1:5173"),
+                tailscaleServeEnabled: false,
+              })),
+            ).pipe(Layer.provide(ServerConfig.layerTest("/tmp", "/tmp"))),
+            Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
+            Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+              authenticateWebSocketUpgrade: () =>
+                Effect.succeed({
+                  sessionId: AuthSessionId.make("named-busy-check-session"),
+                  subject: "fixture",
+                  method: "browser-session-cookie",
+                  scopes: AuthStandardClientScopes,
+                }),
+            }),
+            Layer.mock(SecretResolver.SecretResolver)({}),
+            Layer.succeed(ServerSettings.ServerSettingsService, serverSettings),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("Unexpected ElevenLabs call")),
+            ),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) =>
+                Effect.succeed({ ...(shell(id) as object), modelSelection: model } as never),
+              getProjectThreadRecords: () =>
+                Effect.succeed({ runs: [{ status: "completed" }] } as never),
+              getShellSnapshot: () =>
+                Effect.succeed({
+                  schemaVersion: 1,
+                  snapshotSequence: 1,
+                  threads: [{ id: ThreadId.make("worker-1"), activeRunId: workerActiveRunId }],
+                  archivedThreads: [],
+                } as never),
+            }),
+            Layer.succeed(LiveKitVoiceBridgeOpener, () =>
+              Promise.reject(new Error("Unexpected legacy bridge fallback")),
+            ),
+            Layer.succeed(NamedTalkOpener, async (input) => {
+              capturedIsBusy = input.isBusy;
+              return {
+                stop: async () => undefined,
+                interrupt: () => undefined,
+                setVoice: () => undefined,
+                speechMode: "gemini-live" as const,
+                inputTrack: "voice-input",
+                outputTrack: "voice-output",
+                token: "livekit-token-busy-check",
+              };
+            }),
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: {
+                  T3_DEV_NAMED_TALK_SOCKET_DIR: "/tmp/t3-busy-check-unused",
+                  T3_DEV_NAMED_TALK_WORKER_KEY: "0123456789abcdef0123456789abcdef",
+                  T3_DEV_NAMED_TALK_SPEECH_MODE: "gemini-live",
+                },
+              }),
+            ),
+          ),
+        ),
+      );
 
+      yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
+      const { port } = (yield* HttpServer.HttpServer).address as NetAddress.InetAddress;
+      const wsUrl = `ws://127.0.0.1:${port}${VOICE_REALTIME_PATH}`;
 
+      const live = connection(wsUrl);
+      yield* Effect.promise(() => live.opened);
+      yield* Effect.ensuring(
+        Effect.gen(function* () {
+          live.send({ type: "start", threadId: primary, attemptId: "attempt-busy-check" });
+          expect(yield* Effect.promise(() => live.next())).toMatchObject({
+            type: "room-ready",
+            namedAgent: true,
+          });
+          expect(capturedIsBusy).toBeDefined();
+          expect(yield* Effect.promise(() => Promise.resolve(capturedIsBusy!()))).toBe(true);
+
+          workerActiveRunId = null;
+          expect(yield* Effect.promise(() => Promise.resolve(capturedIsBusy!()))).toBe(false);
+        }),
+        Effect.promise(async () => {
+          live.send({ type: "stop" });
+          await live.closed;
+        }),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeHttpServer.layerTest, NodeServices.layer))),
+);

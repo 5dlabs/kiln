@@ -774,15 +774,29 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                         run(Effect.map(Clock.currentTimeMillis, (now) => now / 1000)),
                       isBusy: () =>
                         run(
-                          threads.getProjectThreadRecords(selected.target, ["runs"]).pipe(
-                            Effect.map((records) =>
-                              records.runs.some(
-                                (threadRun) =>
-                                  !ThreadManagement.isTerminalRunStatus(threadRun.status),
-                              ),
-                            ),
-                            Effect.orElseSucceed(() => false),
-                          ),
+                          Effect.gen(function* () {
+                            const targetBusy = yield* threads
+                              .getProjectThreadRecords(selected.target, ["runs"])
+                              .pipe(
+                                Effect.map((records) =>
+                                  records.runs.some(
+                                    (threadRun) =>
+                                      !ThreadManagement.isTerminalRunStatus(threadRun.status),
+                                  ),
+                                ),
+                                Effect.orElseSucceed(() => false),
+                              );
+                            if (targetBusy) return true;
+                            if (typeof threads.getShellSnapshot !== "function") return false;
+                            return yield* threads
+                              .getShellSnapshot({ location: "active", unsettledOnly: true })
+                              .pipe(
+                                Effect.map((snapshot) =>
+                                  snapshot.threads.some((thread) => thread.activeRunId !== null),
+                                ),
+                                Effect.orElseSucceed(() => false),
+                              );
+                          }),
                         ),
                       onAcknowledgment: () => {
                         void run(send({ type: "provider-event", event: { type: "t3.named-ack" } }));
