@@ -2305,17 +2305,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Effect.void;
 
         const nativeLogging = options.nativeLogging?.(input.threadId);
-        const promptInactivityTimeoutMillis =
-          flavor.promptInactivityTimeout === undefined
-            ? undefined
-            : Duration.toMillis(flavor.promptInactivityTimeout);
+        const promptInactivityTimeoutMillis = Duration.toMillis(
+          flavor.promptInactivityTimeout ?? "15 minutes",
+        );
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
-            if (promptInactivityTimeoutMillis === undefined) return;
             if (
               notification !== undefined &&
               !ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)
@@ -2404,14 +2402,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             clientInfo: { name: "t3-code", version: "0.0.0" },
             onTermination: (error) =>
               Effect.sync(() => agentRequests.clear()).pipe(Effect.andThen(onTermination(error))),
-            ...(promptInactivityTimeoutMillis === undefined
-              ? {}
-              : {
-                  onIncomingRequest: (requestId: string) =>
-                    Effect.sync(() => {
-                      agentRequests.add(requestId);
-                    }),
-                }),
+            onIncomingRequest: (requestId: string) =>
+              Effect.sync(() => {
+                agentRequests.add(requestId);
+              }),
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
                 const entry = current.get(requestId);
@@ -7915,7 +7909,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 "failed",
                 makeProviderFailure({
                   class: "provider_error",
-                  message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
+                  code: "t3_provider_stall",
+                  message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and reset its connection.`,
                 }),
               );
               return "retired" as const;
@@ -8407,13 +8402,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = { dispatched: context.promptDispatched };
             context.promptSentAt = yield* Clock.currentTimeMillis;
-            if (promptInactivityTimeoutMillis !== undefined) {
-              context.inactivityWatchdog = yield* watchPromptInactivity(
-                context,
-                promptGeneration,
-                promptInactivityTimeoutMillis,
-              ).pipe(Effect.forkIn(sessionScope));
-            }
+            context.inactivityWatchdog = yield* watchPromptInactivity(
+              context,
+              promptGeneration,
+              promptInactivityTimeoutMillis,
+            ).pipe(Effect.forkIn(sessionScope));
             const compactSession = isCompactionMessage(turnInput.message)
               ? flavor.compactSession
               : undefined;

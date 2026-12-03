@@ -1,3 +1,4 @@
+import { markStalledProviderTransportRetry } from "../RestartBackgroundNote.ts";
 import { pipe } from "effect/Function";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
@@ -6836,11 +6837,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 failure: {
                   nativeMessage: state.nativeMessage,
                   nativeCode: state.nativeCode,
-                  failure: {
-                    ...state.failure,
-                    retryable: false,
-                    ...(codexErrorHttpStatus(errorInfo) === 429 ? { class: "usage_limit" } : {}),
-                  },
+                  failure: markStalledProviderTransportRetry(
+                    {
+                      ...state.failure,
+                      ...(codexErrorHttpStatus(errorInfo) === 429 ? { class: "usage_limit" } : {}),
+                    },
+                    codexErrorHttpStatus(errorInfo),
+                  ),
                 },
               },
             });

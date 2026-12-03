@@ -22,7 +22,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as ServerSettings from "../serverSettings.ts";
 import { restartContinuationRun, continueRestartedRun } from "./RestartContinuation.ts";
-import { continuationStartRetryDelayMs } from "./RestartBackgroundNote.ts";
+import {
+  providerInactivityRetryEffect,
+  markStalledProviderTransportRetry,
+  continuationStartRetryDelayMs,
+} from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -194,6 +198,140 @@ it("does not continue settled root runs with restart-cancelled background work",
         ),
       );
 });
+
+it("marks only confirmed temporary transport retries, not auth or quota failures", () => {
+  const transport = {
+    class: "transport_error" as const,
+    message: "Disconnected",
+    code: "http503",
+    retryable: true,
+  };
+  assert.equal(markStalledProviderTransportRetry(transport).code, "t3_provider_stall");
+  const taggedDisconnect = { ...transport, code: "responseStreamDisconnected" };
+  assert.equal(markStalledProviderTransportRetry(taggedDisconnect, 503).code, "t3_provider_stall");
+  assert.equal(
+    markStalledProviderTransportRetry(taggedDisconnect, 401).code,
+    "responseStreamDisconnected",
+  );
+  assert.equal(
+    markStalledProviderTransportRetry(taggedDisconnect, 403).code,
+    "responseStreamDisconnected",
+  );
+  assert.equal(
+    markStalledProviderTransportRetry(taggedDisconnect, 429).code,
+    "responseStreamDisconnected",
+  );
+  assert.equal(
+    markStalledProviderTransportRetry({ ...transport, code: "http401" }).code,
+    "http401",
+  );
+  assert.equal(
+    markStalledProviderTransportRetry({ ...transport, class: "usage_limit", code: "http429" }).code,
+    "http429",
+  );
+  assert.equal(
+    markStalledProviderTransportRetry({ ...transport, class: "permission_error" }).code,
+    "http503",
+  );
+});
+
+it("enqueues the exact provider stall failure for five minutes later, at most once per turn", () => {
+  const run = { id: runId, threadId };
+  const failure = { code: "t3_provider_stall" };
+  const effects = providerInactivityRetryEffect(run, failure, now);
+  assert.lengthOf(effects, 1);
+  assert.equal(effects[0]?.threadId, threadId);
+  assert.equal(DateTime.formatIso(effects[0]!.availableAt!), "2026-10-03T12:05:00.000Z");
+  assert.deepEqual(effects[0]?.request, {
+    type: "provider-runtime.continue",
+    sourceRunId: runId,
+    reason: "t3_provider_stall",
+  });
+  assert.deepEqual(providerInactivityRetryEffect(run, { code: "oom_kill" }, now), []);
+  assert.deepEqual(
+    providerInactivityRetryEffect(
+      { ...run, restartContinuationOfRunId: RunId.make("run:original") },
+      failure,
+      now,
+    ),
+    [],
+  );
+});
+
+it.effect("continues a silent provider turn once, unless stopped or superseded", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const source = {
+      ...base.runs[0]!,
+      rootNodeId: NodeId.make("node:root"),
+      status: "failed" as const,
+    };
+    const error = {
+      type: "error",
+      status: "failed",
+      runId: runId,
+      nodeId: source.rootNodeId,
+      updatedAt: now,
+      failure: { code: "t3_provider_stall" },
+    } as unknown as OrchestrationV2ThreadProjection["turnItems"][number];
+    const projection = {
+      ...base,
+      runs: [source],
+      turnItems: [error],
+      providerTurns: [{ ...base.providerTurns[0]!, status: "failed" as const }],
+    };
+    const attempts: Array<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = [];
+    const replay = (records: OrchestrationV2ThreadProjection) =>
+      continueRestartedRun({
+        threadId,
+        sourceRunId: runId,
+        reason: "t3_provider_stall",
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadRecords: () => Effect.succeed(records),
+              recoverDelegatedTask: () => Effect.void,
+              dispatch: (command) => {
+                if (command.type === "message.dispatch") attempts.push(command);
+                return Effect.succeed({} as never);
+              },
+            }),
+            ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          ),
+        ),
+      );
+
+    yield* replay({ ...projection, turnItems: [] });
+    yield* replay({
+      ...projection,
+      runs: [
+        source,
+        { ...source, id: RunId.make("run:new-message"), ordinal: 2, status: "queued" },
+      ],
+    });
+    yield* replay({
+      ...projection,
+      runs: [{ ...source, restartContinuationOfRunId: RunId.make("run:earlier") }],
+    });
+    yield* replay({
+      ...projection,
+      turnItems: [
+        ...projection.turnItems,
+        {
+          type: "run_interrupt_request",
+          runId,
+        } as OrchestrationV2ThreadProjection["turnItems"][number],
+      ],
+    });
+    assert.lengthOf(attempts, 0);
+    yield* replay(projection);
+    assert.lengthOf(attempts, 1);
+    assert.equal(attempts[0]?.threadId, threadId);
+    assert.equal(attempts[0]?.restartContinuationOfRunId, runId);
+    assert.include(attempts[0]?.text ?? "", "confirm it did not take effect");
+  }),
+);
 
 it.effect.each(["completed", "waiting", "cancelled"] as const)(
   "wakes a %s run whose awaited monitor the restart cancelled, with the note as its prompt",

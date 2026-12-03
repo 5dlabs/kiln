@@ -1,13 +1,18 @@
+import { CommandId } from "@t3tools/contracts";
 import type {
   NodeId,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderTurn,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2RestartCancelledBackgroundWork,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+
+import * as DateTime from "effect/DateTime";
+import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -247,6 +252,81 @@ export function continuationStartRetryDelayMs(
   )
     failedStarts += 1;
   return CONTINUATION_START_RETRY_DELAYS_MS[failedStarts - 1];
+}
+
+/**
+ * The common watchdog has proved a stall, but only a known transient transport
+ * retry is safe to promote to a same-thread continuation. Keep other causes intact.
+ */
+export function markStalledProviderTransportRetry(
+  failure: OrchestrationV2ProviderFailure,
+  httpStatus: number | null = null,
+): OrchestrationV2ProviderFailure {
+  const code = failure.code ?? "";
+  const knownTransportCode =
+    /^http[-_ ]?(?:408|425|500|502|503|504)$/iu.test(code) ||
+    /^(?:responseStreamDisconnected|responseStreamConnectionFailed|ECONNRESET|ETIMEDOUT|EPIPE)$/iu.test(
+      code,
+    );
+  const temporaryStatus =
+    httpStatus === null || [408, 425, 500, 502, 503, 504].includes(httpStatus);
+  return {
+    ...failure,
+    ...(failure.class === "transport_error" &&
+    failure.retryable === true &&
+    knownTransportCode &&
+    temporaryStatus
+      ? { code: "t3_provider_stall" }
+      : {}),
+    retryable: false,
+  };
+}
+
+/** Persist the recovery alongside finalization; this is not an in-memory timer. */
+export function providerInactivityRetryEffect(
+  run: Pick<OrchestrationV2Run, "id" | "threadId" | "restartContinuationOfRunId">,
+  failure: Pick<OrchestrationV2ProviderFailure, "code">,
+  finishedAt: DateTime.Utc,
+): PendingOrchestrationEffectV2[] {
+  if (failure.code !== "t3_provider_stall" || run.restartContinuationOfRunId !== undefined)
+    return [];
+  return [
+    {
+      id: `effect:restart-continuation:${run.id}`,
+      commandId: CommandId.make(`command:provider-inactivity-retry:${run.id}`),
+      threadId: run.threadId,
+      availableAt: DateTime.add(finishedAt, { minutes: 5 }),
+      request: {
+        type: "provider-runtime.continue",
+        sourceRunId: run.id,
+        reason: "t3_provider_stall",
+      },
+    },
+  ];
+}
+
+export function isCurrentProviderInactivityRetry(
+  source: OrchestrationV2Run,
+  projection: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+  },
+): boolean {
+  return (
+    source.status === "failed" &&
+    source.restartContinuationOfRunId === undefined &&
+    latestRootProviderFailure(source, projection.turnItems)?.code === "t3_provider_stall" &&
+    !projection.runs.some(
+      (run) =>
+        run.id !== source.id &&
+        (run.ordinal > source.ordinal ||
+          run.status === "preparing" ||
+          run.status === "queued" ||
+          run.status === "starting" ||
+          run.status === "running" ||
+          run.status === "waiting"),
+    )
+  );
 }
 
 export function isRestartContinuationSource(

@@ -128,6 +128,7 @@ import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
+  isCurrentProviderInactivityRetry,
   delegatedTaskResultRun,
   isRestartContinuationSource,
   runOutcome,
@@ -3018,6 +3019,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     const run = projection.runs.find((candidate) => candidate.id === runId);
     if (run === undefined) return;
+    if (run.restartContinuationOfRunId !== undefined) {
+      const previous = yield* effectOutbox.get(
+        `effect:restart-continuation:${run.restartContinuationOfRunId}`,
+      );
+      if (
+        Option.exists(
+          previous,
+          ({ request }) =>
+            request.type === "provider-runtime.continue" && request.reason === "t3_provider_stall",
+        )
+      )
+        return;
+    }
     const delayMs = continuationStartRetryDelayMs(run, projection);
     if (delayMs === undefined) return;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
@@ -6453,12 +6467,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.restartContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
+      const continuation = yield* effectOutbox
+        .get(`effect:restart-continuation:${command.restartContinuationOfRunId}`)
+        .pipe(mapDispatchError(command));
+      const isInactivityRetry = Option.exists(
+        continuation,
+        ({ request }) =>
+          request.type === "provider-runtime.continue" && request.reason === "t3_provider_stall",
+      );
+      const continuationAllowed =
+        source === undefined
+          ? false
+          : isInactivityRetry
+            ? isCurrentProviderInactivityRetry(source, {
+                runs: projection.runs,
+                turnItems: (yield* projectionStore
+                  .getThreadRecords(command.threadId, ["turnItems"], {
+                    turnItemTypes: ["error"],
+                    turnItemRunIds: [source.id],
+                  })
+                  .pipe(mapDispatchError(command))).turnItems,
+              }) &&
+              projection.thread.settledOverride !== "settled" &&
+              (projection.thread.snoozedUntil == null ||
+                !DateTime.isGreaterThan(projection.thread.snoozedUntil, yield* DateTime.now)) &&
+              !projection.runtimeRequests.some((request) => request.status === "pending")
+            : isRestartContinuationSource(source, projection.providerTurns) ||
+              continuationFailedBeforePrompt(source, projection.providerTurns);
       if (
         !source ||
-        !(
-          isRestartContinuationSource(source, projection.providerTurns) ||
-          continuationFailedBeforePrompt(source, projection.providerTurns)
-        ) ||
+        !continuationAllowed ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.providerInstanceId !== source.providerInstanceId ||
@@ -12131,8 +12169,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A resumed queue can have a lower ordinal than a pending continuation source.
       // Stop must reach those sources even when interrupting the resumed run succeeds.
       if (
-        (run.status === "cancelled" ||
-          (run.status === "failed" && run.restartContinuationOfRunId !== undefined)) &&
+        (run.status === "cancelled" || run.status === "failed") &&
         (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(input.command)))
       ) {
         yield* markStoppedRun({ ...input, thread, run });

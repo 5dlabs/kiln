@@ -1,0 +1,426 @@
+--- a/packages/provider-acp/src/server/adapter.ts
++++ b/packages/provider-acp/src/server/adapter.ts
+@@ -7915,7 +7915,11 @@
+                 "failed",
+                 makeProviderFailure({
+                   class: "provider_error",
+-                  message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
++                  ...(driver === "antigravity" ? { code: "antigravity_prompt_inactivity" } : {}),
++                  message:
++                    driver === "antigravity"
++                      ? `Antigravity sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and reset its connection.`
++                      : `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
+                 }),
+               );
+               return "retired" as const;
+--- a/apps/server/src/orchestration-v2/EffectOutbox.ts
++++ b/apps/server/src/orchestration-v2/EffectOutbox.ts
+@@ -35,6 +35,7 @@
+   Schema.Struct({
+     type: Schema.Literal("provider-runtime.continue"),
+     sourceRunId: RunId,
++    reason: Schema.optional(Schema.Literal("antigravity_prompt_inactivity")),
+   }),
+   Schema.Struct({
+     type: Schema.Literal("provider-session.detach"),
+--- a/apps/server/src/orchestration-v2/EffectWorker.ts
++++ b/apps/server/src/orchestration-v2/EffectWorker.ts
+@@ -103,7 +103,11 @@
+         switch (effect.request.type) {
+           case "provider-runtime.continue": {
+             const sourceRunId = effect.request.sourceRunId;
+-            return continueRestartedRun({ threadId: effect.threadId, sourceRunId }).pipe(
++            return continueRestartedRun({
++              threadId: effect.threadId,
++              sourceRunId,
++              reason: effect.request.reason,
++            }).pipe(
+               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+               Effect.provideService(ServerSettings.ServerSettingsService, settings),
+               Effect.tapError(() =>
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -128,6 +128,7 @@
+   cancelledBeforeStart,
+   continuationFailedBeforePrompt,
+   continuationStartRetryDelayMs,
++  isCurrentAntigravityInactivityRetry,
+   delegatedTaskResultRun,
+   isRestartContinuationSource,
+   runOutcome,
+@@ -3018,6 +3019,20 @@
+     );
+     const run = projection.runs.find((candidate) => candidate.id === runId);
+     if (run === undefined) return;
++    if (run.restartContinuationOfRunId !== undefined) {
++      const previous = yield* effectOutbox.get(
++        `effect:restart-continuation:${run.restartContinuationOfRunId}`,
++      );
++      if (
++        Option.exists(
++          previous,
++          ({ request }) =>
++            request.type === "provider-runtime.continue" &&
++            request.reason === "antigravity_prompt_inactivity",
++        )
++      )
++        return;
++    }
+     const delayMs = continuationStartRetryDelayMs(run, projection);
+     if (delayMs === undefined) return;
+     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
+@@ -6453,12 +6468,37 @@
+ 
+     if (command.restartContinuationOfRunId !== undefined) {
+       const source = projection.runs.find((run) => run.id === command.restartContinuationOfRunId);
++      const continuation = yield* effectOutbox
++        .get(`effect:restart-continuation:${command.restartContinuationOfRunId}`)
++        .pipe(mapDispatchError(command));
++      const isInactivityRetry = Option.exists(
++        continuation,
++        ({ request }) =>
++          request.type === "provider-runtime.continue" &&
++          request.reason === "antigravity_prompt_inactivity",
++      );
++      const continuationAllowed =
++        source === undefined
++          ? false
++          : isInactivityRetry
++            ? isCurrentAntigravityInactivityRetry(source, {
++                runs: projection.runs,
++                turnItems: (yield* projectionStore
++                  .getThreadRecords(command.threadId, ["turnItems"], {
++                    turnItemTypes: ["error"],
++                    turnItemRunIds: [source.id],
++                  })
++                  .pipe(mapDispatchError(command))).turnItems,
++              }) &&
++              projection.thread.settledOverride !== "settled" &&
++              (projection.thread.snoozedUntil == null ||
++                !DateTime.isGreaterThan(projection.thread.snoozedUntil, yield* DateTime.now)) &&
++              !projection.runtimeRequests.some((request) => request.status === "pending")
++            : isRestartContinuationSource(source, projection.providerTurns) ||
++              continuationFailedBeforePrompt(source, projection.providerTurns);
+       if (
+         !source ||
+-        !(
+-          isRestartContinuationSource(source, projection.providerTurns) ||
+-          continuationFailedBeforePrompt(source, projection.providerTurns)
+-        ) ||
++        !continuationAllowed ||
+         projection.thread.archivedAt !== null ||
+         projection.thread.deletedAt !== null ||
+         projection.thread.providerInstanceId !== source.providerInstanceId ||
+@@ -12131,8 +12171,7 @@
+       // A resumed queue can have a lower ordinal than a pending continuation source.
+       // Stop must reach those sources even when interrupting the resumed run succeeds.
+       if (
+-        (run.status === "cancelled" ||
+-          (run.status === "failed" && run.restartContinuationOfRunId !== undefined)) &&
++        (run.status === "cancelled" || run.status === "failed") &&
+         (yield* awaitsRestartContinuation(run).pipe(mapDispatchError(input.command)))
+       ) {
+         yield* markStoppedRun({ ...input, thread, run });
+--- a/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
++++ b/apps/server/src/orchestration-v2/RestartBackgroundNote.ts
+@@ -1,13 +1,18 @@
++import { CommandId, isOrchestrationV2WorkActive } from "@t3tools/contracts";
+ import type {
+   NodeId,
+   OrchestrationV2PendingBackgroundTask,
+   OrchestrationV2ProviderTurn,
++  OrchestrationV2ProviderFailure,
+   OrchestrationV2RestartCancelledBackgroundWork,
+   OrchestrationV2Run,
+   OrchestrationV2RunAttempt,
+   OrchestrationV2TurnItem,
+ } from "@t3tools/contracts";
+ import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
++
++import * as DateTime from "effect/DateTime";
++import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+ 
+ type Work = OrchestrationV2RestartCancelledBackgroundWork;
+ type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
+@@ -136,6 +141,7 @@
+ 
+ type ProviderTurnState = Pick<
+   OrchestrationV2ProviderTurn,
++  OrchestrationV2ProviderFailure,
+   "runAttemptId" | "providerThreadId" | "status"
+ >;
+ 
+@@ -249,6 +255,54 @@
+   return CONTINUATION_START_RETRY_DELAYS_MS[failedStarts - 1];
+ }
+ 
++/** Persist the recovery alongside finalization; this is not an in-memory timer. */
++export function antigravityInactivityRetryEffect(
++  run: Pick<OrchestrationV2Run, "id" | "threadId" | "restartContinuationOfRunId">,
++  driver: string,
++  failure: Pick<OrchestrationV2ProviderFailure, "code">,
++  finishedAt: DateTime.Utc,
++): PendingOrchestrationEffectV2[] {
++  if (
++    driver !== "antigravity" ||
++    failure.code !== "antigravity_prompt_inactivity" ||
++    run.restartContinuationOfRunId !== undefined
++  )
++    return [];
++  return [
++    {
++      id: `effect:restart-continuation:${run.id}`,
++      commandId: CommandId.make(`command:antigravity-inactivity-retry:${run.id}`),
++      threadId: run.threadId,
++      availableAt: DateTime.add(finishedAt, { minutes: 5 }),
++      request: {
++        type: "provider-runtime.continue",
++        sourceRunId: run.id,
++        reason: "antigravity_prompt_inactivity",
++      },
++    },
++  ];
++}
++
++export function isCurrentAntigravityInactivityRetry(
++  source: OrchestrationV2Run,
++  projection: {
++    readonly runs: ReadonlyArray<OrchestrationV2Run>;
++    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
++  },
++): boolean {
++  return (
++    source.status === "failed" &&
++    source.restartContinuationOfRunId === undefined &&
++    latestRootProviderFailure(source, projection.turnItems)?.code ===
++      "antigravity_prompt_inactivity" &&
++    !projection.runs.some(
++      (run) =>
++        run.id !== source.id &&
++        (run.ordinal > source.ordinal || isOrchestrationV2WorkActive(run.status)),
++    )
++  );
++}
++
+ export function isRestartContinuationSource(
+   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
+   providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "status">>,
+--- a/apps/server/src/orchestration-v2/RestartContinuation.ts
++++ b/apps/server/src/orchestration-v2/RestartContinuation.ts
+@@ -22,6 +22,7 @@
+   cancelledTurnItemWork,
+   continuationFailedBeforePrompt,
+   isAwaitedWork,
++  isCurrentAntigravityInactivityRetry,
+   isRestartContinuationSource,
+   cancelledBeforeStart,
+   isRestartNoteSource,
+@@ -183,7 +184,12 @@
+ }
+ 
+ export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
+-  function* (input: { readonly threadId: ThreadId; readonly sourceRunId: RunId }) {
++  function* (input: {
++    readonly threadId: ThreadId;
++    readonly sourceRunId: RunId;
++    readonly reason?: "antigravity_prompt_inactivity" | undefined;
++  }) {
++    const isInactivityRetry = input.reason === "antigravity_prompt_inactivity";
+     const settings = yield* ServerSettings.ServerSettingsService;
+     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+     if (!enabled) return;
+@@ -192,7 +198,10 @@
+     const projection = yield* threads.getThreadRecords(
+       input.threadId,
+       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
+-      { messageIds: [messageId], turnItemTypes: ["secret_request"] },
++      {
++        messageIds: [messageId],
++        turnItemTypes: isInactivityRetry ? ["secret_request", "error"] : ["secret_request"],
++      },
+     );
+     if (
+       !resolveProjectSettings(enabled, projection.thread.projectId).settings
+@@ -203,15 +212,15 @@
+     const source = projection.runs.find((run) => run.id === input.sourceRunId);
+     if (
+       !source ||
+-      !(
+-        isRestartContinuationSource(source, projection.providerTurns) ||
+-        continuationFailedBeforePrompt(source, projection.providerTurns)
+-      ) ||
++      !(isInactivityRetry
++        ? isCurrentAntigravityInactivityRetry(source, projection)
++        : isRestartContinuationSource(source, projection.providerTurns) ||
++          continuationFailedBeforePrompt(source, projection.providerTurns)) ||
+       restartContinuationBlocked(
+         projection,
+         source,
+         yield* DateTime.now,
+-        isRestartNoteSource(source, projection.providerTurns),
++        isInactivityRetry || isRestartNoteSource(source, projection.providerTurns),
+       )
+     )
+       return;
+@@ -317,7 +326,9 @@
+           outcome: "updated",
+           summary: note.settled
+             ? "T3 Code restarted and stopped background work"
+-            : "T3 Code restarted and resumed this turn",
++            : isInactivityRetry
++              ? "T3 Code retried this turn after Antigravity stopped responding"
++              : "T3 Code restarted and resumed this turn",
+           detail: text,
+         },
+         attachments: [],
+--- a/apps/server/src/orchestration-v2/RestartContinuation.test.ts
++++ b/apps/server/src/orchestration-v2/RestartContinuation.test.ts
+@@ -22,7 +22,10 @@
+ import * as Layer from "effect/Layer";
+ import * as ServerSettings from "../serverSettings.ts";
+ import { restartContinuationRun, continueRestartedRun } from "./RestartContinuation.ts";
+-import { continuationStartRetryDelayMs } from "./RestartBackgroundNote.ts";
++import {
++  antigravityInactivityRetryEffect,
++  continuationStartRetryDelayMs,
++} from "./RestartBackgroundNote.ts";
+ import * as ThreadManagementService from "./ThreadManagementService.ts";
+ import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+@@ -194,6 +197,109 @@
+         ),
+       );
+ });
++
++it("enqueues the exact Antigravity silence failure for five minutes later, at most once per turn", () => {
++  const run = { id: runId, threadId };
++  const failure = { code: "antigravity_prompt_inactivity" };
++  const effects = antigravityInactivityRetryEffect(run, "antigravity", failure, now);
++  assert.lengthOf(effects, 1);
++  assert.equal(effects[0]?.threadId, threadId);
++  assert.equal(DateTime.formatIso(effects[0]!.availableAt!), "2026-10-03T12:05:00.000Z");
++  assert.deepEqual(effects[0]?.request, {
++    type: "provider-runtime.continue",
++    sourceRunId: runId,
++    reason: "antigravity_prompt_inactivity",
++  });
++  assert.deepEqual(antigravityInactivityRetryEffect(run, "opencode", failure, now), []);
++  assert.deepEqual(
++    antigravityInactivityRetryEffect(run, "antigravity", { code: "oom_kill" }, now),
++    [],
++  );
++  assert.deepEqual(
++    antigravityInactivityRetryEffect(
++      { ...run, restartContinuationOfRunId: RunId.make("run:original") },
++      "antigravity",
++      failure,
++      now,
++    ),
++    [],
++  );
++});
++
++it.effect("continues a silent Antigravity turn once, unless stopped or superseded", () =>
++  Effect.gen(function* () {
++    const base = makeProjection();
++    const source = {
++      ...base.runs[0]!,
++      rootNodeId: NodeId.make("node:root"),
++      status: "failed" as const,
++    };
++    const error = {
++      type: "error",
++      status: "failed",
++      runId: runId,
++      nodeId: source.rootNodeId,
++      updatedAt: now,
++      failure: { code: "antigravity_prompt_inactivity" },
++    } as unknown as OrchestrationV2ThreadProjection["turnItems"][number];
++    const projection = {
++      ...base,
++      runs: [source],
++      turnItems: [error],
++      providerTurns: [{ ...base.providerTurns[0]!, status: "failed" as const }],
++    };
++    const attempts: Array<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = [];
++    const replay = (records: OrchestrationV2ThreadProjection) =>
++      continueRestartedRun({
++        threadId,
++        sourceRunId: runId,
++        reason: "antigravity_prompt_inactivity",
++      }).pipe(
++        Effect.provide(
++          Layer.merge(
++            Layer.mock(ThreadManagementService.ThreadManagementService)({
++              getThreadRecords: () => Effect.succeed(records),
++              recoverDelegatedTask: () => Effect.void,
++              dispatch: (command) => {
++                if (command.type === "message.dispatch") attempts.push(command);
++                return Effect.succeed({} as never);
++              },
++            }),
++            ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
++          ),
++        ),
++      );
++
++    yield* replay({ ...projection, turnItems: [] });
++    yield* replay({
++      ...projection,
++      runs: [
++        source,
++        { ...source, id: RunId.make("run:new-message"), ordinal: 2, status: "queued" },
++      ],
++    });
++    yield* replay({
++      ...projection,
++      runs: [{ ...source, restartContinuationOfRunId: RunId.make("run:earlier") }],
++    });
++    yield* replay({
++      ...projection,
++      turnItems: [
++        ...projection.turnItems,
++        {
++          type: "run_interrupt_request",
++          runId,
++        } as OrchestrationV2ThreadProjection["turnItems"][number],
++      ],
++    });
++    assert.lengthOf(attempts, 0);
++    yield* replay(projection);
++    assert.lengthOf(attempts, 1);
++    assert.equal(attempts[0]?.threadId, threadId);
++    assert.equal(attempts[0]?.restartContinuationOfRunId, runId);
++    assert.include(attempts[0]?.text ?? "", "confirm it did not take effect");
++  }),
++);
+ 
+ it.effect.each(["completed", "waiting", "cancelled"] as const)(
+   "wakes a %s run whose awaited monitor the restart cancelled, with the note as its prompt",
+--- a/apps/server/src/orchestration-v2/RunExecutionService.ts
++++ b/apps/server/src/orchestration-v2/RunExecutionService.ts
+@@ -82,6 +82,8 @@
+   readonly id: TurnItemId;
+   readonly runId: OrchestrationV2Run["id"];
+ }
++
++import { antigravityInactivityRetryEffect } from "./RestartBackgroundNote.ts";
+ 
+ type ProviderTerminalEvent = Extract<
+   ProviderAdapter.ProviderAdapterV2Event,
+@@ -774,7 +776,14 @@
+                     },
+                   },
+                 ]
+-              : [],
++              : input.terminal.status === "failed"
++                ? antigravityInactivityRetryEffect(
++                    input.run,
++                    input.terminal.driver,
++                    input.terminal.failure,
++                    completedAt,
++                  )
++                : [],
+           events: [
+             ...cascadedSubagentEvents,
+             ...(input.abandonedProviderTurn === undefined

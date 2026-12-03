@@ -83,6 +83,8 @@ export interface InheritedBackgroundTurnItemRoute {
   readonly runId: OrchestrationV2Run["id"];
 }
 
+import { providerInactivityRetryEffect } from "./RestartBackgroundNote.ts";
+
 type ProviderTerminalEvent = Extract<
   ProviderAdapter.ProviderAdapterV2Event,
   { readonly type: "turn.terminal" }
@@ -774,7 +776,9 @@ export const layer: Layer.Layer<
                     },
                   },
                 ]
-              : [],
+              : input.terminal.status === "failed"
+                ? providerInactivityRetryEffect(input.run, input.terminal.failure, completedAt)
+                : [],
           events: [
             ...cascadedSubagentEvents,
             ...(input.abandonedProviderTurn === undefined

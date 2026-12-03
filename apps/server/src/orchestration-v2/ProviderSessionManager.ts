@@ -1,3 +1,4 @@
+import { markStalledProviderTransportRetry } from "./RestartBackgroundNote.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -2472,7 +2473,7 @@ export const layerWithOptions = (
               runOrdinal: event.runOrdinal,
               failureItemOrdinal: stalled.ordinal,
               status: "failed",
-              failure: { ...stalled.failure, retryable: false },
+              failure: markStalledProviderTransportRetry(stalled.failure),
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
               threadDisposition: event.threadDisposition,
