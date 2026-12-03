@@ -33,7 +33,10 @@ import {
   describeAntigravitySubagentLaunches,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  repairAntigravityStaleTaskSteps,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravitySubagentOutput,
@@ -155,6 +158,10 @@ export function makeAntigravityAcpAdapterFlavor(
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      const repairBeforeResume = (sessionId: string | undefined) =>
+        profileDirectory === undefined || sessionId === undefined
+          ? Effect.void
+          : repairAntigravityStaleTaskSteps(profileDirectory, sessionId).pipe(Effect.asVoid);
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -178,6 +185,14 @@ export function makeAntigravityAcpAdapterFlavor(
               }),
             ),
           ),
+        loadSession: (sessionId, activationOptions) =>
+          repairBeforeResume(sessionId).pipe(
+            Effect.andThen(runtime.loadSession(sessionId, activationOptions)),
+          ),
+        resumeSession: (sessionId, activationOptions) =>
+          repairBeforeResume(sessionId).pipe(
+            Effect.andThen(runtime.resumeSession(sessionId, activationOptions)),
+          ),
         prompt: (payload, promptOptions) =>
           Effect.sync(reads.reset).pipe(Effect.andThen(runtime.prompt(payload, promptOptions))),
         handleSessionUpdate: (handler) => {
@@ -187,13 +202,10 @@ export function makeAntigravityAcpAdapterFlavor(
           );
         },
         start: () =>
-          runtime
-            .start()
-            .pipe(
-              Effect.tap(
-                (started) => options.onSessionStarted?.(started, input.cwd) ?? Effect.void,
-              ),
-            ),
+          repairBeforeResume(input.resumeSessionId).pipe(
+            Effect.andThen(runtime.start()),
+            Effect.tap((started) => options.onSessionStarted?.(started, input.cwd) ?? Effect.void),
+          ),
       } satisfies typeof runtime;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),

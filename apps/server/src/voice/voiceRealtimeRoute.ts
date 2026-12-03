@@ -772,6 +772,18 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                       signal,
                       nowSeconds: () =>
                         run(Effect.map(Clock.currentTimeMillis, (now) => now / 1000)),
+                      isBusy: () =>
+                        run(
+                          threads.getProjectThreadRecords(selected.target, ["runs"]).pipe(
+                            Effect.map((records) =>
+                              records.runs.some(
+                                (threadRun) =>
+                                  !ThreadManagement.isTerminalRunStatus(threadRun.status),
+                              ),
+                            ),
+                            Effect.orElseSucceed(() => false),
+                          ),
+                        ),
                       onAcknowledgment: () => {
                         void run(send({ type: "provider-event", event: { type: "t3.named-ack" } }));
                       },

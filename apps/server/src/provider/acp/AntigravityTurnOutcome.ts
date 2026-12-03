@@ -15,6 +15,12 @@ import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityPro
 
 // CORTEX_STEP_TYPE_ERROR_MESSAGE in the native trajectory.
 const ERROR_STEP_TYPE = 17;
+// Stale RUNNING/WAITING async tasks make resumed sessions hang in STATE_WAITING_FOR_TASKS.
+// Exclude CHECKPOINT (23): canceling a checkpoint breaks context summarization.
+const STALE_TASK_STEP_TYPES = [21, 132] as const; // RUN_COMMAND, SCHEDULE
+const STALE_TASK_STEP_STATUSES = [2, 6] as const; // RUNNING, WAITING
+const CANCELED_STEP_STATUS = 7; // CORTEX_STEP_STATUS_CANCELED
+const STEP_STATUS_PROTO_FIELD = 4;
 // The harness error text leads the payload; a Go stack trace follows it.
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 // The Go harness's rendering of a Google API error, as the agent's api_errors.py reads it.
@@ -214,3 +220,158 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     return turnFailure(result.stopReason, step, yield* DateTime.now);
   });
 });
+
+function patchStepStatusPayload(
+  payload: Uint8Array,
+  expectedStatus: number,
+  nextStatus: number,
+): Uint8Array {
+  let offset = 0;
+  while (offset < payload.length) {
+    let tag = 0;
+    let shift = 0;
+    while (offset < payload.length) {
+      const byte = payload[offset++]!;
+      tag |= (byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) break;
+      shift += 7;
+      if (shift > 35) return payload;
+    }
+    const field = tag >>> 3;
+    const wire = tag & 7;
+    if (wire === 0) {
+      const valueStart = offset;
+      let value = 0;
+      shift = 0;
+      while (offset < payload.length) {
+        const byte = payload[offset++]!;
+        value |= (byte & 0x7f) << shift;
+        if ((byte & 0x80) === 0) break;
+        shift += 7;
+        if (shift > 63) return payload;
+      }
+      if (
+        field === STEP_STATUS_PROTO_FIELD &&
+        value === expectedStatus &&
+        offset - valueStart === 1 &&
+        nextStatus >= 0 &&
+        nextStatus < 128
+      ) {
+        const patched = payload.slice();
+        patched[valueStart] = nextStatus;
+        return patched;
+      }
+    } else if (wire === 1) {
+      offset += 8;
+    } else if (wire === 2) {
+      let length = 0;
+      shift = 0;
+      while (offset < payload.length) {
+        const byte = payload[offset++]!;
+        length |= (byte & 0x7f) << shift;
+        if ((byte & 0x80) === 0) break;
+        shift += 7;
+        if (shift > 35) return payload;
+      }
+      offset += length;
+    } else if (wire === 5) {
+      offset += 4;
+    } else {
+      return payload;
+    }
+  }
+  return payload;
+}
+
+/**
+ * Marks orphaned RUNNING/WAITING background task steps (run_command, schedule) as CANCELED
+ * before a cold Antigravity ACP resume/load. Without this, localharness_external transitions
+ * to STATE_WAITING_FOR_TASKS after every subsequent reply and never settles `session/prompt`.
+ */
+export const repairAntigravityStaleTaskSteps = Effect.fn("AntigravityTurnOutcome.repairStaleTasks")(
+  function* (profileDirectory: string, sessionId: string): Effect.fn.Return<number> {
+    if (!NATIVE_SESSION_ID.test(sessionId)) return 0;
+    const segments = [...conversationSegments, `${sessionId}.db`];
+    const target = yield* Effect.tryPromise({
+      try: async () => {
+        const root = await antigravityProfileRoot(profileDirectory);
+        if (root === undefined) return undefined;
+        return await antigravityManagedPath(root, segments, "file");
+      },
+      catch: sessionLogError,
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (target === undefined) return 0;
+
+    const repairedCount = yield* Effect.try({
+      try: () => {
+        const database = new NodeSqlite.DatabaseSync(target.path);
+        try {
+          database.exec("PRAGMA busy_timeout = 100");
+          const columns = database.prepare("PRAGMA table_info(steps)").all() as Array<{
+            readonly name?: unknown;
+          }>;
+          const columnNames = new Set(
+            columns.map((column) => (typeof column.name === "string" ? column.name : "")),
+          );
+          if (
+            !columnNames.has("idx") ||
+            !columnNames.has("step_type") ||
+            !columnNames.has("status") ||
+            !columnNames.has("step_payload")
+          ) {
+            return 0;
+          }
+          const staleRows = database
+            .prepare(
+              `SELECT idx, status, step_payload
+               FROM steps
+               WHERE status IN (${STALE_TASK_STEP_STATUSES.join(", ")})
+                 AND step_type IN (${STALE_TASK_STEP_TYPES.join(", ")})`,
+            )
+            .all() as Array<{
+            readonly idx: number;
+            readonly status: number;
+            readonly step_payload: Uint8Array | null;
+          }>;
+          if (staleRows.length === 0) return 0;
+          database.exec("BEGIN IMMEDIATE");
+          try {
+            const update = database.prepare(
+              "UPDATE steps SET status = ?, step_payload = ? WHERE idx = ?",
+            );
+            for (const row of staleRows) {
+              const payload =
+                row.step_payload instanceof Uint8Array
+                  ? patchStepStatusPayload(row.step_payload, row.status, CANCELED_STEP_STATUS)
+                  : row.step_payload;
+              update.run(CANCELED_STEP_STATUS, payload, row.idx);
+            }
+            database.exec("COMMIT");
+            return staleRows.length;
+          } catch (cause) {
+            database.exec("ROLLBACK");
+            throw cause;
+          }
+        } finally {
+          database.close();
+        }
+      },
+      catch: sessionLogError,
+    }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not repair stale Antigravity task steps before resume.", {
+          sessionId,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => 0),
+    );
+    if (repairedCount > 0) {
+      yield* Effect.logInfo("Repaired stale Antigravity task steps before session resume.", {
+        sessionId,
+        repairedCount,
+      });
+    }
+    return repairedCount;
+  },
+);

@@ -45,10 +45,7 @@ import {
   PAIRED_NAMED_TALK_SUBJECT,
   parseNamedTalkSpeechMode,
 } from "./NamedLiveKitTalk.ts";
-import {
-  bindNamedTalkThreadWork,
-  NAMED_TALK_TURN_TIMEOUT_MS,
-} from "./NamedTalkThreadWork.ts";
+import { bindNamedTalkThreadWork, NAMED_TALK_TURN_TIMEOUT_MS } from "./NamedTalkThreadWork.ts";
 
 describe("NamedLiveKitTalk runtime dependency and config regression", () => {
   it("resolves livekit-server-sdk and its @bufbuild/protobuf runtime dependency from apps/server", async () => {
@@ -895,12 +892,15 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
       },
     }));
 
-    const openSession = (options: {
-      submit?: Parameters<typeof open>[0]["submit"];
-      ended?: () => void;
-      idleTimeoutMs?: number;
-      maxLifetimeMs?: number;
-    } = {}) =>
+    const openSession = (
+      options: {
+        submit?: Parameters<typeof open>[0]["submit"];
+        ended?: () => void;
+        idleTimeoutMs?: number;
+        maxLifetimeMs?: number;
+        isBusy?: () => Promise<boolean> | boolean;
+      } = {},
+    ) =>
       open({
         directory,
         workerKey,
@@ -916,6 +916,7 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         nowSeconds: async () => 1_777_000_000,
         ...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
         ...(options.maxLifetimeMs !== undefined ? { maxLifetimeMs: options.maxLifetimeMs } : {}),
+        ...(options.isBusy !== undefined ? { isBusy: options.isBusy } : {}),
         onRun: () => undefined,
         onAcknowledgment: () => undefined,
         submit: options.submit ?? (async () => ({ status: "completed", text: "ok" })),
@@ -962,9 +963,9 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
       expect(ended1Count).toBe(0);
 
       // Start an active turn at t = 100s and hold it for 120s (crossing t = 180s and >35s).
-      harness.getSocket().write(
-        JSON.stringify({ type: "turn", turnId: "turn-1", text: "Long task" }) + "\n",
-      );
+      harness
+        .getSocket()
+        .write(JSON.stringify({ type: "turn", turnId: "turn-1", text: "Long task" }) + "\n");
       await turnStarted.promise;
       await vi.advanceTimersByTimeAsync(120_000);
       expect(harness.deletedRooms).toEqual([]);
@@ -990,6 +991,44 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
       expect(harness.createdRooms).toHaveLength(2);
       await session2.stop();
       expect(harness.deletedRooms).toEqual(harness.createdRooms);
+    } finally {
+      vi.useRealTimers();
+      await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it("defers idle timeout while the bound thread has an active non-voice run and tears down once idle", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const directory = await NodeFSP.mkdtemp("/tmp/t3-idle-busy-");
+    await NodeFSP.chmod(directory, 0o700);
+    const harness = createHarness(directory);
+    const ended = Promise.withResolvers<void>();
+    let endedCount = 0;
+    let threadBusy = true;
+
+    try {
+      const session = await harness.openSession({
+        isBusy: async () => threadBusy,
+        ended: () => {
+          endedCount += 1;
+          ended.resolve();
+        },
+      });
+
+      // Crossing idle timeout while a non-voice thread run is active defers teardown.
+      await vi.advanceTimersByTimeAsync(NAMED_TALK_IDLE_TIMEOUT_MS + 1_000);
+      expect(harness.deletedRooms).toEqual([]);
+      expect(endedCount).toBe(0);
+      expect(harness.audits.some((a) => a.event === "idle-timeout-deferred")).toBe(true);
+
+      // Once the bound thread becomes idle, one full idle window tears down the room.
+      threadBusy = false;
+      await vi.advanceTimersByTimeAsync(NAMED_TALK_IDLE_TIMEOUT_MS + 1_000);
+      await ended.promise;
+      expect(endedCount).toBe(1);
+      expect(harness.deletedRooms).toEqual([harness.createdRooms[0]]);
+      expect(harness.audits.some((a) => a.event === "idle-timeout")).toBe(true);
+      await session.stop();
     } finally {
       vi.useRealTimers();
       await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);
@@ -1027,17 +1066,19 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
       // Keep resetting idle timer every 90s for 19 turns (1,710s >> old 310s timeout): stays alive.
       for (let i = 1; i <= 19; i += 1) {
         await vi.advanceTimersByTimeAsync(90_000);
-        harness.getSocket().write(
-          JSON.stringify({ type: "turn", turnId: `turn-${i}`, text: `Turn ${i}` }) + "\n",
-        );
+        harness
+          .getSocket()
+          .write(JSON.stringify({ type: "turn", turnId: `turn-${i}`, text: `Turn ${i}` }) + "\n");
         await vi.advanceTimersByTimeAsync(10);
       }
       expect(harness.deletedRooms).toEqual([]);
 
       // Start turn 20 at t = 1,710.19s and hold it past the 1,800s (30m) absolute ceiling.
-      harness.getSocket().write(
-        JSON.stringify({ type: "turn", turnId: "turn-20", text: "Active at ceiling" }) + "\n",
-      );
+      harness
+        .getSocket()
+        .write(
+          JSON.stringify({ type: "turn", turnId: "turn-20", text: "Active at ceiling" }) + "\n",
+        );
       await vi.advanceTimersByTimeAsync(90_000);
       await ended1.promise;
 
@@ -1087,9 +1128,11 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
           ended1Called = true;
         },
       });
-      harness.getSocket().write(
-        JSON.stringify({ type: "turn", turnId: "stop-turn-1", text: "Hold for stop" }) + "\n",
-      );
+      harness
+        .getSocket()
+        .write(
+          JSON.stringify({ type: "turn", turnId: "stop-turn-1", text: "Hold for stop" }) + "\n",
+        );
       await started1.promise;
       await session1.stop();
       expect(signal1?.aborted).toBe(true);
@@ -1115,9 +1158,12 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         },
         ended: () => ended2.resolve(),
       });
-      harness.getSocket().write(
-        JSON.stringify({ type: "turn", turnId: "disc-turn-2", text: "Hold for disconnect" }) + "\n",
-      );
+      harness
+        .getSocket()
+        .write(
+          JSON.stringify({ type: "turn", turnId: "disc-turn-2", text: "Hold for disconnect" }) +
+            "\n",
+        );
       await started2.promise;
       harness.getSocket().destroy();
       await ended2.promise;
@@ -1206,9 +1252,7 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
     expect(observedTimeouts).toEqual([NAMED_TALK_TURN_TIMEOUT_MS]);
     expect(NAMED_TALK_TURN_TIMEOUT_MS).toBe(180_000);
     expect(result).toEqual({ status: "timed_out", text: "" });
-    expect(milestones).toEqual([
-      { runId, sequence: 1, milestone: "inspecting_files" },
-    ]);
+    expect(milestones).toEqual([{ runId, sequence: 1, milestone: "inspecting_files" }]);
   });
 });
 
@@ -1222,9 +1266,7 @@ describe("authorizePairedDeviceNamedTalkMint and authorizePairedDeviceNamedTalkR
   const environmentId = EnvironmentId.make("env-paired-talk-1");
   const sessionId = AuthSessionId.make("session-iphone-paired-1");
   const attestationSecret = "owner-local-proxy-attestation-secret-value-0123456789";
-  const attestationSha256 = NodeCrypto.createHash("sha256")
-    .update(attestationSecret)
-    .digest("hex");
+  const attestationSha256 = NodeCrypto.createHash("sha256").update(attestationSecret).digest("hex");
   const nowMs = Date.parse("2026-11-28T22:00:00.000Z");
 
   const attestedGrant: DevNamedTalkPairedGrant = {
@@ -1502,7 +1544,11 @@ describe("authorizePairedDeviceNamedTalkMint and authorizePairedDeviceNamedTalkR
         grant: attestedGrant,
         ingress: inactiveCloudIngress,
         session: validUpgradeSession,
-        request: { ...validAttestedRequest, remoteAddress: "192.168.1.44", peerAddress: "192.168.1.44" },
+        request: {
+          ...validAttestedRequest,
+          remoteAddress: "192.168.1.44",
+          peerAddress: "192.168.1.44",
+        },
       }),
     ).toEqual({ allowed: false, reason: "non-loopback-peer" });
 
@@ -1626,5 +1672,3 @@ describe("authorizePairedDeviceNamedTalkMint and authorizePairedDeviceNamedTalkR
     ).toEqual({ allowed: false, reason: "environment-not-allowed" });
   });
 });
-
-

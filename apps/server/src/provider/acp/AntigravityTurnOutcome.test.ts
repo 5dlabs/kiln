@@ -7,7 +7,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  repairAntigravityStaleTaskSteps,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -207,5 +210,136 @@ describe("watchAntigravityPromptOutcome", () => {
         retryable: true,
       });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
+describe("repairAntigravityStaleTaskSteps", () => {
+  const RUN_COMMAND = 21;
+  const CHECKPOINT = 23;
+  const SCHEDULE = 132;
+  const RUNNING = 2;
+  const DONE = 3;
+  const WAITING = 6;
+  const CANCELED = 7;
+
+  // Minimal protobuf step: field 1 = step_type (varint), field 4 = status (varint), field 5 = body (bytes).
+  const stepPayload = (stepType: number, status: number, body = "payload") => {
+    const typeVarint =
+      stepType < 128
+        ? Buffer.from([stepType])
+        : Buffer.from([(stepType & 0x7f) | 0x80, stepType >> 7]);
+    const bodyBytes = Buffer.from(body);
+    return Buffer.concat([
+      Buffer.from([0x08]),
+      typeVarint,
+      Buffer.from([0x20, status, 0x2a, bodyBytes.length]),
+      bodyBytes,
+    ]);
+  };
+
+  it.effect(
+    "cancels stale running/waiting task steps without touching checkpoints or symlinks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const sessionId = "bc226553-fc5c-4f0c-9e54-045d87c2b43e";
+        const dbPath = path.join(conversations, `${sessionId}.db`);
+
+        const database = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          database.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+          insert.run(0, RUN_COMMAND, DONE, stepPayload(RUN_COMMAND, DONE, "done-cmd"));
+          insert.run(1, RUN_COMMAND, RUNNING, stepPayload(RUN_COMMAND, RUNNING, "stale-run"));
+          insert.run(2, RUN_COMMAND, WAITING, stepPayload(RUN_COMMAND, WAITING, "stale-wait"));
+          insert.run(3, CHECKPOINT, RUNNING, stepPayload(CHECKPOINT, RUNNING, "checkpoint"));
+          insert.run(4, SCHEDULE, RUNNING, stepPayload(SCHEDULE, RUNNING, "stale-sched"));
+          insert.run(5, SCHEDULE, WAITING, stepPayload(SCHEDULE, WAITING, "stale-sched-wait"));
+        } finally {
+          database.close();
+        }
+
+        assert.equal(yield* repairAntigravityStaleTaskSteps(profileDirectory, sessionId), 4);
+        // Idempotent on second run.
+        assert.equal(yield* repairAntigravityStaleTaskSteps(profileDirectory, sessionId), 0);
+
+        const verified = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const rows = verified
+            .prepare("SELECT idx, step_type, status, step_payload FROM steps ORDER BY idx ASC")
+            .all() as Array<{
+            idx: number;
+            step_type: number;
+            status: number;
+            step_payload: Uint8Array;
+          }>;
+          assert.deepEqual(
+            rows.map((r) => [r.idx, r.status]),
+            [
+              [0, DONE],
+              [1, CANCELED],
+              [2, CANCELED],
+              [3, RUNNING],
+              [4, CANCELED],
+              [5, CANCELED],
+            ],
+          );
+          assert.deepEqual(
+            Buffer.from(rows[1]!.step_payload),
+            stepPayload(RUN_COMMAND, CANCELED, "stale-run"),
+          );
+          assert.deepEqual(
+            Buffer.from(rows[2]!.step_payload),
+            stepPayload(RUN_COMMAND, CANCELED, "stale-wait"),
+          );
+          assert.deepEqual(
+            Buffer.from(rows[3]!.step_payload),
+            stepPayload(CHECKPOINT, RUNNING, "checkpoint"),
+          );
+          assert.deepEqual(
+            Buffer.from(rows[4]!.step_payload),
+            stepPayload(SCHEDULE, CANCELED, "stale-sched"),
+          );
+          assert.deepEqual(
+            Buffer.from(rows[5]!.step_payload),
+            stepPayload(SCHEDULE, CANCELED, "stale-sched-wait"),
+          );
+        } finally {
+          verified.close();
+        }
+
+        // Refuses symlinked session databases and leaves peer untouched.
+        const peerId = "0d9c2b4e-1111-4222-8333-944455556666";
+        const linkedId = "11111111-2222-4333-8444-555555555555";
+        const peerPath = path.join(conversations, `${peerId}.db`);
+        const peerDb = new NodeSqlite.DatabaseSync(peerPath);
+        try {
+          peerDb.exec(
+            "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+          );
+          peerDb
+            .prepare("INSERT INTO steps VALUES (?, ?, ?, ?)")
+            .run(0, RUN_COMMAND, RUNNING, stepPayload(RUN_COMMAND, RUNNING, "peer"));
+        } finally {
+          peerDb.close();
+        }
+        yield* fs.symlink(peerPath, path.join(conversations, `${linkedId}.db`));
+        assert.equal(yield* repairAntigravityStaleTaskSteps(profileDirectory, linkedId), 0);
+        const peerCheck = new NodeSqlite.DatabaseSync(peerPath, { readOnly: true });
+        try {
+          assert.equal(
+            peerCheck.prepare("SELECT status FROM steps WHERE idx = 0").get()?.status,
+            RUNNING,
+          );
+        } finally {
+          peerCheck.close();
+        }
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

@@ -607,8 +607,7 @@ function evaluatePairedDeviceNamedTalkBase(input: {
 
   if (
     input.session.subject !== PAIRED_NAMED_TALK_SUBJECT ||
-    (input.session.method !== "bearer-access-token" &&
-      input.session.method !== "dpop-access-token")
+    (input.session.method !== "bearer-access-token" && input.session.method !== "dpop-access-token")
   ) {
     return { allowed: false, reason: "non-paired-principal" };
   }
@@ -997,8 +996,7 @@ export function authorizePairedDeviceNamedTalkEnrollmentRequest(input: {
 
   if (
     input.session.subject !== PAIRED_NAMED_TALK_SUBJECT ||
-    (input.session.method !== "bearer-access-token" &&
-      input.session.method !== "dpop-access-token")
+    (input.session.method !== "bearer-access-token" && input.session.method !== "dpop-access-token")
   ) {
     return { allowed: false, reason: "non-paired-principal" };
   }
@@ -1220,6 +1218,7 @@ export interface NamedTalkInput {
   readonly nowSeconds: () => Promise<number>;
   readonly idleTimeoutMs?: number;
   readonly maxLifetimeMs?: number;
+  readonly isBusy?: () => Promise<boolean> | boolean;
   readonly onRun: () => void;
   readonly onAcknowledgment: () => void;
   readonly submit: (
@@ -1334,8 +1333,28 @@ export function makeNamedTalkOpener(
       idleTimer = setTimeout(() => {
         idleTimer = undefined;
         if (stopped || turn) return;
-        audit("idle-timeout", { idleTimeoutMs: String(idleTimeoutMs) });
-        void stop().finally(notifyEnded);
+        const finalizeIdleTimeout = () => {
+          if (stopped || turn) return;
+          audit("idle-timeout", { idleTimeoutMs: String(idleTimeoutMs) });
+          void stop().finally(notifyEnded);
+        };
+        if (!input.isBusy) {
+          finalizeIdleTimeout();
+          return;
+        }
+        void Promise.resolve(input.isBusy())
+          .then((busy) => {
+            if (stopped || turn) return;
+            if (busy) {
+              audit("idle-timeout-deferred", { reason: "thread-busy" });
+              armIdleTimer();
+              return;
+            }
+            finalizeIdleTimeout();
+          })
+          .catch(() => {
+            finalizeIdleTimeout();
+          });
       }, idleTimeoutMs);
     };
     const armMaxLifetimeTimer = () => {
