@@ -480,7 +480,7 @@ export function ComposerTalkButton(props: {
             : undefined
         }
       >
-        {oneTapEntry ? (
+        {oneTapEntry || (!isConnecting && !active && !unavailable) ? (
           <SuperbotOpenGlyph
             size={iconSize}
             color={active ? SUPERBOT_PALETTE.canvas : undefined}
@@ -490,7 +490,7 @@ export function ComposerTalkButton(props: {
           <AppActivityIndicator size="small" colorClassName="accent-danger-foreground" />
         ) : (
           <SymbolView
-            name={active ? "stop.fill" : unavailable ? "info.circle" : "waveform"}
+            name={active ? "stop.fill" : "info.circle"}
             size={iconSize}
             weight={active ? "semibold" : "regular"}
             tintColorClassName={active ? "accent-danger-foreground" : "accent-icon"}
