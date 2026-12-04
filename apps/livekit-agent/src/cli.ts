@@ -68,36 +68,13 @@ async function runServeMode(): Promise<void> {
     },
   });
 
-  const server = new AgentServer(
-    new ServerOptions({
-      agent: WORKER_ENTRY_PATH,
-      agentName: config.agentName,
-      wsURL: config.livekit.wsUrl,
-      apiKey: config.livekit.apiKey,
-      apiSecret: config.livekit.apiSecret,
-      numIdleProcesses: 1,
-      port: 0,
-    }),
-  );
-
-  (server.event as unknown as NodeJS.EventEmitter).on("worker_registered", (workerId: string) => {
-    diagnostics.setContext({ workerId });
-    diagnostics.record("worker_registered", {
-      workerId,
-      details: {
-        agentName: config.agentName,
-        livekitUrl: config.livekit.wsUrl,
-        livekitProject: config.livekit.projectName,
-        configuredSpeechProvider: config.speech.provider,
-        geminiKeySource,
-        mediaPlaybackActive: false,
-      },
-    });
-  });
-
+  let shuttingDown = false;
+  let activeServer: AgentServer | null = null;
   const handleSignal = (signal: string) => {
+    shuttingDown = true;
     diagnostics.record("worker_closing", { details: { signal } });
-    void server.close().finally(() => {
+    const closing = activeServer ? activeServer.close() : Promise.resolve();
+    void closing.finally(() => {
       diagnostics.record("worker_closed", { details: { signal } });
       process.exit(0);
     });
@@ -105,7 +82,60 @@ async function runServeMode(): Promise<void> {
   process.once("SIGINT", () => handleSignal("SIGINT"));
   process.once("SIGTERM", () => handleSignal("SIGTERM"));
 
-  await server.run();
+  let reconnectAttempt = 0;
+  for (;;) {
+    if (shuttingDown) return;
+    const server = new AgentServer(
+      new ServerOptions({
+        agent: WORKER_ENTRY_PATH,
+        agentName: config.agentName,
+        wsURL: config.livekit.wsUrl,
+        apiKey: config.livekit.apiKey,
+        apiSecret: config.livekit.apiSecret,
+        numIdleProcesses: 1,
+        port: 0,
+      }),
+    );
+    activeServer = server;
+
+    (server.event as unknown as NodeJS.EventEmitter).on("worker_registered", (workerId: string) => {
+      reconnectAttempt = 0;
+      diagnostics.setContext({ workerId });
+      diagnostics.record("worker_registered", {
+        workerId,
+        details: {
+          agentName: config.agentName,
+          livekitUrl: config.livekit.wsUrl,
+          livekitProject: config.livekit.projectName,
+          configuredSpeechProvider: config.speech.provider,
+          geminiKeySource,
+          mediaPlaybackActive: false,
+        },
+      });
+    });
+
+    try {
+      await server.run();
+      if (shuttingDown) return;
+    } catch (error) {
+      if (shuttingDown) return;
+      reconnectAttempt += 1;
+      const delayMs = Math.min(15_000, 3_000 * reconnectAttempt);
+      diagnostics.record("worker_reconnecting", {
+        details: {
+          attempt: reconnectAttempt,
+          delayMs,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+      try {
+        await server.close();
+      } catch {
+        // Ignore close errors while recovering from a dropped LiveKit link.
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
 }
 
 async function main(): Promise<void> {

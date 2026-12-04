@@ -538,24 +538,36 @@ export const make = Effect.gen(function* () {
           ),
       { concurrency: 1, discard: true },
     );
+    return new Set<ThreadId>(projectThreads.map((thread) => thread.id));
   });
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
-  const clearProjectSettingsOverrides = (projectId: ProjectId) =>
-    serverSettings
-      .updateSettings({
+  const clearProjectSettingsOverrides = Effect.fn("ProjectService.clearProjectSettingsOverrides")(
+    function* (projectId: ProjectId, deletedThreadIds: ReadonlySet<ThreadId>) {
+      const current = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      yield* serverSettings.updateSettings({
         projectSettingsOverrides: { [projectId]: null },
         superbotThreadIdsByProject: { [projectId]: null },
-      })
-      .pipe(
-        Effect.asVoid,
+        ...(current?.superbotThreadId != null && deletedThreadIds.has(current.superbotThreadId)
+          ? { superbotThreadId: null }
+          : {}),
+        ...(current?.voiceRouterThreadId != null &&
+        deletedThreadIds.has(current.voiceRouterThreadId)
+          ? { voiceRouterThreadId: null }
+          : {}),
+      });
+    },
+    Effect.asVoid,
+    (effect, projectId) =>
+      effect.pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(
             `Failed to clear settings overrides for deleted project ${projectId}.`,
             cause,
           ),
         ),
-      );
+      ),
+  );
 
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
@@ -567,12 +579,12 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
+      const deletedThreadIds = isFirstDelete
+        ? yield* deleteChildThreads(input)
+        : new Set<ThreadId>();
       yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
       if (isFirstDelete) {
-        yield* clearProjectSettingsOverrides(projectId);
+        yield* clearProjectSettingsOverrides(projectId, deletedThreadIds);
       }
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);

@@ -1,6 +1,7 @@
 export type DiagnosticStage =
   | "worker_starting"
   | "worker_registered"
+  | "worker_reconnecting"
   | "worker_closing"
   | "worker_closed"
   | "job_received"

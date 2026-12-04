@@ -40,7 +40,7 @@ function preferredSuperbotModelSelection(
     if (!provider.enabled || provider.status === "disabled" || provider.models.length === 0) {
       continue;
     }
-    if (provider.kind !== "antigravity") continue;
+    if (provider.driver !== "antigravity") continue;
     const neon =
       provider.models.find((candidate) => candidate.slug === "gemini-4-neon") ??
       provider.models.find((candidate) => candidate.isDefault) ??

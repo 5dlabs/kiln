@@ -5,7 +5,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { prepareTurnAttachments } from "../chat/chatViewSend";
 import {
   fileAttachmentCapabilityBlockReason,
@@ -22,12 +22,13 @@ import {
   type ModelSelection,
   type ProjectId,
   type ServerProvider,
+  type ServerSettings,
   type ThreadId,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { randomUUID } from "../../lib/utils";
 import {
   interruptVoiceConversation,
@@ -71,6 +72,7 @@ import { useSuperbotThread } from "./useSuperbotThread";
 
 const POPOUT_WINDOW_NAME = "t3-superbot-voice";
 const POPOUT_FEATURES = "popup=yes,width=840,height=680,resizable=yes,scrollbars=yes";
+const EMPTY_SCOPE_SERVER_SETTINGS_ATOM = Atom.make<ServerSettings | null>(null);
 
 interface SuperbotHarnessOption {
   readonly key: string;
@@ -372,13 +374,19 @@ function SuperbotPopoutContent({
   });
   const selectedTask = useSelectedSuperbotTask();
   const appearance = useSuperbotAppearance();
-  const settingsForScope = useEnvironmentSettings(activeEnvironmentId, (settings) => ({
-    superbotThreadId: settings.superbotThreadId,
-    voiceRouterThreadId: settings.voiceRouterThreadId,
-    superbotThreadIdsByProject: settings.superbotThreadIdsByProject,
-  }));
-  const superbotThreadIdsByProject = settingsForScope.superbotThreadIdsByProject;
-  const visibleThreadsForScope = useVisibleThreadShells(activeEnvironmentId);
+  const serverSettingsForScopeRaw = useAtomValue(
+    activeEnvironmentId === null
+      ? EMPTY_SCOPE_SERVER_SETTINGS_ATOM
+      : serverEnvironment.settingsValueAtom(activeEnvironmentId),
+  );
+  const serverSettingsForScope =
+    serverSettingsForScopeRaw &&
+    typeof serverSettingsForScopeRaw === "object" &&
+    "elevenLabs" in serverSettingsForScopeRaw
+      ? serverSettingsForScopeRaw
+      : null;
+  const superbotThreadIdsByProject = serverSettingsForScope?.superbotThreadIdsByProject;
+  const visibleThreadsForScope = useVisibleThreadShells(activeEnvironmentId !== null);
   const projectScopeStorageKey =
     activeEnvironmentId !== null ? `t3:superbot:projectScope:${activeEnvironmentId}` : null;
   const [preferredProjectScope, setPreferredProjectScope] = useState<ProjectId | "all" | null>(
@@ -401,15 +409,22 @@ function SuperbotPopoutContent({
     }
     return null;
   })();
+  const selectedTaskProjectId =
+    selectedTask !== null
+      ? (visibleThreadsForScope.find((thread) => thread.id === selectedTask.threadId)?.projectId ??
+        null)
+      : null;
   const selectedTaskConfiguredProjectId: ProjectId | null =
-    selectedTask?.projectId && superbotThreadIdsByProject?.[selectedTask.projectId]
-      ? selectedTask.projectId
+    selectedTaskProjectId !== null && superbotThreadIdsByProject?.[selectedTaskProjectId]
+      ? selectedTaskProjectId
       : null;
   const fallbackActiveProjectId: ProjectId | null = (() => {
     if (!superbotThreadIdsByProject) return null;
     const activeIds = new Set(visibleThreadsForScope.map((thread) => thread.id));
     const legacyGlobalId =
-      settingsForScope.superbotThreadId ?? settingsForScope.voiceRouterThreadId ?? null;
+      serverSettingsForScope?.superbotThreadId ??
+      serverSettingsForScope?.voiceRouterThreadId ??
+      null;
     if (legacyGlobalId !== null && activeIds.has(legacyGlobalId)) return null;
     for (const [projectId, threadId] of Object.entries(superbotThreadIdsByProject)) {
       if (activeIds.has(threadId)) return projectId as ProjectId;
@@ -487,6 +502,7 @@ function SuperbotPopoutContent({
       });
       if (AsyncResult.isFailure(result)) {
         const failure = squashAtomCommandFailure(result);
+        setSelectedModelOverride(null);
         setSendError(
           failure instanceof Error && failure.message.trim().length > 0
             ? failure.message
@@ -614,6 +630,38 @@ function SuperbotPopoutContent({
 
   const defaultStartVoice = () => {
     setSendError(null);
+    const persistedModel = conversationProjection?.projection?.thread?.modelSelection ?? null;
+    if (
+      activeEnvironmentId !== null &&
+      conversationThreadId !== null &&
+      canOperate &&
+      selectedModelOverride !== null &&
+      (persistedModel === null ||
+        persistedModel.instanceId !== selectedModelOverride.instanceId ||
+        persistedModel.model !== selectedModelOverride.model)
+    ) {
+      void (async () => {
+        const result = await updateThreadMetadata({
+          environmentId: activeEnvironmentId,
+          input: {
+            threadId: conversationThreadId,
+            modelSelection: selectedModelOverride,
+          },
+        });
+        if (AsyncResult.isFailure(result)) {
+          const failure = squashAtomCommandFailure(result);
+          setSelectedModelOverride(null);
+          setSendError(
+            failure instanceof Error && failure.message.trim().length > 0
+              ? failure.message
+              : "Could not save Superbot's selected model before starting Talk.",
+          );
+          return;
+        }
+        startSuperbotVoice();
+      })();
+      return;
+    }
     startSuperbotVoice();
   };
 

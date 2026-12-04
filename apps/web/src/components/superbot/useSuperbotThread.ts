@@ -156,6 +156,23 @@ export function useSuperbotThread(input: {
   const archivedThreadIds = new Set<ThreadId>(
     (shellSnapshot?.archivedThreads ?? []).map((thread) => thread.id),
   );
+  const unavailableThreadIds = new Set<ThreadId>(archivedThreadIds);
+  if (shellSnapshot !== null && Array.isArray(shellSnapshot.threads)) {
+    const liveThreadIds = new Set<ThreadId>(shellSnapshot.threads.map((thread) => thread.id));
+    for (const threadId of Object.values(provisionedByEnv)) {
+      liveThreadIds.add(threadId);
+    }
+    const candidateIds: Array<ThreadId | null | undefined> = [
+      serverSettings?.superbotThreadId,
+      serverSettings?.voiceRouterThreadId,
+      ...Object.values(serverSettings?.superbotThreadIdsByProject ?? {}),
+    ];
+    for (const candidateId of candidateIds) {
+      if (candidateId != null && !liveThreadIds.has(candidateId)) {
+        unavailableThreadIds.add(candidateId);
+      }
+    }
+  }
 
   // Resolve the active project scope: explicit `projectId`, or auto-bind to a single project
   // when that project already has a dedicated per-project Superbot thread configured.
@@ -165,7 +182,8 @@ export function useSuperbotThread(input: {
     projectId !== null
       ? projectId
       : singleProjectId !== null &&
-          serverSettings?.superbotThreadIdsByProject?.[singleProjectId] !== undefined
+          serverSettings?.superbotThreadIdsByProject?.[singleProjectId] !== undefined &&
+          !unavailableThreadIds.has(serverSettings.superbotThreadIdsByProject[singleProjectId]!)
         ? singleProjectId
         : null;
   const scopeKey =
@@ -176,13 +194,22 @@ export function useSuperbotThread(input: {
       : (readCachedSuperbotThreadId(environmentId, scopedProjectId) ??
         provisionedByEnv[scopeKey] ??
         null);
+  if (
+    cachedSuperbotThreadId !== null &&
+    shellSnapshot !== null &&
+    Array.isArray(shellSnapshot.threads) &&
+    !shellSnapshot.threads.some((thread) => thread.id === cachedSuperbotThreadId) &&
+    provisionedByEnv[scopeKey ?? ""] !== cachedSuperbotThreadId
+  ) {
+    unavailableThreadIds.add(cachedSuperbotThreadId);
+  }
   const conversationThreadId = resolveSuperbotConversationThreadId({
     projectId: scopedProjectId,
     superbotThreadIdsByProject: serverSettings?.superbotThreadIdsByProject,
     superbotThreadId: serverSettings?.superbotThreadId,
     provisionedThreadId: cachedSuperbotThreadId,
     voiceRouterThreadId: serverSettings?.voiceRouterThreadId,
-    unavailableThreadIds: archivedThreadIds,
+    unavailableThreadIds,
   });
   const configuredSuperbotThreadIds = new Set<ThreadId>(
     collectConfiguredSuperbotThreadIds(serverSettings),

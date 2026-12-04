@@ -1,5 +1,9 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { ProjectId, ServerSettings } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { ExternalLink, Minimize2, PhoneOff } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { serverEnvironment } from "../../state/server";
 import {
   interruptVoiceConversation,
   setVoiceConversationMicMuted,
@@ -30,12 +34,37 @@ function openSuperbot() {
  * Always keeps a live microphone visible and one click from mute, interrupt, Pop out, or Stop,
  * while hiding the realtime transcript until the Superbot conversation window is opened.
  */
+const EMPTY_SERVER_SETTINGS_ATOM = Atom.make<ServerSettings | null>(null);
+
 export function SidebarVoiceConversation() {
   const snapshot = useVoiceConversation();
   const surfaceState = useSuperbotSurface();
   const activity = useSuperbotActivityValue();
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
-  const superbot = useSuperbotThread({ environmentId: snapshot?.environmentId ?? null });
+  const environmentId = snapshot?.environmentId ?? null;
+  const serverSettingsRaw = useAtomValue(
+    environmentId === null
+      ? EMPTY_SERVER_SETTINGS_ATOM
+      : serverEnvironment.settingsValueAtom(environmentId),
+  );
+  const superbotThreadIdsByProject =
+    serverSettingsRaw &&
+    typeof serverSettingsRaw === "object" &&
+    "superbotThreadIdsByProject" in serverSettingsRaw
+      ? serverSettingsRaw.superbotThreadIdsByProject
+      : undefined;
+  const voiceTargetProjectId: ProjectId | null = (() => {
+    const targetThreadId = snapshot?.realtimeTarget?.threadId;
+    if (!targetThreadId || !superbotThreadIdsByProject) return null;
+    for (const [projectId, threadId] of Object.entries(superbotThreadIdsByProject)) {
+      if (threadId === targetThreadId) return projectId as ProjectId;
+    }
+    return null;
+  })();
+  const superbot = useSuperbotThread({
+    environmentId: snapshot?.environmentId ?? null,
+    projectId: voiceTargetProjectId,
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers the docked button focus target in the surface store while mounted.
   useEffect(() => {
