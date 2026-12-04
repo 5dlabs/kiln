@@ -235,11 +235,12 @@ export function useSuperbotThread(input: {
     (fallbackProjectId !== null && serverSettings !== null
       ? resolveProjectDefaultProviderModelSelection(providers, serverSettings, fallbackProjectId)
       : null);
-  const effectiveModelSelection: ModelSelection | null =
-    selectedModelOverride ??
+  const persistedThreadModelSelection: ModelSelection | null =
     conversationProjection?.projection?.thread?.modelSelection ??
     conversationShell?.modelSelection ??
-    resolvedDefaultModelSelection;
+    null;
+  const effectiveModelSelection: ModelSelection | null =
+    selectedModelOverride ?? persistedThreadModelSelection ?? resolvedDefaultModelSelection;
 
   const ensureSuperbotThread = async (): Promise<ThreadId | null> => {
     if (conversationThreadId !== null) return conversationThreadId;
@@ -403,6 +404,12 @@ export function useSuperbotThread(input: {
     const targetThreadId = conversationThreadId;
     const provisionalThreadId =
       useRealtime && targetThreadId === null ? ThreadId.make(randomUUID()) : targetThreadId;
+    // Never send a fallback workspace default as realtimeModelSelection for an existing thread:
+    // if the thread's own model isn't hydrated yet, let the server use its persisted selection.
+    const realtimeModelSelection =
+      targetThreadId === null
+        ? effectiveModelSelection
+        : (selectedModelOverride ?? persistedThreadModelSelection);
 
     void startVoiceConversation({
       prepared,
@@ -412,7 +419,7 @@ export function useSuperbotThread(input: {
       ...(useRealtime && provisionalThreadId !== null
         ? {
             realtimeThreadId: provisionalThreadId,
-            ...(effectiveModelSelection ? { realtimeModelSelection: effectiveModelSelection } : {}),
+            ...(realtimeModelSelection ? { realtimeModelSelection } : {}),
             ...(effectiveNamedTalk ? { requireNamedAgent: true } : {}),
             ...(targetThreadId === null
               ? { ensureRealtimeThread: ensureRealtimeSuperbotThread }

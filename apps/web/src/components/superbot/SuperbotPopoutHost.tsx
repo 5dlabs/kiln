@@ -1,4 +1,5 @@
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   readAttachmentUpload,
   retryAttachmentUpload,
@@ -458,6 +459,7 @@ function SuperbotPopoutContent({
     configuredSuperbotThreadIds,
     conversationThreadId,
     conversationProjection,
+    conversationShell,
     effectiveModelSelection,
     ensureSuperbotThread,
     startSuperbotVoice,
@@ -630,15 +632,16 @@ function SuperbotPopoutContent({
 
   const defaultStartVoice = () => {
     setSendError(null);
-    const persistedModel = conversationProjection?.projection?.thread?.modelSelection ?? null;
+    const persistedModel =
+      conversationProjection?.projection?.thread?.modelSelection ??
+      conversationShell?.modelSelection ??
+      null;
     if (
       activeEnvironmentId !== null &&
       conversationThreadId !== null &&
       canOperate &&
       selectedModelOverride !== null &&
-      (persistedModel === null ||
-        persistedModel.instanceId !== selectedModelOverride.instanceId ||
-        persistedModel.model !== selectedModelOverride.model)
+      (persistedModel === null || !modelSelectionsEqual(persistedModel, selectedModelOverride))
     ) {
       void (async () => {
         const result = await updateThreadMetadata({
