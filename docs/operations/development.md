@@ -389,6 +389,21 @@ from T3 mobile (use **Add route** if the environment is already saved). The one-
 still expires independently of the selected route. Choose **Stop route** in Connections to close
 it early. This is a development-only direct route, not T3 Connect or an Expo bundle tunnel.
 
+To Talk from a phone over Tailscale instead of Cloudflare, run `t3 named-talk-ingress` next to the
+Dev server (keep it running, for example from a LaunchAgent). It adds Tailscale Serve handlers on
+this node's MagicDNS name, port 443, for only `/api/auth/named-talk/enroll`,
+`/api/auth/websocket-ticket/voice-named-talk` and `/ws/voice-realtime`, each pointing at a
+loopback hop (`127.0.0.1:13775` by default). Other paths and the existing `/` handler are left
+alone. The hop accepts only requests that tailscaled forwarded over HTTPS for the Host
+`<node>.ts.net` from the node owner's own devices (`Tailscale-User-Login`). It drops every
+forwarding header and adds the attestation recorded in the server's operator-configured proxy
+ingress, so the server's normal paired-device, DPoP and grant checks apply unchanged. TLS ends in
+tailscaled; the T3 server keeps its single plain HTTP listener. Pair with
+`t3 pair --named-talk --ttl 30m`, then add the environment at `https://<node>.ts.net` with the code. Port
+443 is required because Named Talk binds the Host, Origin and DPoP URL to the HTTPS default port.
+While this ingress is configured, Desktop's temporary Cloudflare route is unavailable; run
+`t3 named-talk-ingress --off` to remove the handlers and the ingress config.
+
 The named route uses the existing authenticated media WebSocket (`AuthOrchestrationReadScope` +
 `AuthOrchestrationOperateScope`). Each Talk attempt mints a fresh single-use room, correlation ID,
 and private Unix-socket grant scoped exclusively to the caller’s authorized thread and saved model.
@@ -396,6 +411,7 @@ The worker never holds a T3 bearer token (`T3_AUTH_TOKEN` must remain unset) and
 models, or concurrent attempts.
 
 For an approved cutover:
+
 1. Build the server bundle first if running `dev:desktop` (`vp --filter t3 run build`), because
    Electron’s desktop backend executes `apps/server/dist/bin.mjs`.
 2. Create an absolute, short socket directory owned by the Dev user with mode `0700`

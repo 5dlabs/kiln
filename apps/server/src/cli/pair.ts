@@ -1,7 +1,10 @@
 import {
   type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   ExecutionEnvironmentDescriptor,
+  IsoDateTime,
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
 } from "@t3tools/contracts";
@@ -30,6 +33,7 @@ import { Command, Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -45,6 +49,8 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
+import { hasStrictPairedNamedTalkScopes } from "../voice/NamedLiveKitTalk.ts";
+import { writeDevNamedTalkPairingOptIn } from "../voice/namedTalkIngress.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
@@ -235,14 +241,14 @@ const probeEnvironmentDescriptor: (
   Effect.catch((outcome) => Effect.succeed(outcome)),
 );
 
-interface DiscoveredPairTarget {
+export interface DiscoveredPairTarget {
   readonly baseDir: string;
   readonly variant: PairStateVariant;
   readonly state: PersistedServerRuntimeState;
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
 
-const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
+export const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
 ) {
   const bases: Array<string> = [];
@@ -305,7 +311,7 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
 });
 
 /** Use the discovered state directory, independent of ambient config variables. */
-const makePairServerConfig = Effect.fn(function* (input: {
+export const makePairServerConfig = Effect.fn(function* (input: {
   readonly target: DiscoveredPairTarget;
   readonly logLevel: ServerConfig.ServerConfig["Service"]["logLevel"];
 }) {
@@ -456,6 +462,37 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   );
 });
 
+export class NamedTalkPairScopesError extends Schema.TaggedError<NamedTalkPairScopesError>()(
+  "NamedTalkPairScopesError",
+  {},
+) {
+  override get message(): string {
+    return "--named-talk links may only grant orchestration:read and orchestration:operate.";
+  }
+}
+
+export class NamedTalkPairDevOnlyError extends Schema.TaggedError<NamedTalkPairDevOnlyError>()(
+  "NamedTalkPairDevOnlyError",
+  {},
+) {
+  override get message(): string {
+    return "--named-talk is only available for a Dev server.";
+  }
+}
+
+/** Named Talk needs the narrow paired scopes; the default set narrows, anything else must match. */
+export function resolveNamedTalkPairScopes(
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+): ReadonlyArray<AuthEnvironmentScope> | null {
+  const isDefault =
+    scopes.length === AuthStandardClientScopes.length &&
+    AuthStandardClientScopes.every((scope) => scopes.includes(scope));
+  const narrowed: ReadonlyArray<AuthEnvironmentScope> = isDefault
+    ? [AuthOrchestrationReadScope, AuthOrchestrationOperateScope]
+    : scopes;
+  return hasStrictPairedNamedTalkScopes(narrowed) ? narrowed : null;
+}
+
 const ttlFlag = Flag.String("ttl").pipe(
   Flag.withSchema(DurationFromString),
   Flag.withDescription(
@@ -482,6 +519,13 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withDefault(DEFAULT_TAILSCALE_SERVE_PORT),
 );
 
+const namedTalkFlag = Flag.Boolean("named-talk").pipe(
+  Flag.withDescription(
+    "Let the paired device enroll for Named Talk without a separate approval (dev servers; orchestration:read and orchestration:operate only).",
+  ),
+  Flag.withDefault(false),
+);
+
 export const pairCommand = Command.make("pair", {
   baseDir: baseDirFlag,
   scopes: authScopesFlag(AuthStandardClientScopes),
@@ -489,6 +533,7 @@ export const pairCommand = Command.make("pair", {
   label: labelFlag,
   tailscale: tailscaleFlag,
   tailscaleServePort: tailscaleServePortFlag,
+  namedTalk: namedTalkFlag,
 }).pipe(
   Command.withDescription(
     "Mint a pairing token for a running T3 Code server and print it as a QR code.",
@@ -545,13 +590,34 @@ export const pairCommand = Command.make("pair", {
         }
       }
 
+      const scopes = flags.namedTalk ? resolveNamedTalkPairScopes(flags.scopes) : flags.scopes;
+      if (scopes === null) {
+        return yield* new NamedTalkPairScopesError();
+      }
+      if (flags.namedTalk && target.state.devUrl === undefined) {
+        return yield* new NamedTalkPairDevOnlyError();
+      }
       const config = yield* makePairServerConfig({ target, logLevel });
       const issued = yield* mintPairingLink({
         config,
-        scopes: flags.scopes,
+        scopes,
         ttl: flags.ttl,
         label: flags.label,
       });
+      if (flags.namedTalk) {
+        yield* Effect.gen(function* () {
+          const secretStore = yield* ServerSecretStore.ServerSecretStore;
+          yield* writeDevNamedTalkPairingOptIn(secretStore, {
+            version: 1,
+            environmentId: target.descriptor.environmentId,
+            pairingLinkId: issued.id,
+            expiresAt: IsoDateTime.make(DateTime.formatIso(issued.expiresAt)),
+          });
+        }).pipe(
+          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+        );
+        notes.push("Named Talk enrollment is pre-approved for the device that uses this code.");
+      }
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
 
       yield* Console.log(
