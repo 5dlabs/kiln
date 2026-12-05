@@ -1078,6 +1078,26 @@ function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
 
+const signInRequiredTransportErrors = new WeakSet<EffectAcpErrors.AcpTransportError>();
+
+function markSignInRequired(
+  error: EffectAcpErrors.AcpTransportError,
+): EffectAcpErrors.AcpTransportError {
+  signInRequiredTransportErrors.add(error);
+  return error;
+}
+
+export function isAcpSignInRequiredError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("_tag" in error)) return false;
+  if (error._tag === "AcpRequestError" && "code" in error && error.code === -32000) {
+    return true;
+  }
+  return (
+    error._tag === "AcpTransportError" &&
+    signInRequiredTransportErrors.has(error as EffectAcpErrors.AcpTransportError)
+  );
+}
+
 export interface AcpSessionRuntimeStartResult {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
@@ -2187,20 +2207,24 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           initializeResult.authMethods !== undefined &&
           authMethod === undefined
         ) {
-          return yield* new EffectAcpErrors.AcpTransportError({
-            detail: `ACP agent did not advertise configured authentication method "${configuredAuthMethodId}"`,
-            cause: { configuredAuthMethodId, authMethods: initializeResult.authMethods },
-          });
+          return yield* markSignInRequired(
+            new EffectAcpErrors.AcpTransportError({
+              detail: `ACP agent did not advertise configured authentication method "${configuredAuthMethodId}"`,
+              cause: { configuredAuthMethodId, authMethods: initializeResult.authMethods },
+            }),
+          );
         }
         if (
           authMethod !== undefined &&
           authMethod.type !== undefined &&
           authMethod.type !== "agent"
         ) {
-          return yield* new EffectAcpErrors.AcpTransportError({
-            detail: `ACP authentication method "${authMethod.id}" requires ${authMethod.type} authentication, which cannot run inside a headless provider session`,
-            cause: authMethod,
-          });
+          return yield* markSignInRequired(
+            new EffectAcpErrors.AcpTransportError({
+              detail: `ACP authentication method "${authMethod.id}" requires ${authMethod.type} authentication, which cannot run inside a headless provider session`,
+              cause: authMethod,
+            }),
+          );
         }
 
         const authMethodId = authMethod?.id ?? configuredAuthMethodId;

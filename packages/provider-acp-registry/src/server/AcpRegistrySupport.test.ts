@@ -359,18 +359,30 @@ describe("AcpRegistrySupport", () => {
       const nonExecutable = `${cacheDir}/non-executable`;
       yield* fileSystem.writeFileString(nonExecutable, "#!/bin/sh\n");
       yield* fileSystem.chmod(nonExecutable, 0o644);
-      for (const commandPath of ["dsh", `${cacheDir}/missing`, cacheDir, nonExecutable]) {
+      for (const [commandPath, detail] of [
+        ["dsh", "Local ACP executable 'dsh' is not available on this environment's PATH."],
+        [
+          `${cacheDir}/missing`,
+          `Local ACP executable '${cacheDir}/missing' was not found or is not executable.`,
+        ],
+        [cacheDir, `Local ACP executable '${cacheDir}' was not found or is not executable.`],
+        [
+          nonExecutable,
+          `Local ACP executable '${nonExecutable}' was not found or is not executable.`,
+        ],
+      ] as const) {
         const localSettings = decodeAcpRegistrySettings({ source: "local", commandPath });
         expect(yield* resolver.inspect(localSettings, environment)).toEqual({
           status: "missing_runner",
           version: null,
           distribution: "local",
+          runner: commandPath,
         });
         expect(
           yield* resolver.resolve(localSettings, "/workspace", environment).pipe(Effect.flip),
         ).toMatchObject({
           reason: "runner_unavailable",
-          detail: "Local ACP executable is not available on this environment's PATH.",
+          detail,
         });
       }
     }).pipe(

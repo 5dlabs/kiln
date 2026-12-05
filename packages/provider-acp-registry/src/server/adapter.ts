@@ -9,6 +9,7 @@ import {
   extractDevinSubagentUpdate,
 } from "./devinAcp.ts";
 import { extractDroidElicitationForm } from "./droidAcp.ts";
+import { makeOpenClawInterruptionWatch } from "./openclawAcp.ts";
 import {
   copilotClientCapabilitiesMeta,
   extractCopilotSubagentUpdate,
@@ -211,6 +212,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       }
     : options;
   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
+  const openClawInterruptions = usesGatewayMcp ? makeOpenClawInterruptionWatch() : undefined;
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
@@ -222,8 +224,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       : AcpProviderCapabilitiesV2,
     // This omits ACP injection only; Gateway T3 tool binding is a separate integration.
     ...(usesGatewayMcp ? { disableSessionMcp: true } : {}),
+    ...openClawInterruptions,
     ...(isHermes ? { sharedAgentProcess: true } : {}),
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
+    requiresSignIn: AcpSessionRuntime.isAcpSignInRequiredError,
     promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause),
     ...(registryAgentId === "factory-droid"
       ? { extractElicitationForm: extractDroidElicitationForm }
