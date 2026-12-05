@@ -27,7 +27,6 @@ import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -49,7 +48,6 @@ import {
   createSingleUseTicketGuard,
   isDevNamedTalkNetworkExposed,
   makeNamedTalkOpener,
-  NAMED_TALK_MAX_LIFETIME_MS,
   NamedTalkStartupError,
   parseNamedTalkSpeechMode,
 } from "./NamedLiveKitTalk.ts";
@@ -75,8 +73,10 @@ export const LiveKitVoiceBridgeOpener = Context.Reference<typeof openLiveKitVoic
   { defaultValue: () => openLiveKitVoiceBridge },
 );
 
+// Superbot Talk is a permanent session: the production opener has no idle or max-lifetime
+// cut-off (0 disables each). The client heartbeats the socket and reconnects quietly on drops.
 export const NamedTalkOpener = Context.Reference("t3/voice/NamedTalkOpener", {
-  defaultValue: makeNamedTalkOpener,
+  defaultValue: () => makeNamedTalkOpener(undefined, { idleTimeoutMs: 0, maxLifetimeMs: 0 }),
 });
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(VoiceRealtimeCommand));
@@ -778,6 +778,9 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                       apiSecret: liveKitSecret,
                       geminiApiKey,
                       geminiVoice: liveKitVoice.geminiVoice,
+                      ...(command.resumeTalkSessionId !== undefined
+                        ? { resumeTalkSessionId: command.resumeTalkSessionId }
+                        : {}),
                       signal,
                       nowSeconds: () =>
                         run(Effect.map(Clock.currentTimeMillis, (now) => now / 1000)),
@@ -826,6 +829,19 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                       },
                       onRun: () => {
                         void run(send({ type: "provider-event", event: { type: "t3.named-run" } }));
+                      },
+                      onTranscript: (entry) => {
+                        void run(
+                          send({
+                            type: "provider-event",
+                            event: {
+                              type: `t3.named-transcript.${entry.role}`,
+                              item_id: entry.id.slice(0, 128),
+                              transcript: entry.text,
+                              confirmed: true,
+                            },
+                          }),
+                        );
                       },
                       submit: bindNamedTalkThreadWork(
                         threads,
@@ -894,6 +910,9 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   effectiveTransport,
                   namedAgent: true,
                   namedSpeechMode: namedSession.speechMode,
+                  ...(namedSession.talkSessionId !== undefined
+                    ? { talkSessionId: namedSession.talkSessionId }
+                    : {}),
                 });
                 yield* send({ type: "target", threadId: command.threadId, title: selected.title });
                 yield* send({ type: "provider-event", event: { type: "session.created" } });
@@ -1148,6 +1167,12 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   }
                   const command = parsed.success;
                   if (command.type === "stop") return;
+                  if (command.type === "keepalive") {
+                    if (binding !== undefined) {
+                      yield* send({ type: "provider-event", event: { type: "t3.keepalive" } });
+                    }
+                    continue;
+                  }
                   if (binding === undefined) {
                     const started = yield* start(command).pipe(Effect.result);
                     if (started._tag === "Failure") {
@@ -1412,7 +1437,8 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
 
             yield* Effect.raceFirst(readLoop, Deferred.await(bridgeEnded));
           }).pipe(
-            Effect.timeout(namedTalk ? Duration.millis(NAMED_TALK_MAX_LIFETIME_MS) : "310 seconds"),
+            // Named Talk stays open as long as the client keeps it; the client heartbeats it.
+            (effect) => (namedTalk ? effect : Effect.timeout(effect, "310 seconds")),
             Effect.catch((caught) => {
               const error: unknown = caught;
               // Provider or storage errors may contain request details; log only redacted metadata.

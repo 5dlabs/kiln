@@ -23,7 +23,9 @@ const {
   };
 });
 
-vi.mock("../../../lib/clock", () => ({ useNowMinuteMs: () => Date.parse("2026-12-01T12:00:00.000Z") }));
+vi.mock("../../../lib/clock", () => ({
+  useNowMinuteMs: () => Date.parse("2026-12-01T12:00:00.000Z"),
+}));
 vi.mock("../../../lib/uuid", () => ({ uuidv4: () => "uuid-superbot-1" }));
 vi.mock("../../../lib/composerImages", () => ({
   composerStripAttachments: (items: ReadonlyArray<unknown>) => items,
@@ -65,10 +67,7 @@ vi.mock("../../../components/ComposerAttachmentStrip", () => ({
   ),
 }));
 vi.mock("../../threads/ComposerAttachmentButton", () => ({
-  ComposerAttachmentButton: (props: {
-    disabled?: boolean;
-    onPickMedia: () => Promise<void>;
-  }) => (
+  ComposerAttachmentButton: (props: { disabled?: boolean; onPickMedia: () => Promise<void> }) => (
     <button
       aria-label="Add attachment"
       disabled={props.disabled}
@@ -192,7 +191,10 @@ import {
   openRealtimeConversationRecord,
   type RealtimeVoiceSocket,
 } from "@t3tools/client-runtime/voice-conversation";
-import type { EnvironmentProject, EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
   MessageId,
@@ -206,16 +208,9 @@ import * as Option from "effect/Option";
 
 import { scopedThreadKey } from "../../../lib/scopedEntities";
 import { appAtomRegistry } from "../../../state/atom-registry";
-import {
-  useEnvironmentServerConfig,
-  useProjects,
-  useThreadShells,
-} from "../../../state/entities";
+import { useEnvironmentServerConfig, useProjects, useThreadShells } from "../../../state/entities";
 import { useEnvironmentThread } from "../../../state/threads";
-import {
-  composerDraftsAtom,
-  setComposerDraftText,
-} from "../../../state/use-composer-drafts";
+import { composerDraftsAtom, setComposerDraftText } from "../../../state/use-composer-drafts";
 import {
   getMobileTalkSnapshot,
   startMobileTalk,
@@ -298,7 +293,7 @@ function makeThread(
   } as unknown as EnvironmentThreadShell;
 }
 
-function createTalkSessionFixture() {
+function createTalkSessionFixture(options?: { readonly named?: boolean }) {
   const sent: Array<{ type: string; [key: string]: unknown }> = [];
   const room = {
     disconnects: 0,
@@ -327,6 +322,14 @@ function createTalkSessionFixture() {
             outputTrack: "t3-voice-output",
             attemptId: "mt-id-1",
             effectiveTransport: "livekit",
+            ...(options?.named
+              ? {
+                  outputTrack: "roomio_audio",
+                  namedAgent: true,
+                  namedSpeechMode: "gemini-live",
+                  talkSessionId: "talk-session-1",
+                }
+              : {}),
           });
           socket.receive({ type: "provider-event", event: { type: "session.created" } });
         });
@@ -338,6 +341,7 @@ function createTalkSessionFixture() {
   let ids = 0;
   const ports: SuperbotTalkPorts = {
     environmentId: ENV,
+    ...(options?.named ? { requireNamedAgent: true as const } : {}),
     requestMicrophone: vi.fn(async () => true),
     mediaSocketUrl: vi.fn(async () => "wss://env.example/ws/voice-realtime?wsTicket=1"),
     createSocket: () => {
@@ -392,6 +396,86 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     pickFilesMock.mockClear();
     appAtomRegistry.set(composerDraftsAtom, {});
     vi.useRealTimers();
+  });
+
+  it("renders Named Talk live transcript and stays quiet while reconnecting", async () => {
+    const talkFixture = createTalkSessionFixture({ named: true });
+    vi.mocked(useEnvironmentServerConfig).mockReturnValue({
+      settings: {
+        superbotThreadId: SUPERBOT_ID,
+        voiceRouterThreadId: SUPERBOT_ID,
+        liveKitVoice: { geminiVoice: "Kore" },
+      },
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          status: "ready",
+          models: [{ slug: "gpt-6.2-sol", name: "GPT-6.2 Sol", isDefault: true }],
+        },
+      ],
+      environment: { capabilities: { voiceRealtime: true, liveKitVoiceRuntime: true } },
+    } as unknown as ServerConfig);
+    vi.mocked(useProjects).mockReturnValue([makeProject(PROJ_MAIN, "t3superbot")]);
+    vi.mocked(useThreadShells).mockReturnValue([
+      makeThread(SUPERBOT_ID, PROJ_MAIN, "Superbot", "idle"),
+    ]);
+    vi.mocked(useEnvironmentThread).mockImplementation(
+      () =>
+        ({
+          status: "live",
+          error: Option.none(),
+          data: Option.some({ messages: [], visibleTurnItems: [], runs: [], runtimeRequests: [] }),
+        }) as unknown as ReturnType<typeof useEnvironmentThread>,
+    );
+
+    await act(async () => {
+      startMobileTalk({ target: TARGET, targetTitle: "Superbot", ports: talkFixture.ports });
+    });
+    await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
+
+    await act(async () => {
+      talkFixture.socket.receive({
+        type: "provider-event",
+        event: {
+          type: "t3.named-transcript.user",
+          item_id: "turn-1",
+          transcript: "Is the deploy green?",
+          confirmed: true,
+        },
+      });
+      talkFixture.socket.receive({
+        type: "provider-event",
+        event: {
+          type: "t3.named-transcript.assistant",
+          item_id: "run-1",
+          transcript: "Yes, the deploy is green.",
+          confirmed: true,
+        },
+      });
+    });
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<Harness onCollapse={vi.fn()} onStartOrRetryTalk={vi.fn()} />);
+    });
+    expect(container.textContent).toContain("You: Is the deploy green?");
+    expect(container.textContent).toContain("Yes, the deploy is green.");
+
+    // A dropped connection is a quiet background reconnect: no error card, no Try again.
+    await act(async () => {
+      talkFixture.socket.onclose?.({ code: 1006, wasClean: false });
+    });
+    expect(getMobileTalkSnapshot().state.phase).toBe("reconnecting");
+    expect(container.textContent).toContain("Reconnecting");
+    expect(container.textContent).not.toContain("Try again");
+    expect(container.textContent).not.toContain("Connection issue");
+    expect(container.textContent).toContain("Yes, the deploy is green.");
+
+    await act(async () => root.unmount());
   });
 
   it("delivers Project -> Harness -> Work Thread scope, project-scoped running list, immutable conversation labels, real tile feed with feed-only pause, independent audio controls, persistent composer after End Talk, and zero-footprint appearance overlay", async () => {
@@ -578,9 +662,13 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
 
     // 2. Always-visible conversation shows Human, Superbot, and Mobile UI review, and NEVER leaks raw tool events
     expect(container.textContent).toContain("Check the iPhone layout.");
-    expect(container.textContent).toContain("I asked Mobile UI review to verify the safe-area spacing.");
+    expect(container.textContent).toContain(
+      "I asked Mobile UI review to verify the safe-area spacing.",
+    );
     expect(container.textContent).toContain("Bottom controls clear the home indicator cleanly.");
-    expect(container.textContent).not.toContain("SECRET_RAW_TOOL_EVENT_MUST_NOT_APPEAR_IN_CONVERSATION");
+    expect(container.textContent).not.toContain(
+      "SECRET_RAW_TOOL_EVENT_MUST_NOT_APPEAR_IN_CONVERSATION",
+    );
     expect(container.textContent).not.toContain("Raw execution output should not leak");
 
     // 3. Project-scoped running count opens Threads in t3superbot status list; switching thread retains earlier thread label & never restarts Talk
@@ -883,7 +971,9 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     expect(container.textContent).toContain(
       "Check the spacing. Keep `const inset = 12` and /Users/dev/app/src/layout.ts.",
     );
-    expect(container.textContent).toContain("I asked Mobile UI review to check the bottom spacing.");
+    expect(container.textContent).toContain(
+      "I asked Mobile UI review to check the bottom spacing.",
+    );
     expect(container.textContent).not.toContain("## Verification Report");
     expect(container.textContent).not.toContain("file:///");
     expect(container.textContent).not.toContain("run:99887766");

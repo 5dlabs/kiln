@@ -1,5 +1,6 @@
 import {
   openRealtimeVoiceConversation,
+  openSupervisedRealtimeVoiceConversation,
   type RealtimeConversationRecord,
   type RealtimeLiveKitRoomInput,
   type RealtimeVoiceConversation,
@@ -47,8 +48,14 @@ export function openElevenRealtimeConversation(input: {
   readonly bargeInOptions?: SpeechBargeInGateOptions;
   readonly createSocket?: (url: string, protocols?: string[]) => WebSocket;
   readonly connectRoom?: typeof connectLiveKitRoom;
+  /**
+   * Named Talk: mints a fresh one-use socket URL. When set, drops reconnect quietly in the
+   * background instead of ending the session.
+   */
+  readonly reconnectUrl?: () => Promise<string>;
 }): RealtimeVoiceConversation {
   const {
+    reconnectUrl,
     microphoneStream,
     createSocket,
     connectRoom,
@@ -56,7 +63,7 @@ export function openElevenRealtimeConversation(input: {
     onReplySpeaking,
     ...shared
   } = input;
-  return openRealtimeVoiceConversation({
+  const options: Parameters<typeof openRealtimeVoiceConversation>[0] = {
     ...shared,
     ...(createSocket
       ? {
@@ -78,5 +85,8 @@ export function openElevenRealtimeConversation(input: {
       onRoomConnection?.(connection);
       return connection;
     },
-  });
+  };
+  return reconnectUrl
+    ? openSupervisedRealtimeVoiceConversation({ ...options, reconnectUrl })
+    : openRealtimeVoiceConversation(options);
 }

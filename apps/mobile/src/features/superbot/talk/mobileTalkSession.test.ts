@@ -21,6 +21,7 @@ import {
   isMobileTalkActive,
   openMobileTalkView,
   registerMobileTalkBeforeStart,
+  resetMobileTalkTranscriptsForTest,
   setMobileTalkMicMuted,
   setMobileTalkSpeakerMuted,
   startMobileTalk,
@@ -106,7 +107,7 @@ function syntheticPorts(options?: {
     record: openRealtimeConversationRecord(createMemoryRealtimeConversationStorage(), "t", () => 1),
     newId: () => `id-${++ids}`,
   };
-  return { ports, room };
+  return { ports, room, socket };
 }
 
 afterEach(() => {
@@ -115,6 +116,52 @@ afterEach(() => {
 });
 
 describe("mobileTalkSession", () => {
+  it("keeps the Named Talk live transcript in the snapshot and on disk for the thread", async () => {
+    resetMobileTalkTranscriptsForTest();
+    const storage = createMemoryRealtimeConversationStorage();
+    const synthetic = syntheticPorts({ named: true });
+    const ports = { ...synthetic.ports, transcriptStorage: storage };
+    startMobileTalk({ target: TARGET, targetTitle: "Superbot", ports });
+    await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
+    synthetic.socket.receive({
+      type: "provider-event",
+      event: {
+        type: "t3.named-transcript.user",
+        item_id: "turn-1",
+        transcript: "Is the deploy green?",
+        confirmed: true,
+      },
+    });
+    synthetic.socket.receive({
+      type: "provider-event",
+      event: {
+        type: "t3.named-transcript.assistant",
+        item_id: "run-1",
+        transcript: "Yes, deploy is green.",
+        confirmed: true,
+      },
+    });
+    expect(getMobileTalkSnapshot().transcript.map((entry) => entry.text)).toEqual([
+      "Is the deploy green?",
+      "Yes, deploy is green.",
+    ]);
+    stopMobileTalk();
+    expect(getMobileTalkSnapshot().transcript).toEqual([]);
+
+    // A new app session reloads the thread's transcript from disk.
+    resetMobileTalkTranscriptsForTest();
+    startMobileTalk({
+      target: TARGET,
+      targetTitle: "Superbot",
+      ports: { ...syntheticPorts({ named: true }).ports, transcriptStorage: storage },
+    });
+    await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
+    expect(getMobileTalkSnapshot().transcript.map((entry) => entry.text)).toEqual([
+      "Is the deploy green?",
+      "Yes, deploy is green.",
+    ]);
+  });
+
   it("runs before-start cleanup hooks, connects to LiveKit, and stops cleanly", async () => {
     const cancelDictation = vi.fn();
     const unregister = registerMobileTalkBeforeStart(cancelDictation);

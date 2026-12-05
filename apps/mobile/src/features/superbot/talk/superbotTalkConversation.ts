@@ -1,6 +1,9 @@
 import {
   openRealtimeVoiceConversation,
+  openSupervisedRealtimeVoiceConversation,
   type RealtimeConversationRecord,
+  type RealtimeConversationStorage,
+  type RealtimeNamedTranscriptEntry,
   type RealtimeVoiceConversation,
   type RealtimeVoiceDiagnostic,
   type RealtimeVoiceSocket,
@@ -35,7 +38,27 @@ export interface SuperbotTalkPorts {
     signal: AbortSignal,
   ) => Promise<MobileLiveKitRoomConnection>;
   readonly record: RealtimeConversationRecord;
+  /** Where the live transcript is kept between reconnects and launches; memory when omitted. */
+  readonly transcriptStorage?: RealtimeConversationStorage;
   readonly newId: () => string;
+}
+
+export type SuperbotTalkTranscriptEntry = RealtimeNamedTranscriptEntry;
+
+/** Approval and proof-key failures are permanent: retrying the ticket cannot fix them. */
+export function namedTalkTicketErrorMessage(error: unknown): string | null {
+  const tagged = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
+  if (
+    error instanceof Error &&
+    (tagged === "NamedTalkOwnerApprovalRequiredError" ||
+      tagged === "NamedTalkProofKeyUnavailableError" ||
+      error.name === "NamedTalkOwnerApprovalRequiredError" ||
+      error.name === "NamedTalkProofKeyUnavailableError") &&
+    error.message.trim().length > 0
+  ) {
+    return error.message;
+  }
+  return null;
 }
 
 export interface SuperbotTalkSession {
@@ -61,6 +84,14 @@ export function startSuperbotTalk(input: {
   readonly prepareVoice?: () => Promise<void>;
   readonly onState: (state: SuperbotTalkState, caption?: string | null) => void;
   readonly onDiagnostic?: (diagnostic: RealtimeVoiceDiagnostic) => void;
+  /** Named Talk: live transcript lines, so the phone shows the words as well as the voice. */
+  readonly onTranscript?: (entry: SuperbotTalkTranscriptEntry) => void;
+  /** Test seam for the reconnect supervisor's backoff. */
+  readonly reconnectPolicy?: {
+    readonly initialDelayMs?: number;
+    readonly maxDelayMs?: number;
+    readonly giveUpAfterMs?: number;
+  };
 }): SuperbotTalkSession {
   const { ports, target } = input;
   const roomLifecycle = new AbortController();
@@ -116,22 +147,13 @@ export function startSuperbotTalk(input: {
     try {
       url = await ports.mediaSocketUrl();
     } catch (error) {
-      const tagged =
-        typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
-      if (
-        error instanceof Error &&
-        (tagged === "NamedTalkOwnerApprovalRequiredError" ||
-          tagged === "NamedTalkProofKeyUnavailableError" ||
-          error.name === "NamedTalkOwnerApprovalRequiredError" ||
-          error.name === "NamedTalkProofKeyUnavailableError") &&
-        error.message.trim().length > 0
-      ) {
-        return fail(error.message);
-      }
-      return fail("Couldn't authorize a voice connection to this environment.");
+      return fail(
+        namedTalkTicketErrorMessage(error) ??
+          "Couldn't authorize a voice connection to this environment.",
+      );
     }
     if (done) return;
-    conversation = openRealtimeVoiceConversation({
+    const options = {
       url,
       threadId: target.threadId,
       modelSelection,
@@ -161,13 +183,20 @@ export function startSuperbotTalk(input: {
       },
       ...(input.onDiagnostic ? { onDiagnostic: input.onDiagnostic } : {}),
       onAcknowledged: () => undefined,
-      onTarget: (threadId) => {
+      ...(input.onTranscript
+        ? {
+            onNamedTranscript: (entry: RealtimeNamedTranscriptEntry) => {
+              if (!done) input.onTranscript?.(entry);
+            },
+          }
+        : {}),
+      onTarget: (threadId: ThreadId) => {
         if (threadId !== target.threadId) fail("The voice session moved to a different chat.");
       },
       newOperationId: () => `mo-${ports.newId()}`,
       record: ports.record,
       ...(ports.createSocket ? { createSocket: ports.createSocket } : {}),
-      connectRoom: (roomInput) => {
+      connectRoom: (roomInput: MobileLiveKitRoomInput) => {
         const pending = ports.connectRoom(
           ports.requireNamedAgent
             ? {
@@ -195,7 +224,16 @@ export function startSuperbotTalk(input: {
         );
         return pending;
       },
-    });
+    } satisfies Parameters<typeof openRealtimeVoiceConversation>[0];
+    // Named Talk is one permanent session: drops reconnect quietly with a fresh ticket.
+    conversation = ports.requireNamedAgent
+      ? openSupervisedRealtimeVoiceConversation({
+          ...options,
+          reconnectUrl: () => ports.mediaSocketUrl(),
+          hardUrlErrorMessage: namedTalkTicketErrorMessage,
+          ...(input.reconnectPolicy ? { policy: input.reconnectPolicy } : {}),
+        })
+      : openRealtimeVoiceConversation(options);
     if (micMuted) {
       conversation.setMicMuted(true);
     }

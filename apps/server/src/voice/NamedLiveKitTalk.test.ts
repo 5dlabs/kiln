@@ -39,6 +39,7 @@ import {
   isDevNamedTalkNetworkExposed,
   isLoopbackRemoteAddress,
   makeNamedTalkOpener,
+  resolveNamedTalkTimeoutMs,
   NAMED_TALK_IDLE_TIMEOUT_MS,
   NAMED_TALK_MAX_LIFETIME_MS,
   NamedTalkStartupError,
@@ -899,6 +900,8 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         idleTimeoutMs?: number;
         maxLifetimeMs?: number;
         isBusy?: () => Promise<boolean> | boolean;
+        onTranscript?: Parameters<typeof open>[0]["onTranscript"];
+        resumeTalkSessionId?: string;
       } = {},
     ) =>
       open({
@@ -917,6 +920,10 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         ...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
         ...(options.maxLifetimeMs !== undefined ? { maxLifetimeMs: options.maxLifetimeMs } : {}),
         ...(options.isBusy !== undefined ? { isBusy: options.isBusy } : {}),
+        ...(options.onTranscript !== undefined ? { onTranscript: options.onTranscript } : {}),
+        ...(options.resumeTalkSessionId !== undefined
+          ? { resumeTalkSessionId: options.resumeTalkSessionId }
+          : {}),
         onRun: () => undefined,
         onAcknowledgment: () => undefined,
         submit: options.submit ?? (async () => ({ status: "completed", text: "ok" })),
@@ -991,6 +998,60 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
       expect(harness.createdRooms).toHaveLength(2);
       await session2.stop();
       expect(harness.deletedRooms).toEqual(harness.createdRooms);
+    } finally {
+      vi.useRealTimers();
+      await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it("runs as a permanent session with zero timeouts, forwards transcript lines, and lets a resume preempt its own stale lease", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const directory = await NodeFSP.mkdtemp("/tmp/t3-perm-");
+    await NodeFSP.chmod(directory, 0o700);
+    const harness = createHarness(directory);
+    const transcript: Array<{ role: string; id: string; text: string }> = [];
+    const turnDone = Promise.withResolvers<void>();
+    let ended1 = 0;
+    try {
+      expect(resolveNamedTalkTimeoutMs(0)).toBe(0);
+      expect(resolveNamedTalkTimeoutMs(-5)).toBe(1);
+      const session1 = await harness.openSession({
+        idleTimeoutMs: 0,
+        maxLifetimeMs: 0,
+        onTranscript: (entry) => {
+          transcript.push(entry);
+          if (entry.role === "assistant") turnDone.resolve();
+        },
+        submit: async (_op, _text, onRun, _signal, _onText, _completedOnly, onAccepted) => {
+          onAccepted?.();
+          onRun("run-1", "msg-1");
+          return { status: "completed", text: "Deploy is green." };
+        },
+        ended: () => {
+          ended1 += 1;
+        },
+      });
+      expect(session1.talkSessionId).toMatch(/^[a-zA-Z0-9_-]{1,128}$/);
+
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000);
+      expect(harness.deletedRooms).toEqual([]);
+      expect(ended1).toBe(0);
+
+      harness
+        .getSocket()
+        .write(JSON.stringify({ type: "turn", turnId: "turn-1", text: "Is it green?" }) + "\n");
+      await turnDone.promise;
+      expect(transcript).toEqual([
+        { role: "user", id: "turn-1", text: "Is it green?" },
+        { role: "assistant", id: "run-1", text: "Deploy is green." },
+      ]);
+
+      await expect(harness.openSession()).rejects.toMatchObject({ reason: "concurrent-session" });
+      const session2 = await harness.openSession({ resumeTalkSessionId: session1.talkSessionId });
+      expect(ended1).toBe(1);
+      expect(harness.deletedRooms).toEqual([harness.createdRooms[0]]);
+      expect(harness.audits.some((a) => a.event === "resume-preempt")).toBe(true);
+      await session2.stop();
     } finally {
       vi.useRealTimers();
       await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);

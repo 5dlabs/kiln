@@ -796,7 +796,16 @@ export async function startVoiceConversation(input: {
         threadId: resolvedRealtimeThreadId,
         ...(initialModelSelection ? { modelSelection: initialModelSelection } : {}),
         ...(attemptId ? { attemptId } : {}),
-        ...(input.requireNamedAgent ? { requireNamedAgent: true } : {}),
+        ...(input.requireNamedAgent
+          ? {
+              requireNamedAgent: true,
+              // Named Talk is one permanent session: reconnect quietly with a fresh ticket.
+              reconnectUrl: () =>
+                runEnvironmentSpeech(
+                  getEnvironmentMediaSocketUrl(input.prepared, VOICE_REALTIME_PATH),
+                ),
+            }
+          : {}),
         onDiagnostic: (diagnostic) => {
           if (!isCurrent()) return;
           realtimeDiagnostic = diagnostic;

@@ -13,8 +13,20 @@ export {
   type RealtimeVoiceConversation,
   type RealtimeVoiceConversationOptions,
   type RealtimeVoiceDiagnostic,
+  type RealtimeVoiceEnd,
+  type RealtimeNamedTranscriptEntry,
   type RealtimeVoiceSocket,
+  NAMED_TALK_KEEPALIVE_INTERVAL_MS,
+  NAMED_TALK_KEEPALIVE_TIMEOUT_MS,
 } from "./realtimeSession.ts";
+export {
+  DEFAULT_REALTIME_RECONNECT_POLICY,
+  isTransientRealtimeEnd,
+  openSupervisedRealtimeVoiceConversation,
+  realtimeReconnectDelayMs,
+  type RealtimeReconnectPolicy,
+  type SupervisedRealtimeVoiceConversationOptions,
+} from "./realtimeSupervisor.ts";
 export {
   createRealtimeVoiceTimeline,
   type CreateRealtimeVoiceTimelineOptions,

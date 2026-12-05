@@ -94,9 +94,15 @@ const shell = (id: ThreadId) =>
 function connection(url: string) {
   const socket = new WebSocket(url);
   const received: Array<VoiceRealtimeEvent> = [];
+  // Named Talk transcript lines arrive interleaved with turn events; tests read them separately.
+  const transcripts: Array<{ type: string; item_id?: string; transcript?: string }> = [];
   let waiting: ReturnType<typeof Promise.withResolvers<VoiceRealtimeEvent>> | undefined;
   socket.addEventListener("message", ({ data }) => {
     const frame = decode(data);
+    if (frame.type === "provider-event" && frame.event.type.startsWith("t3.named-transcript.")) {
+      transcripts.push(frame.event);
+      return;
+    }
     if (waiting) {
       waiting.resolve(frame);
       waiting = undefined;
@@ -104,6 +110,7 @@ function connection(url: string) {
   });
   return {
     socket,
+    transcripts,
     opened: new Promise((resolve) => socket.addEventListener("open", resolve)),
     closed: new Promise((resolve) => socket.addEventListener("close", resolve)),
     send: (command: object) => socket.send(JSON.stringify(command)),
@@ -3822,6 +3829,25 @@ it.live(
           status: "completed",
           text: "Grounded audio narration answer.",
         });
+        // Live text for the phone: the heard turn and the reply, as final transcript lines.
+        await vi.waitFor(() => expect(s1.transcripts).toHaveLength(2));
+        expect(s1.transcripts).toEqual([
+          {
+            type: "t3.named-transcript.user",
+            item_id: "gate2-turn-1",
+            transcript: "Check the plan.",
+            confirmed: true,
+          },
+          {
+            type: "t3.named-transcript.assistant",
+            item_id: runId,
+            transcript: "Grounded audio narration answer.",
+            confirmed: true,
+          },
+        ]);
+        // Heartbeat: a keepalive is answered without disturbing the session.
+        s1.send({ type: "keepalive" });
+        expect(await s1.next()).toMatchObject({ event: { type: "t3.keepalive" } });
         s1.send({ type: "stop" });
         await s1.closed;
         expect(deletedRooms).toEqual([createdRooms[0]]);

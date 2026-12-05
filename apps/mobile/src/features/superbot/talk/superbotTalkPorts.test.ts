@@ -17,6 +17,11 @@ import { createSuperbotTalkPorts } from "./superbotTalkPorts";
 vi.mock("../../../lib/uuid", () => ({ uuidv4: () => "test-id" }));
 vi.mock("expo-audio", () => ({ requestRecordingPermissionsAsync: vi.fn() }));
 vi.mock("./liveKitTalkRoom", () => ({ connectLiveKitTalkRoom: vi.fn() }));
+vi.mock("./superbotTalkStorage", async () => {
+  const { createMemoryRealtimeConversationStorage } =
+    await import("@t3tools/client-runtime/voice-conversation");
+  return { createFileTalkStorage: () => createMemoryRealtimeConversationStorage() };
+});
 vi.mock("../../voice-input/voiceDestination", () => ({ runSpeech: vi.fn() }));
 
 const environmentId = EnvironmentId.make("mobile-talk-test");
