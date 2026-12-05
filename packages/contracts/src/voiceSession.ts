@@ -541,8 +541,12 @@ export const VoiceRealtimeCommand = Schema.Union([
     attemptId: Schema.optional(VoiceOperationId),
     requiredTransport: Schema.optional(VoiceRealtimeTransport),
     modelSelection: Schema.optional(ModelSelection),
+    /** Named Talk only: the previous Talk session this connection silently replaces. */
+    resumeTalkSessionId: Schema.optional(VoiceOperationId),
   }),
   Schema.Struct({ type: Schema.Literal("select"), threadId: ThreadId }),
+  /** Heartbeat; the server answers with a `t3.keepalive` provider event. */
+  Schema.Struct({ type: Schema.Literal("keepalive") }),
   /** One finished spoken turn, sent to the chat as the user's message. */
   Schema.Struct({
     type: Schema.Literal("submit"),
@@ -599,6 +603,8 @@ export const VoiceRealtimeEvent = Schema.Union([
     outputTrack: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
     namedAgent: Schema.optional(Schema.Boolean),
     namedSpeechMode: Schema.optional(Schema.Literals(["fixture", "google-split", "gemini-live"])),
+    /** Named Talk only: resume token a reconnect sends back as `resumeTalkSessionId`. */
+    talkSessionId: Schema.optional(VoiceOperationId),
     attemptId: Schema.optional(VoiceOperationId),
     selectedTransport: Schema.optional(VoiceRealtimeTransport),
     effectiveTransport: Schema.optional(VoiceRealtimeTransport),

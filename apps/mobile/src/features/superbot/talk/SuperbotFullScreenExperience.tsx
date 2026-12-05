@@ -523,6 +523,10 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
 
   // Optional Talk audio state & controls.
   const talkActive = isMobileTalkActive(talk.state);
+  // The phone shows Talk's words as well as its voice: the last few live transcript lines.
+  const liveTranscript = talk.transcript
+    .filter((entry) => classifyNonHumanTranscriptBlockReason(entry.text) === null)
+    .slice(-3);
   const isConnecting =
     unavailableError === null &&
     (talk.state.phase === "connecting" || talk.state.phase === "reconnecting");
@@ -1099,7 +1103,27 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
                 {stateLabel}
               </Text>
             </View>
-            {talk.caption && classifyNonHumanTranscriptBlockReason(talk.caption) === null ? (
+            {liveTranscript.length > 0 ? (
+              <View
+                accessibilityLiveRegion="polite"
+                className="gap-0.5 px-6 pb-1"
+                testID="superbot-talk-live-transcript"
+              >
+                {liveTranscript.map((entry) => (
+                  <Text
+                    key={entry.id}
+                    textRole="footnote"
+                    style={{
+                      color: entry.role === "user" ? SUPERBOT_PALETTE.muted : SUPERBOT_PALETTE.sand,
+                    }}
+                    className="text-center"
+                    numberOfLines={entry.role === "assistant" ? 3 : 2}
+                  >
+                    {entry.role === "user" ? `You: ${entry.text}` : entry.text}
+                  </Text>
+                ))}
+              </View>
+            ) : talk.caption && classifyNonHumanTranscriptBlockReason(talk.caption) === null ? (
               <Text
                 accessibilityLiveRegion="polite"
                 textRole="footnote"

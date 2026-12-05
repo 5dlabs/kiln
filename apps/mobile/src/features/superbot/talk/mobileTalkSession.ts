@@ -1,3 +1,4 @@
+import type { RealtimeConversationStorage } from "@t3tools/client-runtime/voice-conversation";
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
@@ -8,6 +9,7 @@ import {
   type SuperbotTalkPorts,
   type SuperbotTalkSession,
   type SuperbotTalkTarget,
+  type SuperbotTalkTranscriptEntry,
 } from "./superbotTalkConversation";
 
 export interface MobileTalkSnapshot {
@@ -15,6 +17,8 @@ export interface MobileTalkSnapshot {
   readonly target: SuperbotTalkTarget | null;
   readonly targetTitle: string | null;
   readonly caption: string | null;
+  /** Live Talk transcript for the Superbot thread, newest last. */
+  readonly transcript: ReadonlyArray<SuperbotTalkTranscriptEntry>;
   readonly micMuted: boolean;
   readonly speakerMuted: boolean;
 }
@@ -30,9 +34,62 @@ const STOPPED: MobileTalkSnapshot = {
   target: null,
   targetTitle: null,
   caption: null,
+  transcript: [],
   micMuted: false,
   speakerMuted: false,
 };
+
+const TRANSCRIPT_LIMIT = 50;
+const transcripts = new Map<string, ReadonlyArray<SuperbotTalkTranscriptEntry>>();
+
+function transcriptKey(target: SuperbotTalkTarget): string {
+  return `superbot-talk-transcript.${target.environmentId}.${target.threadId}`;
+}
+
+function isTranscriptEntry(value: unknown): value is SuperbotTalkTranscriptEntry {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.id === "string" &&
+    (entry.role === "user" || entry.role === "assistant") &&
+    typeof entry.text === "string" &&
+    typeof entry.final === "boolean"
+  );
+}
+
+function loadTalkTranscript(
+  target: SuperbotTalkTarget,
+  storage: RealtimeConversationStorage | undefined,
+): ReadonlyArray<SuperbotTalkTranscriptEntry> {
+  const key = transcriptKey(target);
+  const cached = transcripts.get(key);
+  if (cached) return cached;
+  let loaded: ReadonlyArray<SuperbotTalkTranscriptEntry> = [];
+  try {
+    const raw = storage?.getItem(key);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) loaded = parsed.filter(isTranscriptEntry).slice(-TRANSCRIPT_LIMIT);
+  } catch {
+    loaded = [];
+  }
+  transcripts.set(key, loaded);
+  return loaded;
+}
+
+export function appendTalkTranscript(
+  list: ReadonlyArray<SuperbotTalkTranscriptEntry>,
+  entry: SuperbotTalkTranscriptEntry,
+): ReadonlyArray<SuperbotTalkTranscriptEntry> {
+  const index = list.findIndex((existing) => existing.id === entry.id);
+  const next =
+    index >= 0 ? list.map((existing, i) => (i === index ? entry : existing)) : [...list, entry];
+  return next.slice(-TRANSCRIPT_LIMIT);
+}
+
+/** Test seam: forgets transcripts cached for this app session. */
+export function resetMobileTalkTranscriptsForTest(): void {
+  transcripts.clear();
+}
 
 const CLOSED_PRESENTATION: MobileTalkPresentationState = {
   openEnvironmentId: null,
@@ -163,8 +220,22 @@ export function startMobileTalk(input: {
   const owner: ActiveTalkSession = { session: null };
   current = owner;
   const { ports, target, targetTitle } = input;
+  let transcript = loadTalkTranscript(target, ports.transcriptStorage);
   const session = startSuperbotTalk({
     target,
+    onTranscript(entry) {
+      transcript = appendTalkTranscript(transcript, entry);
+      const key = transcriptKey(target);
+      transcripts.set(key, transcript);
+      try {
+        ports.transcriptStorage?.setItem(key, JSON.stringify(transcript));
+      } catch {
+        // The in-memory copy still serves this app session.
+      }
+      if (current === owner && isMobileTalkActive(snapshot.state)) {
+        publish({ ...snapshot, transcript });
+      }
+    },
     ...(ports.requireNamedAgent
       ? { prepareVoice: () => applyPendingTalkVoice(target.environmentId) }
       : {}),
@@ -186,6 +257,7 @@ export function startMobileTalk(input: {
           target,
           targetTitle,
           caption: state.phase === "speaking" ? caption : null,
+          transcript,
           micMuted: isMobileTalkActive(state) ? snapshot.micMuted : false,
           speakerMuted: isMobileTalkActive(state) ? snapshot.speakerMuted : false,
         });

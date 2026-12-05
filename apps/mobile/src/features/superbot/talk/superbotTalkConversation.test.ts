@@ -16,7 +16,11 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { SuperbotTalkState } from "./superbotTalk.logic";
-import { startSuperbotTalk, type SuperbotTalkPorts } from "./superbotTalkConversation";
+import {
+  startSuperbotTalk,
+  type SuperbotTalkPorts,
+  type SuperbotTalkTranscriptEntry,
+} from "./superbotTalkConversation";
 
 const ENV = EnvironmentId.make("env-mini");
 const OTHER_ENV = EnvironmentId.make("env-other");
@@ -88,6 +92,7 @@ function synthetic(
   const sockets: FakeSocket[] = [];
   const states: SuperbotTalkState[] = [];
   const diagnostics: RealtimeVoiceDiagnostic[] = [];
+  const transcript: SuperbotTalkTranscriptEntry[] = [];
   const room = {
     input: null as RealtimeLiveKitRoomInput | null,
     disconnects: 0,
@@ -133,10 +138,14 @@ function synthetic(
     ports,
     onState: (state) => states.push(state),
     onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+    onTranscript: (entry) => transcript.push(entry),
+    reconnectPolicy: { initialDelayMs: 5, maxDelayMs: 5 },
   });
   return {
     ports,
     session,
+    sockets,
+    transcript,
     states,
     diagnostics,
     room,
@@ -552,5 +561,103 @@ describe("startSuperbotTalk over the shared realtime engine", () => {
         error: "This device cannot create a hardware-backed proof key for paired Named Talk.",
       }),
     );
+  });
+
+  describe("Named Talk as one permanent session", () => {
+    const namedGrant = (talkSessionId: string) =>
+      roomReady({
+        outputTrack: "roomio_audio",
+        namedAgent: true,
+        namedSpeechMode: "gemini-live",
+        talkSessionId,
+      });
+    async function namedLive(talk: ReturnType<typeof synthetic>, index: number) {
+      await vi.waitFor(() => expect(talk.sockets.length).toBeGreaterThan(index));
+      const socket = talk.sockets[index]!;
+      socket.onopen?.();
+      socket.receive(namedGrant(`talk-${index}`));
+      talk.room.resolve(talk.connection);
+      socket.receive(providerEvent({ type: "session.created" }));
+      talk.room.input?.onConnected();
+    }
+    const neverErrored = (talk: ReturnType<typeof synthetic>) =>
+      talk.states.every((state) => state.phase !== "error" && state.error === null);
+
+    it("forwards named transcript lines to the phone", async () => {
+      const talk = synthetic({ requireNamedAgent: true });
+      await namedLive(talk, 0);
+      await vi.waitFor(() => expect(talk.phase()).toBe("listening"));
+      talk.sockets[0]!.receive(
+        providerEvent({
+          type: "t3.named-transcript.user",
+          item_id: "turn-1",
+          transcript: "Is the deploy green?",
+          confirmed: true,
+        }),
+      );
+      talk.sockets[0]!.receive(
+        providerEvent({
+          type: "t3.named-transcript.assistant",
+          item_id: "run-1",
+          transcript: "Yes, deploy is green.",
+          confirmed: true,
+        }),
+      );
+      expect(talk.transcript).toEqual([
+        { id: "user:turn-1", role: "user", text: "Is the deploy green?", final: true },
+        { id: "assistant:run-1", role: "assistant", text: "Yes, deploy is green.", final: true },
+      ]);
+      talk.session.stop();
+    });
+
+    it("reconnects with a fresh ticket after a forced socket close, without an error", async () => {
+      const talk = synthetic({ requireNamedAgent: true });
+      await namedLive(talk, 0);
+      await vi.waitFor(() => expect(talk.phase()).toBe("listening"));
+      talk.sockets[0]!.onclose?.({ code: 1006, wasClean: false });
+      expect(talk.phase()).toBe("reconnecting");
+      await namedLive(talk, 1);
+      await vi.waitFor(() => expect(talk.phase()).toBe("listening"));
+      expect(talk.ports.mediaSocketUrl).toHaveBeenCalledTimes(2);
+      expect(talk.sockets[1]!.ofType("start")[0]).toMatchObject({ resumeTalkSessionId: "talk-0" });
+      expect(neverErrored(talk)).toBe(true);
+      talk.session.stop();
+      expect(talk.phase()).toBe("stopped");
+    });
+
+    it("reconnects after a LiveKit room drop, without an error", async () => {
+      const talk = synthetic({ requireNamedAgent: true });
+      await namedLive(talk, 0);
+      await vi.waitFor(() => expect(talk.phase()).toBe("listening"));
+      talk.room.input?.onDisconnected();
+      expect(talk.phase()).toBe("reconnecting");
+      await namedLive(talk, 1);
+      await vi.waitFor(() => expect(talk.phase()).toBe("listening"));
+      expect(neverErrored(talk)).toBe(true);
+      talk.session.stop();
+    });
+
+    it("surfaces a permanent ticket refusal during reconnect", async () => {
+      let calls = 0;
+      const talk = synthetic({
+        requireNamedAgent: true,
+        mediaSocketUrl: vi.fn(async () => {
+          calls += 1;
+          if (calls === 1) return "wss://env.example/ws/voice-realtime?wsTicket=one-use";
+          throw Object.assign(new Error("Approve Named Talk for this device on your Mac."), {
+            name: "NamedTalkOwnerApprovalRequiredError",
+          });
+        }),
+      });
+      await namedLive(talk, 0);
+      await vi.waitFor(() => expect(talk.phase()).toBe("listening"));
+      talk.sockets[0]!.onclose?.({ code: 1006 });
+      await vi.waitFor(() =>
+        expect(talk.states.at(-1)).toEqual({
+          phase: "error",
+          error: "Approve Named Talk for this device on your Mac.",
+        }),
+      );
+    });
   });
 });

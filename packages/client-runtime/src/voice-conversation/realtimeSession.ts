@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - imperative WebSocket and LiveKit callbacks own and clear their connect and response deadlines.
+// @effect-diagnostics globalTimers:off globalDate:off - imperative WebSocket and LiveKit callbacks own and clear their connect, response and heartbeat deadlines.
 import {
   VoiceRealtimeEvent,
   type GeminiLiveVoiceSetting,
@@ -124,6 +124,29 @@ export interface RealtimeVoiceDiagnostic {
   readonly browserAudioPlaying?: true;
 }
 
+/** How one conversation ended; a supervisor uses it to decide whether to reconnect quietly. */
+export interface RealtimeVoiceEnd {
+  readonly cause: RealtimeVoiceEndingCause;
+  readonly message?: string;
+  /** The server's error category, when a control rejection carried one. */
+  readonly category?: VoiceRealtimeErrorCategory;
+  /** True once the conversation went live at least once. */
+  readonly wasLive: boolean;
+}
+
+/** One final line of Named Talk transcript, forwarded by the server as it happens. */
+export interface RealtimeNamedTranscriptEntry {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly final: boolean;
+}
+
+/** Named Talk heartbeat: a keepalive goes out this often while the session is open. */
+export const NAMED_TALK_KEEPALIVE_INTERVAL_MS = 15_000;
+/** Named Talk heartbeat: no server frame for this long means the connection is dead. */
+export const NAMED_TALK_KEEPALIVE_TIMEOUT_MS = 45_000;
+
 export interface RealtimeVoiceConversationOptions {
   readonly url: string;
   readonly threadId: ThreadId;
@@ -149,6 +172,14 @@ export interface RealtimeVoiceConversationOptions {
   readonly onState: (state: VoiceConversationState) => void;
   readonly onAcknowledged: () => void;
   readonly onNamedTurnSettled?: () => void;
+  /** Named Talk: final transcript lines (user heard, assistant reply) as the server sends them. */
+  readonly onNamedTranscript?: (entry: RealtimeNamedTranscriptEntry) => void;
+  /** Named Talk: the server's resume token for this session. */
+  readonly onTalkSession?: (talkSessionId: string) => void;
+  /** Named Talk: the previous session this connection replaces after a drop. */
+  readonly resumeTalkSessionId?: string;
+  /** Called once, just before the final `ended`/`failed` state, with why it ended. */
+  readonly onEnded?: (end: RealtimeVoiceEnd) => void;
   readonly newOperationId: () => string;
   readonly record: RealtimeConversationRecord;
   readonly timeline?: RealtimeVoiceTimeline;
@@ -461,10 +492,29 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
   };
   let namedAgent = false;
   let pendingNamedInterrupts = 0;
+  let wasLive = false;
+  let lastRejectionCategory: VoiceRealtimeErrorCategory | undefined;
+  let lastInboundAt = Date.now();
+  let keepalive: ReturnType<typeof setInterval> | undefined;
+  const startKeepalive = () => {
+    if (keepalive !== undefined || closed) return;
+    lastInboundAt = Date.now();
+    keepalive = setInterval(() => {
+      if (closed) return;
+      if (Date.now() - lastInboundAt > NAMED_TALK_KEEPALIVE_TIMEOUT_MS) {
+        log("control-close", "transport", { opened: controlOpened });
+        finish("control-close", "T3 stopped answering the realtime connection.");
+        return;
+      }
+      sendControl({ type: "keepalive" });
+    }, NAMED_TALK_KEEPALIVE_INTERVAL_MS);
+  };
   const maybeGoLive = () => {
     if (closed || state.phase === "live" || !sessionCreated) return;
     if (transport === "livekit" && !roomConnected) return;
     clearTimeout(connectDeadline);
+    wasLive = true;
+    if (namedAgent) startKeepalive();
     update({ phase: "live" });
     if (!namedAgent) {
       for (const operationId of input.record.pending()) recover(operationId);
@@ -497,6 +547,8 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
     clearTimeout(connectDeadline);
     clearTimeout(responseIdle);
     clearTimeout(responseLimit);
+    clearInterval(keepalive);
+    keepalive = undefined;
     settlePlayback();
     input.playback?.reset();
     const activeRoom = room;
@@ -510,6 +562,14 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
     }
     provider?.close();
     control.close();
+    input.onEnded?.({
+      cause,
+      ...(message ? { message } : {}),
+      ...(cause === "control-rejected" && lastRejectionCategory
+        ? { category: lastRejectionCategory }
+        : {}),
+      wasLive,
+    });
     update({
       phase: message ? "failed" : "ended",
       error: message ? { reason: "connection", message } : null,
@@ -1031,10 +1091,12 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
       threadId: input.threadId,
       ...(startAttemptId ? { attemptId: startAttemptId } : {}),
       ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+      ...(input.resumeTalkSessionId ? { resumeTalkSessionId: input.resumeTalkSessionId } : {}),
     });
   };
   control.onmessage = ({ data }) => {
     if (closed || !input.canSend()) return finish("consent-revoked");
+    lastInboundAt = Date.now();
     const decoded = decode(data);
     if (decoded._tag !== "Some") {
       if (input.strictControlFrames) {
@@ -1143,6 +1205,7 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
         );
       }
       namedAgent = event.namedAgent === true;
+      if (namedAgent && event.talkSessionId) input.onTalkSession?.(event.talkSessionId);
       transport = "livekit";
       input.onTransport?.("livekit");
       if (event.selectedTransport) confirmedSelectedTransport = event.selectedTransport;
@@ -1272,6 +1335,21 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
       return;
     }
     if (event.type === "provider-event") {
+      if (event.event.type === "t3.keepalive") return;
+      const namedTranscript = /^t3\.named-transcript\.(user|assistant)$/.exec(event.event.type);
+      if (namedTranscript) {
+        const text = event.event.transcript?.trim() ?? "";
+        const role = namedTranscript[1] as "user" | "assistant";
+        if (namedAgent && text) {
+          input.onNamedTranscript?.({
+            id: `${role}:${event.event.item_id ?? input.newOperationId()}`,
+            role,
+            text,
+            final: event.event.confirmed !== false,
+          });
+        }
+        return;
+      }
       if (namedAgent && event.event.type !== "session.created") {
         if (event.event.type === "t3.named-interrupted") {
           pendingNamedInterrupts = Math.max(0, pendingNamedInterrupts - 1);
@@ -1331,6 +1409,7 @@ export function openRealtimeVoiceConversation(input: RealtimeVoiceConversationOp
       return;
     }
     if (event.type === "error" && event.operationId === undefined) {
+      lastRejectionCategory = event.category;
       input.onDiagnostic?.({
         attemptId: event.attemptId ?? attemptId,
         ...(event.stage ? { stage: event.stage } : {}),

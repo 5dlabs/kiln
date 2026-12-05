@@ -1216,11 +1216,20 @@ export interface NamedTalkInput {
   readonly geminiVoice?: GeminiLiveVoiceSetting | undefined;
   readonly signal: AbortSignal;
   readonly nowSeconds: () => Promise<number>;
+  /** Zero disables the idle timeout. */
   readonly idleTimeoutMs?: number;
+  /** Zero disables the max-lifetime timeout. */
   readonly maxLifetimeMs?: number;
+  /**
+   * The `talkSessionId` of a previous session on this server that the caller is replacing after a
+   * dropped connection. When it is still leased, it is stopped instead of refusing the new one.
+   */
+  readonly resumeTalkSessionId?: string | undefined;
   readonly isBusy?: () => Promise<boolean> | boolean;
   readonly onRun: () => void;
   readonly onAcknowledgment: () => void;
+  /** Final transcript lines: the user's heard turn and the reply text spoken back. */
+  readonly onTranscript?: (entry: NamedTalkTranscriptEntry) => void;
   readonly submit: (
     operation: string,
     text: string,
@@ -1233,6 +1242,17 @@ export interface NamedTalkInput {
   ) => Promise<{ text: string; status: string }>;
   readonly ended: () => void;
   readonly audit: (event: string, details: Record<string, string>) => void;
+}
+
+export interface NamedTalkTranscriptEntry {
+  readonly role: "user" | "assistant";
+  readonly id: string;
+  readonly text: string;
+}
+
+/** Zero means disabled; anything else is clamped to at least one millisecond. */
+export function resolveNamedTalkTimeoutMs(value: number): number {
+  return value === 0 ? 0 : Math.max(1, value);
 }
 
 export function makeNamedTalkOpener(
@@ -1250,7 +1270,17 @@ export function makeNamedTalkOpener(
   },
 ) {
   let leased = false;
+  let active: { readonly id: string; readonly preempt: () => Promise<void> } | undefined;
   return async function openNamedTalk(input: NamedTalkInput) {
+    if (
+      leased &&
+      active !== undefined &&
+      input.resumeTalkSessionId !== undefined &&
+      input.resumeTalkSessionId === active.id
+    ) {
+      input.audit("resume-preempt", { previousTalkSessionId: active.id });
+      await active.preempt();
+    }
     if (leased) {
       throw new NamedTalkStartupError({ stage: "named-dispatch", reason: "concurrent-session" });
     }
@@ -1265,12 +1295,10 @@ export function makeNamedTalkOpener(
     ) {
       throw new NamedTalkStartupError({ stage: "config", reason: "config" });
     }
-    const idleTimeoutMs = Math.max(
-      1,
+    const idleTimeoutMs = resolveNamedTalkTimeoutMs(
       input.idleTimeoutMs ?? defaults?.idleTimeoutMs ?? NAMED_TALK_IDLE_TIMEOUT_MS,
     );
-    const maxLifetimeMs = Math.max(
-      1,
+    const maxLifetimeMs = resolveNamedTalkTimeoutMs(
       input.maxLifetimeMs ?? defaults?.maxLifetimeMs ?? NAMED_TALK_MAX_LIFETIME_MS,
     );
     leased = true;
@@ -1328,7 +1356,7 @@ export function makeNamedTalkOpener(
     };
     const armIdleTimer = () => {
       disarmIdleTimer();
-      if (stopped || !ready || turn) return;
+      if (stopped || !ready || turn || idleTimeoutMs === 0) return;
       // @effect-diagnostics-next-line globalTimers:off -- Plain async Node net server session idle timer.
       idleTimer = setTimeout(() => {
         idleTimer = undefined;
@@ -1358,7 +1386,7 @@ export function makeNamedTalkOpener(
       }, idleTimeoutMs);
     };
     const armMaxLifetimeTimer = () => {
-      if (maxLifetimeTimer !== undefined || stopped) return;
+      if (maxLifetimeTimer !== undefined || stopped || maxLifetimeMs === 0) return;
       // @effect-diagnostics-next-line globalTimers:off -- Plain async Node net server session max-lifetime timer.
       maxLifetimeTimer = setTimeout(() => {
         maxLifetimeTimer = undefined;
@@ -1478,6 +1506,11 @@ export function makeNamedTalkOpener(
                 return void socket.destroy();
               heard.add(turnId);
             }
+            input.onTranscript?.({
+              role: "user",
+              id: typeof turnId === "string" ? turnId : `${correlationId}-${ordinal + 1}`,
+              text: frame.text,
+            });
             let boundRunId: string | undefined;
             const operation = `${correlationId}-${++ordinal}`;
             const active = new AbortController();
@@ -1535,8 +1568,14 @@ export function makeNamedTalkOpener(
                     !active.signal.aborted &&
                     result.status === "completed" &&
                     result.text
-                  )
+                  ) {
                     input.onRun();
+                    input.onTranscript?.({
+                      role: "assistant",
+                      id: boundRunId ?? operation,
+                      text: result.text,
+                    });
+                  }
                   send({
                     type: "result",
                     ...result,
@@ -1576,8 +1615,10 @@ export function makeNamedTalkOpener(
             audit("cleanup-failed");
           }
         }
+        if (active?.id === correlationId) active = undefined;
         leased = false;
       })());
+    active = { id: correlationId, preempt: () => stop().finally(notifyEnded) };
     const deadline = AbortSignal.any([input.signal, AbortSignal.timeout(10000)]);
     const onAbort = () => workerReady.reject(new Error("Named Talk worker unavailable."));
     deadline.addEventListener("abort", onAbort, { once: true });
@@ -1626,6 +1667,8 @@ export function makeNamedTalkOpener(
         interrupt,
         setVoice,
         speechMode,
+        // Optional in the type so fakes and older openers stay valid.
+        ...({ talkSessionId: correlationId } as { readonly talkSessionId?: string }),
         inputTrack: LIVEKIT_VOICE_INPUT_TRACK,
         outputTrack: "roomio_audio",
         token: mintLiveKitAccessToken({
