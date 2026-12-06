@@ -13,86 +13,26 @@ import {
   DEFAULT_PROGRESS_INITIAL_DELAY_MS,
   DEFAULT_PROGRESS_MIN_INTERVAL_MS,
 } from "./t3Llm.ts";
-import type { T3ThreadClient, T3TurnProgressMilestone } from "./t3ThreadClientTypes.ts";
+import { RecentSpeech } from "@t3tools/shared/voiceEcho";
+import type {
+  NowMap,
+  T3ThreadClient,
+  T3TurnEffort,
+  T3TurnProgressMilestone,
+} from "./t3ThreadClientTypes.ts";
+import {
+  NULL_MEMORY_RECALL,
+  classifyCoordinatorVoiceInput,
+  resolveCandidate,
+  routeByRules,
+  type AnswerModel,
+  type MemoryRecall,
+  type VoiceRoute,
+  type VoiceRouteDecision,
+  type VoiceRuleOutcome,
+} from "./voiceRouter.ts";
 
-const BACKCHANNEL_FILLERS = new Set([
-  "mm",
-  "mhm",
-  "mm hmm",
-  "mmhmm",
-  "uh huh",
-  "hmm",
-  "hm",
-  "uh",
-  "um",
-  "ah",
-  "oh",
-]);
-
-const OVER_SPEECH_AFFIRMATIONS = new Set([
-  "yeah",
-  "yep",
-  "yes",
-  "ok",
-  "okay",
-  "right",
-  "sure",
-  "i see",
-  "got it",
-  "cool",
-]);
-
-const ACOUSTIC_STOP_COMMANDS = new Set([
-  "stop",
-  "stop talking",
-  "stop it",
-  "shut up",
-  "enough",
-  "quiet",
-  "be quiet",
-  "mute",
-  "hold that thought",
-]);
-
-function normalizeSpokenText(text: string): string {
-  return text
-    .normalize("NFKC")
-    .toLocaleLowerCase("en")
-    .replace(/[^\p{L}\p{N}']+/gu, " ")
-    .trim();
-}
-
-export type ClassifiedVoiceInput =
-  | { readonly kind: "ignored" }
-  | { readonly kind: "acoustic_stop"; readonly command: string }
-  | { readonly kind: "utterance"; readonly text: string };
-
-/**
- * Classifies finalized live speech before queueing or acknowledging:
- * - Short noise and backchannels are ignored so they never queue or trigger fake receipts.
- * - Explicit acoustic stop/quiet phrases silence speech playback ONLY without cancelling T3 work.
- * - Normal finalized utterances enter the FIFO turn coordinator.
- */
-export function classifyCoordinatorVoiceInput(
-  text: string,
-  overSpeech: boolean,
-): ClassifiedVoiceInput {
-  const normalized = normalizeSpokenText(text);
-  if (normalized.length < 2) {
-    return { kind: "ignored" };
-  }
-  if (
-    BACKCHANNEL_FILLERS.has(normalized) ||
-    (overSpeech && OVER_SPEECH_AFFIRMATIONS.has(normalized))
-  ) {
-    return { kind: "ignored" };
-  }
-  const stripped = normalized.replace(/^(?:please|hey)\s+|\s+please$/g, "");
-  if (ACOUSTIC_STOP_COMMANDS.has(stripped)) {
-    return { kind: "acoustic_stop", command: stripped };
-  }
-  return { kind: "utterance", text: text.trim() };
-}
+export { classifyCoordinatorVoiceInput, type ClassifiedVoiceInput } from "./voiceRouter.ts";
 
 export type CoordinatorProjectionEventType =
   | "turn_heard"
@@ -106,7 +46,10 @@ export type CoordinatorProjectionEventType =
   | "turn_completed"
   | "turn_timed_out"
   | "acoustic_interrupted"
-  | "explicit_cancel";
+  | "explicit_cancel"
+  | "echo_dropped"
+  | "voice_command"
+  | "local_answer_scheduled";
 
 export interface CoordinatorProjectionEvent {
   readonly type: CoordinatorProjectionEventType;
@@ -143,29 +86,63 @@ export interface SuperbotTurnCoordinatorOptions {
   readonly onObservedModel?: ((provider: string, model: string) => void) | undefined;
   readonly onActiveRunChanged?: ((runId: string | null) => void) | undefined;
   readonly now?: (() => number) | undefined;
+  /** Named Talk only: the server's `now` map and the frames that act on it. */
+  readonly routingHost?: VoiceRoutingHost | undefined;
+  readonly answerModel?: AnswerModel | null | undefined;
+  readonly memory?: MemoryRecall | undefined;
+  readonly onRouteDecision?: ((entry: VoiceRouteLogEntry) => void) | undefined;
+}
+
+export interface VoiceRoutingHost {
+  getNowMap(): NowMap | null;
+  /** Resolves true only when the server confirmed it interrupted that run. */
+  interruptTask(input: {
+    readonly turnId: string;
+    readonly threadId: string;
+    readonly runId: string;
+  }): Promise<boolean>;
+  reportLocalTurn(input: {
+    readonly turnId: string;
+    readonly route: "answer" | "command" | "recall";
+    readonly text: string;
+    readonly answer: string;
+  }): void;
+}
+
+/** One line per routing decision. Fixed reason codes only, never utterance text. */
+export interface VoiceRouteLogEntry {
+  readonly ts: number;
+  readonly turnId: string;
+  readonly route: VoiceRoute;
+  readonly confidence: number;
+  readonly reason: string;
+  readonly latencyMs: number;
+  readonly modelLatencyMs?: number | undefined;
+  readonly effort?: T3TurnEffort | undefined;
 }
 
 interface QueuedTurn {
   readonly turnId: string;
   readonly text: string;
   readonly acknowledgedAsFollowUp: boolean;
+  readonly narrate: boolean;
+  readonly effort: T3TurnEffort;
 }
 
 export type HandleUtteranceResult =
-  | { readonly action: "ignored" }
+  | { readonly action: "ignored"; readonly reason?: "echo" }
+  | { readonly action: "command"; readonly turnId: string; readonly target: "active_turn" | "task" }
+  | { readonly action: "routing"; readonly turnId: string }
+  | { readonly action: "answered"; readonly turnId: string }
   | { readonly action: "duplicate" }
   | { readonly action: "acoustic_stop"; readonly command: string }
   | { readonly action: "dispatched"; readonly turnId: string }
   | { readonly action: "queued_followup"; readonly turnId: string; readonly queueDepth: number };
 
 /**
- * Decouples live voice hearing/acknowledgment from slow durable Superbot T3 turn execution:
- * - The voice layer stays attentive and promptly acknowledges finalized follow-ups while a slow
- *   T3 turn is active, without stopping that active T3 turn or declaring it done.
- * - Distinct finalized utterances are forwarded to the durable Superbot T3 client in strict FIFO
- *   order without dropping, reordering, or double-dispatching.
- * - Acoustic barge-in and spoken "stop"/"quiet" silence playback ONLY without cancelling T3 runs;
- *   explicit Stop/disconnect (`cancelAll`) cancels both playback and active T3 execution.
+ * Keeps voice attentive while slow T3 turns run: handoffs go to T3 in strict FIFO order, follow-ups
+ * get a prompt receipt, and spoken "stop"/"quiet" silences playback only. `cancelAll` (explicit
+ * Stop, disconnect, or a spoken "cancel it") also aborts the active T3 turn.
  */
 export class SuperbotTurnCoordinator {
   private readonly client: T3ThreadClient;
@@ -182,6 +159,15 @@ export class SuperbotTurnCoordinator {
   private readonly onObservedModel: ((provider: string, model: string) => void) | undefined;
   private readonly onActiveRunChanged: ((runId: string | null) => void) | undefined;
   private readonly now: () => number;
+  private readonly routingHost: VoiceRoutingHost | undefined;
+  private answerModel: AnswerModel | null;
+  private readonly memory: MemoryRecall;
+  private readonly onRouteDecision: ((entry: VoiceRouteLogEntry) => void) | undefined;
+  private readonly recentSpeech: RecentSpeech;
+  /** Keeps handoffs in spoken order while an earlier utterance waits on the fast model. */
+  private routeTail: Promise<void> = Promise.resolve();
+  private pendingRoutes = 0;
+  private routingController = new AbortController();
 
   private readonly heard = new Set<string>();
   private readonly fifoQueue: QueuedTurn[] = [];
@@ -219,6 +205,20 @@ export class SuperbotTurnCoordinator {
     this.onObservedModel = options.onObservedModel;
     this.onActiveRunChanged = options.onActiveRunChanged;
     this.now = options.now ?? (() => Date.now());
+    this.routingHost = options.routingHost;
+    this.answerModel = options.answerModel ?? null;
+    this.memory = options.memory ?? NULL_MEMORY_RECALL;
+    this.onRouteDecision = options.onRouteDecision;
+    this.recentSpeech = new RecentSpeech(this.now);
+  }
+
+  /** Text Superbot actually said, so its echo in the microphone is not taken as the user. */
+  noteSpoken(text: string): void {
+    this.recentSpeech.note(text);
+  }
+
+  setAnswerModel(model: AnswerModel | null): void {
+    this.answerModel = model;
   }
 
   private record(
@@ -261,8 +261,10 @@ export class SuperbotTurnCoordinator {
     if (!turnId) {
       return { action: "ignored" };
     }
+    const startedAt = performance.now();
     const classified = classifyCoordinatorVoiceInput(input.text, input.overSpeech ?? false);
     if (classified.kind === "ignored") {
+      this.logRoute(turnId, { route: "drop", confidence: 1, reason: "noise" }, startedAt);
       return { action: "ignored" };
     }
     if (classified.kind === "acoustic_stop") {
@@ -275,25 +277,166 @@ export class SuperbotTurnCoordinator {
     this.heard.add(turnId);
     this.record("turn_heard", { turnId });
 
+    const outcome = routeByRules({
+      text: classified.text,
+      overSpeech: input.overSpeech,
+      nowMs: this.now(),
+      isEcho: (heard) => this.recentSpeech.isEcho(heard),
+      hasActiveVoiceTurn: this.activeTurn !== null && !this.activeTurn.controller.signal.aborted,
+      nowMap: this.routingHost?.getNowMap() ?? null,
+      answerEnabled: this.answerModel !== null && this.routingHost !== undefined,
+    });
+    if (outcome.route === "answer_candidate" || outcome.route === "recall_candidate") {
+      this.resolveInOrder(turnId, classified.text, outcome, startedAt);
+      return { action: "routing", turnId };
+    }
+    this.logRoute(turnId, outcome, startedAt);
+    return this.applyDecision(turnId, classified.text, outcome, false);
+  }
+
+  private logRoute(turnId: string, decision: VoiceRouteDecision, startedAt: number): void {
+    try {
+      this.onRouteDecision?.({
+        ts: this.now(),
+        turnId,
+        route: decision.route,
+        confidence: decision.confidence,
+        reason: decision.reason,
+        latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
+        ...(decision.modelLatencyMs !== undefined
+          ? { modelLatencyMs: decision.modelLatencyMs }
+          : {}),
+        ...(decision.route === "handoff" ? { effort: decision.effort } : {}),
+      });
+    } catch {
+      // Logging never blocks routing.
+    }
+  }
+
+  private resolveInOrder(
+    turnId: string,
+    text: string,
+    outcome: Exclude<VoiceRuleOutcome, VoiceRouteDecision>,
+    startedAt: number,
+  ): void {
+    const generation = this.generation;
+    this.pendingRoutes += 1;
+    const decided = resolveCandidate({
+      text,
+      outcome,
+      model: this.answerModel,
+      memory: this.memory,
+      signal: this.routingController.signal,
+      now: this.now,
+    });
+    this.routeTail = this.routeTail
+      .then(async () => {
+        const decision = await decided;
+        this.pendingRoutes -= 1;
+        this.logRoute(turnId, decision, startedAt);
+        if (this.closed || generation !== this.generation) return;
+        this.applyDecision(turnId, text, decision, true);
+      })
+      .catch(() => undefined);
+  }
+
+  /** `inOrder` is true when called from the route chain, where earlier utterances already settled. */
+  private applyDecision(
+    turnId: string,
+    text: string,
+    decision: VoiceRouteDecision,
+    inOrder: boolean,
+  ): HandleUtteranceResult {
+    switch (decision.route) {
+      case "drop":
+        this.record("echo_dropped", { turnId, reason: decision.reason });
+        return decision.reason === "echo"
+          ? { action: "ignored", reason: "echo" }
+          : { action: "ignored" };
+      case "command":
+        return this.runCommand(turnId, text, decision.target);
+      case "answer":
+      case "recall":
+        this.speakLocalAnswer(turnId, text, decision.route, decision.answer);
+        return { action: "answered", turnId };
+      case "handoff": {
+        const entry = { text, narrate: decision.narrate, effort: decision.effort };
+        if (inOrder || this.pendingRoutes === 0) return this.enqueueTurn(turnId, entry);
+        const generation = this.generation;
+        this.routeTail = this.routeTail.then(() => {
+          if (!this.closed && generation === this.generation) this.enqueueTurn(turnId, entry);
+        });
+        return { action: "routing", turnId };
+      }
+    }
+  }
+
+  private runCommand(
+    turnId: string,
+    text: string,
+    target: Extract<VoiceRouteDecision, { route: "command" }>["target"],
+  ): HandleUtteranceResult {
+    this.record("voice_command", { turnId, reason: target.kind });
+    if (target.kind === "active_turn") {
+      this.cancelAll("voice_command_cancel");
+      return { action: "command", turnId, target: "active_turn" };
+    }
+    const host = this.routingHost;
+    if (host) {
+      const generation = this.generation;
+      void host
+        .interruptTask({ turnId, threadId: target.threadId, runId: target.runId })
+        .then((ok) => {
+          if (!ok || this.closed || generation !== this.generation) return;
+          const title = target.title.trim().slice(0, 80);
+          this.speakLocalAnswer(
+            turnId,
+            text,
+            "command",
+            title ? `Okay, I cancelled ${title}.` : "Okay, I cancelled that task.",
+          );
+        })
+        .catch(() => undefined);
+    }
+    return { action: "command", turnId, target: "task" };
+  }
+
+  private speakLocalAnswer(
+    turnId: string,
+    text: string,
+    route: "answer" | "command" | "recall",
+    answer: string,
+  ): void {
+    this.record("local_answer_scheduled", { turnId, reason: route });
+    this.recentSpeech.note(answer);
+    this.scheduleSpeech(`${RESULT_MARKER}${answer}`);
+    try {
+      this.routingHost?.reportLocalTurn({ turnId, route, text, answer });
+    } catch {
+      // The channel may be closing; the spoken answer already went out.
+    }
+  }
+
+  private enqueueTurn(
+    turnId: string,
+    turn: { readonly text: string; readonly narrate: boolean; readonly effort: T3TurnEffort },
+  ): HandleUtteranceResult {
     const isFollowUpWhileBusy =
       this.activeTurn !== null && !this.activeTurn.controller.signal.aborted;
     this.fifoQueue.push({
       turnId,
-      text: classified.text,
+      ...turn,
       acknowledgedAsFollowUp: isFollowUpWhileBusy,
     });
 
     if (isFollowUpWhileBusy) {
       this.record("followup_queued", { turnId });
       this.record("followup_receipt_scheduled", { turnId });
+      const activity = phraseForProgressMilestone(this.lastProgressMilestone);
+      // The generated receipt is noted when the narrator reports it; the user's words never are.
+      if (activity) this.recentSpeech.note(activity);
       // Promptly acknowledge receipt without stopping the active T3 turn or declaring it done.
-      this.scheduleSpeech(
-        encodeFollowUpSegment(
-          turnId,
-          classified.text,
-          phraseForProgressMilestone(this.lastProgressMilestone),
-        ),
-      );
+      this.scheduleSpeech(encodeFollowUpSegment(turnId, turn.text, activity));
       return {
         action: "queued_followup",
         turnId,
@@ -333,6 +476,8 @@ export class SuperbotTurnCoordinator {
   cancelAll(reason = "explicit_stop"): void {
     this.generation += 1;
     this.fifoQueue.length = 0;
+    this.routingController.abort();
+    this.routingController = new AbortController();
     this.onPreemptNarration?.();
     const current = this.activeTurn;
     this.record("explicit_cancel", {
@@ -366,6 +511,7 @@ export class SuperbotTurnCoordinator {
   }
 
   async waitForIdle(): Promise<void> {
+    await this.routeTail;
     await this.drainPromise;
   }
 
@@ -440,6 +586,7 @@ export class SuperbotTurnCoordinator {
         threadId: this.threadId,
         text: entry.text,
         turnId: entry.turnId,
+        effort: entry.effort,
         correlationId: this.diagnostics?.correlationId,
         signal: turnSignal,
         onAccepted: () => {
@@ -447,7 +594,7 @@ export class SuperbotTurnCoordinator {
           accepted = true;
           acceptedAt = this.now();
           this.record("turn_accepted", { turnId: entry.turnId });
-          if (!entry.acknowledgedAsFollowUp) {
+          if (!entry.acknowledgedAsFollowUp && entry.narrate) {
             this.record("early_plan_scheduled", { turnId: entry.turnId });
             this.scheduleSpeech(
               this.earlyPlan ? encodePlanSegment(entry.turnId, entry.text) : ACK_MARKER,
@@ -474,7 +621,7 @@ export class SuperbotTurnCoordinator {
           // Record the latest step immediately so a follow-up receipt can name it,
           // even if spoken progress is still delayed or rate-limited.
           this.lastProgressMilestone = event.milestone;
-          if (event.milestone === lastSpokenMilestone) {
+          if (!entry.narrate || event.milestone === lastSpokenMilestone) {
             return;
           }
           if (progressCount >= this.maxProgressUpdatesPerTurn) {
@@ -533,6 +680,7 @@ export class SuperbotTurnCoordinator {
         this.onPreemptNarration?.(entry.turnId);
         this.completedTurnIds.push(entry.turnId);
         this.record("final_scheduled", { turnId: entry.turnId, runId: active.runId });
+        this.recentSpeech.note(result.text);
         this.scheduleSpeech(`${RESULT_MARKER}${result.text}`);
         this.record("turn_completed", { turnId: entry.turnId, runId: active.runId });
       }

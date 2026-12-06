@@ -2,6 +2,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
   isSecretReference,
   isValidGeminiLiveApiKey,
   LiveKitProjectUrl,
@@ -15,8 +16,8 @@ import {
   type VoiceRealtimeProviderEndCause,
   type VoiceRealtimeProviderEvent,
   type VoiceRealtimeTransport,
-  type RunId,
-  type ThreadId,
+  RunId,
+  ThreadId,
   VoiceSessionError,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -56,8 +57,10 @@ import {
   readDevNamedTalkPairedGrant,
   withNamedTalkSessionLock,
 } from "./namedTalkIngress.ts";
+import { makeNamedTalkNowMap } from "./NamedTalkNowMap.ts";
 import { bindNamedTalkThreadWork } from "./NamedTalkThreadWork.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -199,6 +202,7 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
     const config = yield* Effect.serviceOption(ServerConfig);
     const environment = yield* Effect.serviceOption(ServerEnvironment);
     const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+    const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
     const managedEndpointRuntime = yield* Effect.serviceOption(
       CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
     );
@@ -763,6 +767,27 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                 yield* Effect.addFinalizer(() =>
                   Effect.promise(() => namedSession?.stop() ?? Promise.resolve()),
                 );
+                const scopedProjectId =
+                  projectSuperbotThreadId !== null &&
+                  selected.target.threadId === projectSuperbotThreadId
+                    ? selected.target.projectId
+                    : null;
+                const nowMap = yield* makeNamedTalkNowMap({
+                  threads,
+                  target: selected.target,
+                  scopedProjectId,
+                  superbot: { title: selected.title, modelSelection: selected.modelSelection },
+                  environmentLabel: yield* environment.value.getDescriptor.pipe(
+                    Effect.map((descriptor) => descriptor.label),
+                    Effect.catchCause(() => Effect.succeed(String(environmentId))),
+                  ),
+                  project: Option.isNone(projects)
+                    ? null
+                    : yield* projects.value.getShell(selected.target.projectId).pipe(
+                        Effect.map(Option.getOrNull),
+                        Effect.catchCause(() => Effect.succeed(null)),
+                      ),
+                });
                 namedSession = yield* Effect.tryPromise({
                   try: (signal) =>
                     openNamedTalk({
@@ -800,11 +825,6 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                               );
                             if (targetBusy) return true;
                             if (typeof threads.getShellSnapshot !== "function") return false;
-                            const scopedProjectId =
-                              projectSuperbotThreadId !== null &&
-                              selected.target.threadId === projectSuperbotThreadId
-                                ? selected.target.projectId
-                                : null;
                             return yield* threads
                               .getShellSnapshot({
                                 location: "active",
@@ -851,6 +871,28 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                         selected.modelSelection,
                       ),
                       ended,
+                      interruptTask: (task) =>
+                        run(
+                          Effect.gen(function* () {
+                            const shell = yield* threads.getThreadShell(
+                              ThreadId.make(task.threadId),
+                            );
+                            if (shell === null) return yield* Effect.fail("task-unavailable");
+                            const result = yield* threads.interruptThread({
+                              projectId: shell.projectId,
+                              threadId: shell.id,
+                              runId: RunId.make(task.runId),
+                              commandId: CommandId.make(`named-talk-command:${task.turnId}`),
+                              reason: "Voice command",
+                            });
+                            if (result.type !== "interrupt_requested") {
+                              return yield* Effect.fail("task-not-running");
+                            }
+                          }),
+                        ),
+                      onLocalTurn: (exchange) => {
+                        void run(nowMap.noteLocalTurn(exchange));
+                      },
                       audit: (event, details) => {
                         void run(
                           Effect.logInfo("Named LiveKit Talk", {
@@ -885,6 +927,15 @@ export const voiceRealtimeRouteLayer = Layer.unwrap(
                   },
                 });
                 const activeNamedSession = namedSession;
+                const publishNowMap = activeNamedSession.publishNowMap;
+                if (publishNowMap !== undefined) {
+                  yield* nowMap.run(publishNowMap).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Named Talk now map stopped", { cause }),
+                    ),
+                    Effect.forkIn(scope),
+                  );
+                }
                 lastObservedGeminiVoice = liveKitVoice.geminiVoice;
                 const settingsChanges = yield* settings.subscribeChanges;
                 yield* settingsChanges.pipe(

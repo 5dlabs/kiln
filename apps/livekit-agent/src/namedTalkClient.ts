@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off -- Plain Node livekit-agent worker, not an Effect runtime.
 import * as NodeNet from "node:net";
 import * as NodeReadline from "node:readline";
 import {
@@ -7,7 +8,12 @@ import {
 } from "@t3tools/contracts";
 import { registerRedactedSecret } from "./diagnostics.ts";
 import {
+  NOW_MAP_SECTION_NAMES,
   isProgressMilestone,
+  type NowMap,
+  type NowMapSectionName,
+  type NowMapWhere,
+  type NowMapWho,
   type T3ThreadClient,
   type T3TurnResult,
   type T3TurnSubmitInput,
@@ -27,6 +33,144 @@ function isValidNamedTalkThreadId(value: unknown): value is string {
 
 function isValidNamedTalkGeminiVoice(value: unknown): value is string {
   return typeof value === "string" && (value === "" || isValidGeminiLiveVoice(value));
+}
+
+const NOW_MAP_MAX_TEXT_CHARS = 6000;
+const NOW_MAP_MAX_TASKS = 8;
+const NOW_MAP_MAX_TITLE_CHARS = 200;
+const LOCAL_TURN_MAX_CHARS = 2000;
+const COMMAND_RESULT_TIMEOUT_MS = 3000;
+const NOW_SECTION_NAME_SET = new Set<string>(NOW_MAP_SECTION_NAMES);
+
+const isEpochMs = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+const NOW_MAP_MAX_FIELD_CHARS = 200;
+const NOW_MAP_MAX_WORKERS = 8;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+const capField = (value: string) => value.slice(0, NOW_MAP_MAX_FIELD_CHARS);
+const capNullable = (value: string | null) => (value === null ? null : capField(value));
+
+/** `undefined` when absent (an older server), `null` when malformed. */
+function parseWhere(value: unknown): NowMapWhere | null | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    typeof value.environment !== "string" ||
+    typeof value.project !== "string" ||
+    typeof value.thread !== "string" ||
+    !isNullableString(value.branch) ||
+    !isNullableString(value.worktree)
+  ) {
+    return null;
+  }
+  return {
+    environment: capField(value.environment),
+    project: capField(value.project),
+    thread: capField(value.thread),
+    branch: capNullable(value.branch),
+    worktree: capNullable(value.worktree),
+  };
+}
+
+function parseWho(value: unknown): NowMapWho | null | undefined {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    !isRecord(value.superbot) ||
+    typeof value.superbot.provider !== "string" ||
+    typeof value.superbot.model !== "string" ||
+    !Array.isArray(value.workers)
+  ) {
+    return null;
+  }
+  const workers: Array<NowMapWho["workers"][number]> = [];
+  for (const worker of value.workers.slice(0, NOW_MAP_MAX_WORKERS)) {
+    if (
+      !isRecord(worker) ||
+      !isValidNamedTalkThreadId(worker.threadId) ||
+      typeof worker.title !== "string" ||
+      typeof worker.provider !== "string" ||
+      typeof worker.model !== "string"
+    ) {
+      return null;
+    }
+    workers.push({
+      threadId: worker.threadId,
+      title: capField(worker.title),
+      provider: capField(worker.provider),
+      model: capField(worker.model),
+    });
+  }
+  return {
+    superbot: {
+      provider: capField(value.superbot.provider),
+      model: capField(value.superbot.model),
+    },
+    workers,
+  };
+}
+
+/** Validates a `now` frame. A malformed one is a protocol violation; oversize parts are trimmed. */
+export function parseNowFrame(frame: Record<string, unknown>): NowMap | null {
+  const { version, builtAt, text, sections, tasks } = frame;
+  const where = parseWhere(frame.where);
+  const who = parseWho(frame.who);
+  if (where === null || who === null) return null;
+  if (
+    !Number.isSafeInteger(version) ||
+    !isEpochMs(builtAt) ||
+    typeof text !== "string" ||
+    !Array.isArray(sections) ||
+    !Array.isArray(tasks)
+  ) {
+    return null;
+  }
+  const parsedSections: Array<{ name: NowMapSectionName; asOf: number }> = [];
+  for (const section of sections.slice(0, NOW_MAP_SECTION_NAMES.length)) {
+    if (
+      typeof section !== "object" ||
+      section === null ||
+      typeof section.name !== "string" ||
+      !NOW_SECTION_NAME_SET.has(section.name) ||
+      !isEpochMs(section.asOf)
+    ) {
+      return null;
+    }
+    parsedSections.push({ name: section.name as NowMapSectionName, asOf: section.asOf });
+  }
+  const parsedTasks: NowMap["tasks"][number][] = [];
+  for (const task of tasks.slice(0, NOW_MAP_MAX_TASKS)) {
+    if (
+      typeof task !== "object" ||
+      task === null ||
+      !isValidNamedTalkThreadId(task.threadId) ||
+      typeof task.title !== "string" ||
+      typeof task.status !== "string" ||
+      (task.runId !== null && (typeof task.runId !== "string" || !task.runId))
+    ) {
+      return null;
+    }
+    parsedTasks.push({
+      threadId: task.threadId,
+      title: task.title.slice(0, NOW_MAP_MAX_TITLE_CHARS),
+      status: task.status.slice(0, 32),
+      runId: task.runId,
+    });
+  }
+  return {
+    version: version as number,
+    builtAt,
+    text: text.slice(0, NOW_MAP_MAX_TEXT_CHARS),
+    sections: parsedSections,
+    tasks: parsedTasks,
+    where: where ?? null,
+    who: who ?? null,
+  };
 }
 
 export async function connectNamedTalkWorker(
@@ -77,11 +221,16 @@ export async function connectNamedTalkWorker(
   let onInterrupt: (() => void) | undefined;
   let onDisconnect: (() => void) | undefined;
   let onVoiceChange: ((voice: string | undefined) => void) | undefined;
+  let isReady = false;
+  let nowMap: NowMap | null = null;
+  const pendingCommands = new Map<string, (ok: boolean) => void>();
   const send = (event: object) => socket.write(JSON.stringify(event) + "\n");
   const reject = () => {
     const error = new Error("Named Talk worker channel closed.");
     grant.reject(error);
     pending?.result.reject(error);
+    for (const settle of pendingCommands.values()) settle(false);
+    pendingCommands.clear();
     messages.close();
     socket.destroy();
   };
@@ -137,6 +286,14 @@ export async function connectNamedTalkWorker(
         onVoiceChange?.(currentGeminiVoice);
       } else if (frame.type === "interrupt") {
         onInterrupt?.();
+      } else if (frame.type === "now") {
+        const parsed = parseNowFrame(frame);
+        if (!parsed) return reject();
+        if (!nowMap || parsed.version > nowMap.version) nowMap = parsed;
+      } else if (frame.type === "command-result") {
+        if (typeof frame.turnId !== "string" || typeof frame.ok !== "boolean") return reject();
+        // A late result for a command that already timed out is harmless.
+        pendingCommands.get(frame.turnId)?.(frame.ok);
       } else if (pending && frame.type === "accepted" && speechMode === "gemini-live") {
         if (pending.accepted || pending.runId || frame.turnId !== pending.input.turnId)
           return reject();
@@ -304,7 +461,12 @@ export async function connectNamedTalkWorker(
       const interrupt = () => send({ type: "interrupt" });
       input.signal?.addEventListener("abort", interrupt, { once: true });
       try {
-        send({ type: "turn", text: input.text, turnId: input.turnId });
+        send({
+          type: "turn",
+          text: input.text,
+          turnId: input.turnId,
+          ...(input.effort ? { effort: input.effort } : {}),
+        });
         return await result.promise;
       } finally {
         pending = undefined;
@@ -336,6 +498,42 @@ export async function connectNamedTalkWorker(
     geminiApiKey: accepted.geminiApiKey,
     geminiVoice: accepted.geminiVoice,
     getGeminiVoice: () => currentGeminiVoice,
+    getNowMap: () => nowMap,
+    /** Asks the server to interrupt a task from the latest map. False on refusal, timeout or close. */
+    interruptTask(input: {
+      readonly turnId: string;
+      readonly threadId: string;
+      readonly runId: string;
+    }): Promise<boolean> {
+      if (!isReady || socket.destroyed || pendingCommands.has(input.turnId)) {
+        return Promise.resolve(false);
+      }
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const timer = setTimeout(() => settle(false), COMMAND_RESULT_TIMEOUT_MS);
+      const settle = (ok: boolean) => {
+        clearTimeout(timer);
+        pendingCommands.delete(input.turnId);
+        resolve(ok);
+      };
+      pendingCommands.set(input.turnId, settle);
+      send({ type: "command", action: "interrupt-task", ...input });
+      return promise;
+    },
+    reportLocalTurn(input: {
+      readonly turnId: string;
+      readonly route: "answer" | "command" | "recall";
+      readonly text: string;
+      readonly answer: string;
+    }): void {
+      if (!isReady || socket.destroyed) return;
+      send({
+        type: "local-turn",
+        turnId: input.turnId,
+        route: input.route,
+        text: input.text.slice(0, LOCAL_TURN_MAX_CHARS),
+        answer: input.answer.slice(0, LOCAL_TURN_MAX_CHARS),
+      });
+    },
     ready(
       interrupt: () => void,
       disconnect: () => void,
@@ -348,6 +546,7 @@ export async function connectNamedTalkWorker(
       onVoiceChange = voiceChange;
       speechMode = mode;
       send({ type: "ready", speechMode });
+      isReady = true;
     },
   };
 }

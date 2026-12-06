@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off -- Plain Node livekit-agent worker, not an Effect runtime.
 export type DiagnosticStage =
   | "worker_starting"
   | "worker_registered"
@@ -40,6 +41,8 @@ export type DiagnosticStage =
   | "session_closed"
   | "room_closed"
   | "diagnostics_truncated"
+  | "voice_route_decided"
+  | "voice_router_model"
   | "error";
 
 export interface DiagnosticEvent {

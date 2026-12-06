@@ -33,9 +33,61 @@ export interface T3TurnProgressEvent {
   readonly milestone: T3TurnProgressMilestone;
 }
 
+/** Audit-only hint on a handed-off voice turn; the Named Talk thread pins its own model. */
+export type T3TurnEffort = "light" | "heavy";
+
+export const NOW_MAP_SECTION_NAMES = [
+  "where",
+  "who",
+  "capabilities",
+  "problem",
+  "work",
+  "conversation",
+] as const;
+
+export type NowMapSectionName = (typeof NOW_MAP_SECTION_NAMES)[number];
+
+export interface NowMapTask {
+  readonly threadId: string;
+  readonly title: string;
+  readonly status: string;
+  readonly runId: string | null;
+}
+
+/** The server's latest `now` frame: a stamped picture of server truth for quick local answers. */
+export interface NowMapWhere {
+  readonly environment: string;
+  readonly project: string;
+  readonly thread: string;
+  readonly branch: string | null;
+  readonly worktree: string | null;
+}
+
+export interface NowMapWho {
+  readonly superbot: { readonly provider: string; readonly model: string };
+  readonly workers: ReadonlyArray<{
+    readonly threadId: string;
+    readonly title: string;
+    readonly provider: string;
+    readonly model: string;
+  }>;
+}
+
+export interface NowMap {
+  readonly version: number;
+  readonly builtAt: number;
+  readonly text: string;
+  readonly sections: ReadonlyArray<{ readonly name: NowMapSectionName; readonly asOf: number }>;
+  readonly tasks: ReadonlyArray<NowMapTask>;
+  /** Structured identity facts; they never expire. Null only from a server that predates them. */
+  readonly where: NowMapWhere | null;
+  readonly who: NowMapWho | null;
+}
+
 export interface T3TurnSubmitInput {
   readonly threadId: string;
   readonly text: string;
+  readonly effort?: T3TurnEffort | undefined;
   readonly correlationId?: string | undefined;
   readonly turnId?: string;
   readonly onAccepted?: () => void;
