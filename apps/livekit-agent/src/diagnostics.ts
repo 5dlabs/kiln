@@ -23,6 +23,8 @@ export type DiagnosticStage =
   | "t3_run_cancel_dispatched"
   | "t3_run_cancel_ignored"
   | "stt_transcript_final"
+  | "user_turn_assembled"
+  | "agent_speech_deferred"
   | "tts_synthesis_started"
   | "tts_first_audio_frame"
   | "tts_synthesis_completed"

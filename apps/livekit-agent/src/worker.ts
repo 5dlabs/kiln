@@ -24,11 +24,9 @@ import {
   PROGRESS_MARKER,
   RESULT_MARKER,
 } from "./geminiAcknowledgment.ts";
-import {
-  GEMINI_FINAL_NARRATION_TIMEOUT_MS,
-  GeminiNarrationTTS,
-} from "./geminiNarration.ts";
+import { GEMINI_FINAL_NARRATION_TIMEOUT_MS, GeminiNarrationTTS } from "./geminiNarration.ts";
 import { createSpeechProviders } from "./speechProviders.ts";
+import { createSuperbotFloorGate, type SuperbotFloorGate } from "./superbotFloorGate.ts";
 import { SuperbotTurnCoordinator } from "./superbotTurnCoordinator.ts";
 import { FixtureT3ThreadClient, NativeT3ThreadClient, type T3ThreadClient } from "./t3Client.ts";
 import { connectNamedTalkWorker, NAMED_TALK_PROTOCOL } from "./namedTalkClient.ts";
@@ -181,16 +179,18 @@ export function createSuperbotAgentSessionOptions(input: {
   };
 }
 
+type FinalizedUtteranceSink = Pick<SuperbotFloorGate, "handleFinalizedUtterance">;
+
 export class SuperbotThreadAgent extends voice.Agent {
   private readonly segmentGeminiAcknowledgment: boolean;
-  private readonly turnCoordinator: SuperbotTurnCoordinator | undefined;
+  private readonly turnCoordinator: FinalizedUtteranceSink | undefined;
   private lastLlmTurnDone: Promise<void> = Promise.resolve();
 
   constructor(
     threadId: string,
     options?: {
       readonly segmentGeminiAcknowledgment?: boolean;
-      readonly turnCoordinator?: SuperbotTurnCoordinator | undefined;
+      readonly turnCoordinator?: FinalizedUtteranceSink | undefined;
     },
   ) {
     super({
@@ -420,8 +420,7 @@ export default defineAgent({
       getGeminiVoice: namedJob ? () => namedJob.getGeminiVoice() : undefined,
       requireExplicitGeminiApiKey: named,
     });
-    const geminiTts =
-      speechBundle.tts instanceof GeminiNarrationTTS ? speechBundle.tts : undefined;
+    const geminiTts = speechBundle.tts instanceof GeminiNarrationTTS ? speechBundle.tts : undefined;
     const t3Llm = new T3ThreadLLM({
       noRetry: named,
       geminiAcknowledgment: speechBundle.provider === "gemini-live",
@@ -470,6 +469,17 @@ export default defineAgent({
       }),
     );
 
+    const floorGate: SuperbotFloorGate | undefined =
+      speechBundle.provider === "gemini-live"
+        ? createSuperbotFloorGate({
+            dispatch: (utterance) => {
+              turnCoordinator?.handleFinalizedUtterance(utterance);
+            },
+            speak: (segmentText) =>
+              session.say(segmentText, { allowInterruptions: true, addToChatCtx: false }),
+            diagnostics,
+          })
+        : undefined;
     const turnCoordinator =
       speechBundle.provider === "gemini-live"
         ? new SuperbotTurnCoordinator({
@@ -477,17 +487,27 @@ export default defineAgent({
             threadId,
             diagnostics,
             earlyPlan: true,
-            speak: (segmentText) =>
-              session.say(segmentText, {
-                allowInterruptions: true,
-                addToChatCtx: false,
-              }),
+            speak: (segmentText) => floorGate?.speak(segmentText),
             interruptSpeech: () => session.interrupt({ force: true }).await,
-            onPreemptNarration: geminiTts ? (turnId) => geminiTts.preemptNonFinal(turnId) : undefined,
+            onPreemptNarration: geminiTts
+              ? (turnId) => geminiTts.preemptNonFinal(turnId)
+              : undefined,
             onObservedModel: (provider, model) => t3Llm.setObservedModel(provider, model),
-            onActiveRunChanged: (runId) => t3Llm.setActiveRunId(runId),
+            onActiveRunChanged: (runId) => {
+              t3Llm.setActiveRunId(runId);
+              floorGate?.setBackgroundWork(runId !== null);
+            },
           })
         : undefined;
+
+    if (floorGate) {
+      session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) =>
+        floorGate.noteUserSpeaking(ev.newState === "speaking"),
+      );
+      session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (ev) => {
+        if (!ev.isFinal) floorGate.noteInterimTranscript();
+      });
+    }
 
     if (geminiTts) {
       // Acoustic barge-in silences non-final narration only; never cancels the active T3 run.
@@ -507,7 +527,9 @@ export default defineAgent({
 
     session.on(voice.AgentSessionEventTypes.SpeechCreated, (ev) => {
       const handle = ev.speechHandle;
+      floorGate?.noteAgentSpeech(true);
       handle.addDoneCallback(() => {
+        floorGate?.noteAgentSpeech(false);
         diagnostics.record(handle.interrupted ? "tts_interrupted" : "tts_synthesis_completed", {
           runId: t3Llm.currentActiveRunId ?? undefined,
           details: {
@@ -543,6 +565,7 @@ export default defineAgent({
       if (closing) return;
       closing = true;
       turnCoordinator?.close(reason);
+      floorGate?.close();
       t3Llm.preemptNonFinal();
       diagnostics.record("session_closing", { details: { reason } });
       await session.close().catch(() => undefined);
@@ -552,6 +575,7 @@ export default defineAgent({
 
     ctx.addShutdownCallback(async () => {
       turnCoordinator?.close("job_shutdown");
+      floorGate?.close();
       t3Llm.preemptNonFinal();
       await t3Client.close().catch(() => undefined);
       diagnostics.record("room_closed", { details: { reason: "job_shutdown" } });
@@ -585,6 +609,7 @@ export default defineAgent({
       if (control.type === "interrupt") {
         const activeRunId = t3Llm.currentActiveRunId ?? undefined;
         turnCoordinator?.cancelAll(control.reason ?? "synthetic_interrupt");
+        floorGate?.cancelAll();
         t3Llm.preemptNonFinal();
         diagnostics.record("interruption_requested", {
           runId: activeRunId,
@@ -625,7 +650,7 @@ export default defineAgent({
     await session.start({
       agent: new SuperbotThreadAgent(threadId, {
         segmentGeminiAcknowledgment: speechBundle.provider === "gemini-live",
-        turnCoordinator,
+        turnCoordinator: floorGate,
       }),
       room: ctx.room,
       // Disable cloud recording/upload so no unintended cloud billing or unredacted audio export occurs
@@ -649,6 +674,7 @@ export default defineAgent({
     namedJob?.ready(
       () => {
         turnCoordinator?.cancelAll("named_talk_interrupt");
+        floorGate?.cancelAll();
         t3Llm.preemptNonFinal();
         void (async () => {
           try {

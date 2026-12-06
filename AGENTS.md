@@ -214,7 +214,7 @@ Architecture and its constraints: `docs/internals/overview.md`. Glossary: `docs/
 
 ## Voice agent flow control
 
-When coordinating live over voice between multiple voice agents (e.g., Antigravity, Superbot, Grokbot):
+When coordinating live over voice between multiple voice agents (e.g., Antigravity, Superbot, Grokbot). Superbot enforces these rules in code; `packages/shared/src/voiceFloorControl.ts` is the source of truth:
 
 - Start every spoken turn with `<Agent> starting.` (for example, `Antigravity starting.` or `Superbot starting.`).
 - End every spoken turn with `<Agent> ending.` (for example, `Antigravity ending.` or `Superbot ending.`).
