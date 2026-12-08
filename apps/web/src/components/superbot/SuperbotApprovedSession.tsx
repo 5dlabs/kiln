@@ -210,7 +210,7 @@ export function SuperbotApprovedSession({
         <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-5 py-2.5 sm:flex-nowrap">
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             <h1 data-slot="superbot-title" className="text-sm font-semibold tracking-tight">
-              Lens-Rig
+              Kiln
             </h1>
           </div>
 
@@ -223,7 +223,7 @@ export function SuperbotApprovedSession({
                 <span className="shrink-0 font-medium">Harness</span>
                 <select
                   data-slot="superbot-model-selector"
-                  aria-label="Lens-Rig harness and model"
+                  aria-label="Kiln harness and model"
                   value={selectedHarnessKey}
                   disabled={!canOperateHarness}
                   onChange={(event) => onHarnessChange(event.target.value)}
@@ -267,7 +267,7 @@ export function SuperbotApprovedSession({
                 <span className="shrink-0 font-medium">Voice</span>
                 <select
                   data-slot="superbot-voice-selector"
-                  aria-label="Lens-Rig Gemini Live voice"
+                  aria-label="Kiln Gemini Live voice"
                   value={effectiveGeminiVoice}
                   disabled={!canChangeVoice}
                   onChange={(event) => onVoiceChange(event.target.value)}
@@ -286,7 +286,7 @@ export function SuperbotApprovedSession({
             <button
               type="button"
               data-slot="superbot-icon-button"
-              aria-label="Dock back into Lens-Rig"
+              aria-label="Dock back into Kiln"
               onClick={onDockBack}
               className="inline-flex size-7 shrink-0 items-center justify-center rounded-full"
             >
@@ -442,12 +442,12 @@ export function SuperbotApprovedSession({
           ref={conversationScrollRef}
           onScroll={handleConversationScroll}
           data-slot="superbot-conversation-pane"
-          aria-label="Lens-Rig conversation"
+          aria-label="Kiln conversation"
           className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-2"
         >
           {conversationItems.length === 0 && !showLiveSpeakingCaption ? (
             <p data-slot="superbot-message-empty" className="py-6 text-center text-xs">
-              Start Talk or type below to message Lens-Rig. Your conversation stays here even after
+              Start Talk or type below to message Kiln. Your conversation stays here even after
               Talk ends.
             </p>
           ) : (
@@ -493,7 +493,7 @@ export function SuperbotApprovedSession({
                     data-speaker-kind="superbot"
                     className="text-2xs font-medium"
                   >
-                    Lens-Rig · speaking
+                    Kiln · speaking
                   </div>
                   <p
                     data-slot="superbot-message-text"

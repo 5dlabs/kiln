@@ -94,7 +94,7 @@ function EmptyMobileClients() {
       <EmptyHeader>
         <EmptyTitle>No mobile clients</EmptyTitle>
         <EmptyDescription>
-          Install Lens-Rig on your phone and sign in to Lens-Rig Connect to get push notifications
+          Install Kiln on your phone and sign in to Kiln Connect to get push notifications
           and Live Activities.
         </EmptyDescription>
       </EmptyHeader>

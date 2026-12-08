@@ -73,8 +73,8 @@ export function ConnectCliAuthorizeSurface() {
         title="Connecting your terminal"
         description={
           isSignedIn
-            ? "Redirecting to authorize Lens-Rig Connect for your CLI…"
-            : "Sign in to continue authorizing Lens-Rig Connect for your CLI."
+            ? "Redirecting to authorize Kiln Connect for your CLI…"
+            : "Sign in to continue authorizing Kiln Connect for your CLI."
         }
       />
       {isLoaded && !isSignedIn ? (

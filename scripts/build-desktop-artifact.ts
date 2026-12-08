@@ -62,7 +62,7 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "ai.lensrig.desktop";
+const DESKTOP_APP_ID = "ai.kiln.desktop";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2759,8 +2759,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "Lens-Rig (Nightly)"
-    : (desktopPackageJson.productName ?? "Lens-Rig");
+    ? "Kiln (Nightly)"
+    : (desktopPackageJson.productName ?? "Kiln");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2783,7 +2783,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "Lens-Rig-${version}-${arch}.${ext}",
+    artifactName: "Kiln-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
@@ -2836,19 +2836,19 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "Lens-Rig connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "Kiln connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in Lens-Rig may need access to your calendars.",
+          "Commands you run in Kiln may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in Lens-Rig may need to read and write your calendar events.",
+          "Commands you run in Kiln may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in Lens-Rig may need to add events to your calendars.",
+          "Commands you run in Kiln may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "Lens-Rig captures the active window when you use the window capture shortcut.",
+          "Kiln captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "Lens-Rig lets commands run by terminals and coding agents use the camera.",
+          "Kiln lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "Lens-Rig lets commands run by terminals and coding agents use the microphone.",
+          "Kiln lets commands run by terminals and coding agents use the microphone.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2862,7 +2862,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "Lens-Rig",
+          name: "Kiln",
           schemes: ["t3code", "t3code-dev"],
         },
         {
@@ -2912,10 +2912,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "Lens-Rig <hello@lensrig.ai>",
+      maintainer: "Kiln <hello@kiln.ai>",
       protocols: [
         {
-          name: "Lens-Rig",
+          name: "Kiln",
           schemes: ["t3code", "t3code-dev"],
         },
       ],
@@ -3907,10 +3907,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "Lens-Rig is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "Kiln is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://lensrig.ai",
-    author: "Lens-Rig",
+    homepage: "https://kiln.ai",
+    author: "Kiln",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,
@@ -4235,7 +4235,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Build a desktop artifact for Lens-Rig."),
+  Command.withDescription("Build a desktop artifact for Kiln."),
   Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
 );
 

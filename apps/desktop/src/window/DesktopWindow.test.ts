@@ -1646,7 +1646,7 @@ describe("DesktopWindow", () => {
         assert.isFunction(handler);
         const popout = handler!({ url: "about:blank", frameName: "t3-superbot-voice" });
         assert.equal(popout.action, "allow");
-        assert.equal(popout.overrideBrowserWindowOptions?.title, "Lens-Rig: Voice Assistant");
+        assert.equal(popout.overrideBrowserWindowOptions?.title, "Kiln: Voice Assistant");
         const denied = handler!({ url: "https://example.com", frameName: "t3-superbot-voice" });
         assert.equal(denied.action, "deny");
       }).pipe(

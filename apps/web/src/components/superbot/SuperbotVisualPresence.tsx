@@ -162,12 +162,12 @@ export function SuperbotVisualPresence({
 
   const presenceAriaLabel =
     status === "speaking"
-      ? "Lens-Rig is speaking. Activate to interrupt."
+      ? "Kiln is speaking. Activate to interrupt."
       : status === "idle" || status === "ended"
-        ? "Start Talk with Lens-Rig"
+        ? "Start Talk with Kiln"
         : status === "error"
-          ? "Retry Talk with Lens-Rig"
-          : `Lens-Rig status: ${statusLabel}`;
+          ? "Retry Talk with Kiln"
+          : `Kiln status: ${statusLabel}`;
 
   return (
     <div

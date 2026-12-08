@@ -69,10 +69,10 @@ describe("desktop update UI helpers", () => {
     "falls back to upstream for an invalid configured repository: %s",
     (repository) => {
       expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/5dlabs/lens-rig/releases",
+        "https://github.com/5dlabs/kiln/releases",
       );
       expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/5dlabs/lens-rig/releases/tag/v1.2.3",
+        "https://github.com/5dlabs/kiln/releases/tag/v1.2.3",
       );
     },
   );

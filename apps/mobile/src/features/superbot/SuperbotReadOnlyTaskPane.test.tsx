@@ -169,7 +169,7 @@ describe("SuperbotReadOnlyTaskPane", () => {
 
     expect(host.textContent).toContain("Task dialogue · Read-only");
     expect(host.textContent).toContain("Expo Go smoke check");
-    expect(host.textContent).toContain("Lens-Rig · delegated");
+    expect(host.textContent).toContain("Kiln · delegated");
     expect(host.textContent).toContain("Run typecheck and report any native module errors.");
     expect(host.textContent).toContain("Task reply");
     expect(host.textContent).toContain("Typecheck passed with 0 errors");

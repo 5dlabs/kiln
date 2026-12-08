@@ -89,7 +89,7 @@ export function executionHarnessStatus(input: {
             ? `${name} is disabled.`
             : provider.status === "error"
               ? `${name}: ${provider.message ?? "provider check failed"}`
-              : `Configured Lens-Rig Harness: ${name}.`,
+              : `Configured Kiln Harness: ${name}.`,
         evidence: [
           `Provider check: ${provider.status} at ${provider.checkedAt}${checkFuture ? " (future-dated)" : checkStale ? " (stale)" : ""}`,
           `Sign-in: ${provider.auth.status}`,

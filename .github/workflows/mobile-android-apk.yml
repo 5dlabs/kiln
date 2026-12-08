@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: write
     env:
-      PACKAGE_NAME: ai.lensrig.mobile
+      PACKAGE_NAME: ai.kiln.mobile
     steps:
       - id: credentials
         name: Check for Play credentials

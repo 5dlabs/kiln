@@ -114,7 +114,7 @@ function createWindow(
     resizable: false,
     show: false,
     skipTaskbar: true,
-    title: "Lens-Rig Snapshot Animation",
+    title: "Kiln Snapshot Animation",
     transparent: true,
     webPreferences: {
       backgroundThrottling: false,

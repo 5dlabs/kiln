@@ -1,12 +1,12 @@
-# Lens-Rig docs
+# Kiln docs
 
-Lens-Rig is an unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source
+Kiln is an unofficial fork based on the [T3 Code](https://github.com/pingdotgg/t3code) source
 code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and related
 marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](../TRADEMARK.md).
 
-## Using Lens-Rig
+## Using Kiln
 
-- [Install Lens-Rig](./user/install.md)
+- [Install Kiln](./user/install.md)
 - [Messages and context](./user/composer.md)
 - [Working with threads](./user/thread-sidebar.md)
 - [Permission modes](./user/permission-modes.md)
@@ -21,7 +21,7 @@ marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](../TRADEMARK.md).
 - [SnapShots](./user/snap-shot.md)
 - [Visual replies](./user/html-renders.md)
 - [Import browser sessions](./user/browser-import.md)
-- [Use Lens-Rig as your default browser](./user/default-browser.md)
+- [Use Kiln as your default browser](./user/default-browser.md)
 - [Devices](./user/devices.md)
 - [Usage and limits](./user/usage.md)
 - [Secrets](./user/secrets.md)
@@ -31,13 +31,13 @@ marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](../TRADEMARK.md).
 - [T3 Connect troubleshooting](./user/t3-connect-troubleshooting.md)
 - [Outside agents (MCP)](./user/outside-agents.md)
 - [Running in the background](./user/background-service.md)
-- [Updating Lens-Rig](./user/updating.md)
+- [Updating Kiln](./user/updating.md)
 - [Triage an issue](./user/triage.md)
 - Provider guides: [Codex](./user/providers-codex.md) · [Claude](./user/providers-claude.md) · [OpenCode](./user/providers-opencode.md) · [Antigravity](./user/providers-antigravity.md) · [Kiro](./user/providers-kiro.md) · [Pi](./user/providers-pi.md) · [Muse Code](./user/providers-muse.md) · [fx](./user/providers-fx.md)
 
 ---
 
-## Working on Lens-Rig
+## Working on Kiln
 
 Start with the [development runbook](./operations/development.md) and
 [contribution policy](../CONTRIBUTING.md).

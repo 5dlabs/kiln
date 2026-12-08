@@ -32,7 +32,7 @@ const ClerkNativeViews: {
 const USER_PROFILE_CUSTOM_PAGES = [
   {
     path: "t3-connect",
-    label: "Lens-Rig Connect",
+    label: "Kiln Connect",
     icon: "globe",
     content: <T3ConnectProfilePage />,
   },

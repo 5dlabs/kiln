@@ -1,12 +1,12 @@
 {
   "id": "/",
-  "name": "Lens-Rig",
-  "short_name": "Lens-Rig",
+  "name": "Kiln",
+  "short_name": "Kiln",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#161616",
-  "theme_color": "#161616",
+  "background_color": "#09080a",
+  "theme_color": "#09080a",
   "icons": [
     {
       "src": "/favicon-32x32.png",

@@ -156,7 +156,7 @@ export default {
         session: "t3-scenarios",
       }),
       app: {
-        bundleId: "ai.lensrig.mobile.dev",
+        bundleId: "ai.kiln.mobile.dev",
         // Metro starts after the server listens, so it answering means both are up.
         readyUrl: `http://127.0.0.1:${MOBILE.metroPort}/status`,
         command: {

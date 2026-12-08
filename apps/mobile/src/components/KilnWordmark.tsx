@@ -6,15 +6,15 @@ function Wordmark(props: { readonly height: number; readonly color?: ColorValue 
   const fontSize = Math.round(props.height * 1.4);
   return (
     <Text
-      accessibilityLabel="Lens-Rig"
+      accessibilityLabel="Kiln"
       allowFontScaling={false}
       numberOfLines={1}
       className="font-t3-bold"
       style={{ fontSize, letterSpacing: -0.02 * fontSize, color: props.color }}
     >
-      Lens-Rig
+      Kiln
     </Text>
   );
 }
 
-export const LensRigWordmark = withUniwind(Wordmark);
+export const KilnWordmark = withUniwind(Wordmark);

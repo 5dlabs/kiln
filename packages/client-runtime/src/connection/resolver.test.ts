@@ -183,7 +183,7 @@ describe("ConnectionResolver", () => {
       const error = yield* Effect.flip(broker.prepare(catalogEntry(target)));
 
       expect(error).toMatchObject({ reason: "unsupported" });
-      expect(error.message).toContain("Update Lens-Rig on Compatible environment");
+      expect(error.message).toContain("Update Kiln on Compatible environment");
     }),
   );
 

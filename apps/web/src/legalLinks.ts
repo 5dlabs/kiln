@@ -1,1 +1,1 @@
-export const PRIVACY_POLICY_URL = "https://lensrig.ai/privacy-policy";
+export const PRIVACY_POLICY_URL = "https://kiln.ai/privacy-policy";

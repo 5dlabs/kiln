@@ -454,7 +454,7 @@ function MachineRow(props: {
     : machine.connected
       ? null
       : machine.connectOnly
-        ? "Lens-Rig Connect"
+        ? "Kiln Connect"
         : "Not connected";
   return (
     <Pressable

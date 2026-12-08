@@ -165,7 +165,7 @@ export function SuperbotRouteScreen() {
   const activeCount = watchableThreads.filter(isThreadLive).length;
 
   return (
-    <SettingsScreen title="Lens-Rig">
+    <SettingsScreen title="Kiln">
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -227,8 +227,8 @@ export function SuperbotRouteScreen() {
         <View style={activeTab === "superbot" ? undefined : { display: "none" }} className="gap-5">
           <Text textRole="footnote" className="text-foreground-muted">
             {superbotThread
-              ? `Dedicated Lens-Rig conversation (${superbotThread.title}) is the only place to send text or voice. Selecting a task focuses context without mirroring transcripts.`
-              : "Lens-Rig's dedicated conversation owns voice transcripts and replies. Configure Lens-Rig on a connected environment; selecting a task below only inspects it read-only."}
+              ? `Dedicated Kiln conversation (${superbotThread.title}) is the only place to send text or voice. Selecting a task focuses context without mirroring transcripts.`
+              : "Kiln's dedicated conversation owns voice transcripts and replies. Configure Kiln on a connected environment; selecting a task below only inspects it read-only."}
           </Text>
 
           {superbotThread ? (
@@ -242,13 +242,13 @@ export function SuperbotRouteScreen() {
               }
             />
           ) : (
-            <ListSection title="Lens-Rig conversation">
+            <ListSection title="Kiln conversation">
               <View className="gap-1 px-4 py-3">
                 <Text textRole="body" className="font-t3-medium text-foreground">
-                  No dedicated Lens-Rig conversation configured
+                  No dedicated Kiln conversation configured
                 </Text>
                 <Text textRole="footnote" className="text-foreground-muted">
-                  Connect an environment with a dedicated Lens-Rig thread configured so Lens-Rig
+                  Connect an environment with a dedicated Kiln thread configured so Kiln
                   owns voice transcripts and replies separately from ordinary task chats.
                 </Text>
               </View>
@@ -308,8 +308,8 @@ function SuperbotPaneTabs(props: {
     {
       id: "superbot",
       icon: "bolt.circle",
-      label: "Lens-Rig",
-      accessibilityLabel: "Lens-Rig conversation (send text or voice)",
+      label: "Kiln",
+      accessibilityLabel: "Kiln conversation (send text or voice)",
     },
     {
       id: "task",
@@ -389,8 +389,8 @@ function WatchedThreadProgressSection(props: {
           </Text>
           <Text textRole="footnote" className="text-foreground-muted">
             {watchableCount === 0
-              ? "No other Lens-Rig threads yet. Lens-Rig has full workspace context."
-              : "Select a task thread below to inspect its read-only dialogue and focus Lens-Rig's context."}
+              ? "No other Kiln threads yet. Kiln has full workspace context."
+              : "Select a task thread below to inspect its read-only dialogue and focus Kiln's context."}
           </Text>
         </View>
       </ListSection>
@@ -409,7 +409,7 @@ function WatchedThreadProgressSection(props: {
   });
 
   const metaParts = [
-    "Watched task context (separate from Lens-Rig transcript)",
+    "Watched task context (separate from Kiln transcript)",
     progress.providerLabel,
     ...(progress.queuedCount > 0 ? [`${progress.queuedCount} queued`] : []),
     ...(progress.updatedLabel ? [progress.updatedLabel] : []),
@@ -513,10 +513,10 @@ function SuperbotSessionPanel(props: {
     );
   }
 
-  const sectionTitle = `Lens-Rig · ${thread.title}${props.environmentLabel ? ` · ${props.environmentLabel}` : ""}`;
+  const sectionTitle = `Kiln · ${thread.title}${props.environmentLabel ? ` · ${props.environmentLabel}` : ""}`;
 
   const placeholder = watchedDifferentFromTarget
-    ? `Ask Lens-Rig about ${watchedThread.title.trim() || "this thread"}…`
+    ? `Ask Kiln about ${watchedThread.title.trim() || "this thread"}…`
     : `Message ${thread.title}`;
 
   return (
@@ -547,14 +547,14 @@ function SuperbotSessionPanel(props: {
             superbotThreadId={thread.id}
             nowMs={nowMs}
             maxMessages={12}
-            loadingText="Loading Lens-Rig conversation…"
-            emptyText="No Lens-Rig messages yet. Send a message or start Talk above."
+            loadingText="Loading Kiln conversation…"
+            emptyText="No Kiln messages yet. Send a message or start Talk above."
           />
         </View>
         <View className="gap-2 px-4 py-3">
           <View className="flex-row items-end gap-2">
             <TextInput
-              accessibilityLabel="Message Lens-Rig"
+              accessibilityLabel="Message Kiln"
               className="min-h-12 flex-1 rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
               placeholderTextColorClassName="accent-foreground-muted"
               placeholder={placeholder}
@@ -567,7 +567,7 @@ function SuperbotSessionPanel(props: {
               icon="arrow.up"
               variant="primary"
               accessibilityLabel={
-                sending ? "Sending message to Lens-Rig" : "Send message to Lens-Rig"
+                sending ? "Sending message to Kiln" : "Send message to Kiln"
               }
               disabled={sending || block !== null}
               onPress={() => void send()}
@@ -634,7 +634,7 @@ function RuntimeStatus(props: {
     ),
   });
   const rows = [
-    { title: "Lens-Rig Harness", report: harness.configured },
+    { title: "Kiln Harness", report: harness.configured },
     { title: "Last execution", report: harness.lastExecution },
     { title: "Current activity", report: harness.current },
     {

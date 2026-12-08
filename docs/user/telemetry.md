@@ -1,10 +1,10 @@
 # Product usage data
 
-The Lens-Rig server sends product usage events to `ingest.t3.codes` by default, an endpoint
-inherited from upstream T3 Code and operated by T3 Tools, Inc., not by Lens-Rig. Set
+The Kiln server sends product usage events to `ingest.t3.codes` by default, an endpoint
+inherited from upstream T3 Code and operated by T3 Tools, Inc., not by Kiln. Set
 `T3CODE_POSTHOG_HOST` to send them elsewhere. Events are
 associated with a hashed account or installation identifier. To count how many installations one person
-uses, the server also sends hashed account identifiers: your Lens-Rig Connect account, your OpenAI and
+uses, the server also sends hashed account identifiers: your Kiln Connect account, your OpenAI and
 Claude accounts when you are signed in, and a random identifier for each device that connects. The endpoint keeps a copy of each
 event and forwards events to PostHog. Events include the provider, model, reasoning effort,
 permission mode, turn and request results, duration, release channel, and token counts when
@@ -16,7 +16,7 @@ raw provider events, or child-agent output.
 
 ## Relay connection diagnostics
 
-Lens-Rig sends relay connection traces to Axiom to diagnose Lens-Rig Connect connectivity. These are
+Kiln sends relay connection traces to Axiom to diagnose Kiln Connect connectivity. These are
 separate from product events. Depending on the client version, traces can include connection
 timings, environment identifiers and the connected machine's name. Failed spans can include error
 messages and stack traces; error text can quote a value the app was handling.
@@ -41,10 +41,10 @@ if the server has opted out. The browser app has no relay tracing toggle.
 When the iOS or Android app crashes or hits an error, it sends a report: the error
 message, the stack trace, the app version, and the device model and OS version. Each launch also
 sends startup timings, and every report carries a random ID for the install. Reports go through
-the Lens-Rig Connect relay to Axiom. They do not include your threads, prompts, or connection details,
+the Kiln Connect relay to Axiom. They do not include your threads, prompts, or connection details,
 but an error message can quote a value the app was handling.
 
-To stop sending them, turn off **Send crash reports** in **Settings > About Lens-Rig > Diagnostics**.
+To stop sending them, turn off **Send crash reports** in **Settings > About Kiln > Diagnostics**.
 
 The mobile app also sends relay connection traces when its build has tracing configured. These
 carry an identifier for the current app session. **Send crash reports** does not control these
@@ -54,7 +54,7 @@ managed policy do not disable mobile tracing.
 ## Agent activity for mobile notifications
 
 When **Publish agent activity** is enabled on a host, it sends project and thread titles, model
-names, activity status, and environment and thread identifiers to the Lens-Rig Connect relay for
+names, activity status, and environment and thread identifiers to the Kiln Connect relay for
 [mobile notifications and live activities](./mobile-notifications.md). This is separate from
 product events and relay diagnostics. The telemetry opt-out does not disable it.
 

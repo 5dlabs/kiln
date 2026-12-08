@@ -34,7 +34,7 @@ if (
     !IOS_BUNDLE_IDENTIFIER_PATTERN.test(personalTeamBundleIdentifier))
 ) {
   throw new Error(
-    "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.lensrig when T3CODE_IOS_PERSONAL_TEAM=1.",
+    "T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID must be a reverse-DNS identifier such as com.example.kiln when T3CODE_IOS_PERSONAL_TEAM=1.",
   );
 }
 
@@ -79,26 +79,26 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "Lens-Rig Dev",
+    appName: "Kiln Dev",
     scheme: "t3code-dev",
-    iosBundleIdentifier: "ai.lensrig.mobile.dev",
-    androidPackage: "ai.lensrig.mobile.dev",
+    iosBundleIdentifier: "ai.kiln.mobile.dev",
+    androidPackage: "ai.kiln.mobile.dev",
     relyingParty: "clerk.t3.codes",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "Lens-Rig Preview",
+    appName: "Kiln Preview",
     scheme: "t3code-preview",
-    iosBundleIdentifier: "ai.lensrig.mobile.preview",
-    androidPackage: "ai.lensrig.mobile.preview",
+    iosBundleIdentifier: "ai.kiln.mobile.preview",
+    androidPackage: "ai.kiln.mobile.preview",
     relyingParty: "clerk.t3.codes",
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "Lens-Rig",
+    appName: "Kiln",
     scheme: "t3code",
-    iosBundleIdentifier: "ai.lensrig.mobile",
-    androidPackage: "ai.lensrig.mobile",
+    iosBundleIdentifier: "ai.kiln.mobile",
+    androidPackage: "ai.kiln.mobile",
     relyingParty: "clerk.t3.codes",
     assets: RELEASE_ASSETS,
   },
@@ -143,7 +143,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected Lens-Rig environments.",
+        description: "Subscription quotas from your connected Kiln environments.",
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -193,7 +193,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "AgentActivity",
         displayName: "Agent Activity",
-        description: "Shows the current state of active Lens-Rig agents.",
+        description: "Shows the current state of active Kiln agents.",
         android: null,
         ios: {
           supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
@@ -276,8 +276,8 @@ const config: ExpoConfig = {
         NSAllowsArbitraryLoads: true,
       },
       NSLocalNetworkUsageDescription:
-        "Allow Lens-Rig to connect to Lens-Rig servers on your local network or tailnet.",
-      NSPhotoLibraryAddUsageDescription: "Allow Lens-Rig to save images to your photo library.",
+        "Allow Kiln to connect to Kiln servers on your local network or tailnet.",
+      NSPhotoLibraryAddUsageDescription: "Allow Kiln to save images to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -383,7 +383,7 @@ const config: ExpoConfig = {
     [
       "expo-audio",
       {
-        microphonePermission: "Allow Lens-Rig to use your microphone for voice input.",
+        microphonePermission: "Allow Kiln to use your microphone for voice input.",
         recordAudioAndroid: true,
         enableBackgroundPlayback: false,
         enableBackgroundRecording: false,
@@ -394,7 +394,7 @@ const config: ExpoConfig = {
     [
       "expo-camera",
       {
-        cameraPermission: "Allow Lens-Rig to access your camera so you can scan pairing QR codes.",
+        cameraPermission: "Allow Kiln to access your camera so you can scan pairing QR codes.",
         microphonePermission: false,
         barcodeScannerEnabled: true,
         recordAudioAndroid: false,
@@ -405,7 +405,7 @@ const config: ExpoConfig = {
       {
         photosPermission: false,
         // `false` makes this plugin add RECORD_AUDIO to blockedPermissions, breaking Android dictation.
-        microphonePermission: "Allow Lens-Rig to use your microphone for voice input.",
+        microphonePermission: "Allow Kiln to use your microphone for voice input.",
       },
     ],
     [

@@ -175,7 +175,7 @@ function SwitchPlan({
           ? ["This app's updates are off here, so reinstall it yourself to switch."]
           : []),
         ...(switchesLocal && isMacPlatform(navigator.platform)
-          ? ["If Lens-Rig does not reopen after it restarts, open it again."]
+          ? ["If Kiln does not reopen after it restarts, open it again."]
           : []),
       ]}
       restarts={everything.restarts}

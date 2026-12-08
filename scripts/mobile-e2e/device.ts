@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import type { Snapshot } from "./checks.ts";
 import type { Pose } from "./poses.ts";
 
-export const BUNDLE_ID = "ai.lensrig.mobile.dev";
+export const BUNDLE_ID = "ai.kiln.mobile.dev";
 
 export interface RunResult {
   readonly code: number;

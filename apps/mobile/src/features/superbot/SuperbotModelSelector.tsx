@@ -37,10 +37,10 @@ export function SuperbotModelSelector(props: SuperbotModelSelectorProps) {
     <View className="border-b border-border-subtle">
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Lens-Rig model: ${activeLabel}`}
+        accessibilityLabel={`Kiln model: ${activeLabel}`}
         accessibilityHint={
           canOpen
-            ? "Choose Lens-Rig's execution harness and model independently of watched tasks."
+            ? "Choose Kiln's execution harness and model independently of watched tasks."
             : undefined
         }
         accessibilityState={{ expanded: canOpen && expanded, disabled: !canOpen }}
@@ -76,7 +76,7 @@ export function SuperbotModelSelector(props: SuperbotModelSelectorProps) {
 
       {canOpen && expanded ? (
         <View
-          accessibilityLabel="Lens-Rig harness and model options"
+          accessibilityLabel="Kiln harness and model options"
           className="border-t border-border-subtle bg-surface-subtle"
         >
           {options.map((option, index) => (

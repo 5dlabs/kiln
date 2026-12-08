@@ -130,14 +130,14 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
           try: () => readCachedClerkToken(nowMillis),
           catch: (cause) =>
             new ManagedRelaySessionError({
-              message: "Could not obtain the Lens-Rig Connect session token.",
+              message: "Could not obtain the Kiln Connect session token.",
               cause,
             }),
         }).pipe(Effect.timeoutOption(CLERK_TOKEN_READ_TIMEOUT_MS));
         if (Option.isSome(token)) return token.value;
       }
       return yield* new ManagedRelaySessionError({
-        message: "Timed out obtaining the Lens-Rig Connect session token.",
+        message: "Timed out obtaining the Kiln Connect session token.",
       });
     }),
   };
@@ -192,7 +192,7 @@ function readSessionClerkToken(
       (token): token is string => Boolean(token),
       () =>
         new ManagedRelaySessionError({
-          message: "The Lens-Rig Connect session token is unavailable.",
+          message: "The Kiln Connect session token is unavailable.",
         }),
     ),
   );
@@ -206,7 +206,7 @@ function requireSessionClerkToken(
   const session = registry.get(managedRelaySessionAtom);
   if (!session || session.accountId !== accountId) {
     return Effect.fail(
-      new ManagedRelaySessionError({ message: `Sign in to Lens-Rig Connect before ${action}.` }),
+      new ManagedRelaySessionError({ message: `Sign in to Kiln Connect before ${action}.` }),
     );
   }
   return readSessionClerkToken(session);
@@ -256,7 +256,7 @@ function requireClerkToken(
   if (!session || session.accountId !== accountId) {
     return Effect.fail(
       new ManagedRelaySessionError({
-        message: "Sign in to Lens-Rig Connect before loading relay data.",
+        message: "Sign in to Kiln Connect before loading relay data.",
       }),
     );
   }
@@ -274,7 +274,7 @@ function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
         ? relayProtectedErrorMessage(error.relayError)
         : error instanceof Error
           ? error.message
-          : "Could not load Lens-Rig Connect data.",
+          : "Could not load Kiln Connect data.",
     traceId: findErrorTraceId(error),
   };
 }

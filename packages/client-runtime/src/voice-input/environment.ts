@@ -278,7 +278,7 @@ export const enrollEnvironmentNamedTalkDevice = Effect.fn(
   if (Option.isNone(signer)) {
     return yield* new NamedTalkProofKeyUnavailableError({
       message:
-        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native Lens-Rig app build with Secure Store enabled, sign in with Lens-Rig Connect, or use Named Talk directly on your Mac.",
+        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native Kiln app build with Secure Store enabled, sign in with Kiln Connect, or use Named Talk directly on your Mac.",
     });
   }
   let endpoint = prepared.httpBaseUrl;
@@ -307,7 +307,7 @@ export const enrollEnvironmentNamedTalkDevice = Effect.fn(
               (cause) =>
                 new NamedTalkProofKeyUnavailableError({
                   message:
-                    "Could not sign a device proof key for Named Talk. Reinstall or use the native Lens-Rig app build with hardware key support, sign in with Lens-Rig Connect, or use Named Talk on your Mac.",
+                    "Could not sign a device proof key for Named Talk. Reinstall or use the native Kiln app build with hardware key support, sign in with Kiln Connect, or use Named Talk on your Mac.",
                   cause,
                 }),
             ),
@@ -356,7 +356,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
   if (Option.isNone(signer)) {
     return yield* new NamedTalkProofKeyUnavailableError({
       message:
-        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native Lens-Rig app build with Secure Store enabled, sign in with Lens-Rig Connect, or use Named Talk directly on your Mac.",
+        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native Kiln app build with Secure Store enabled, sign in with Kiln Connect, or use Named Talk directly on your Mac.",
     });
   }
   const mintTicket = () => {
@@ -382,7 +382,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
                 (cause) =>
                   new NamedTalkProofKeyUnavailableError({
                     message:
-                      "Could not sign a device proof key for Named Talk. Reinstall or use the native Lens-Rig app build with hardware key support, sign in with Lens-Rig Connect, or use Named Talk on your Mac.",
+                      "Could not sign a device proof key for Named Talk. Reinstall or use the native Kiln app build with hardware key support, sign in with Kiln Connect, or use Named Talk on your Mac.",
                     cause,
                   }),
               ),
@@ -458,7 +458,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
         (cause) =>
           new NamedTalkProofKeyUnavailableError({
             message:
-              "Could not sign a device proof key for Named Talk. Reinstall or use the native Lens-Rig app build with hardware key support, sign in with Lens-Rig Connect, or use Named Talk on your Mac.",
+              "Could not sign a device proof key for Named Talk. Reinstall or use the native Kiln app build with hardware key support, sign in with Kiln Connect, or use Named Talk on your Mac.",
             cause,
           }),
       ),

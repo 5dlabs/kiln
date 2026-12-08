@@ -129,9 +129,9 @@ describe("ThreadActivityAnnouncer", () => {
 
     expect(heard).toEqual([
       ["Working", ""],
-      ["Working", "Lens-Rig: Checking the repo"],
-      ["Needs approval", "Lens-Rig: Checking the repo"],
-      ["Needs approval", "Lens-Rig: Checking the repo"],
+      ["Working", "Kiln: Checking the repo"],
+      ["Needs approval", "Kiln: Checking the repo"],
+      ["Needs approval", "Kiln: Checking the repo"],
       ["Needs approval", "Running rg"],
     ]);
   });
@@ -151,7 +151,7 @@ describe("ThreadActivityAnnouncer", () => {
       }),
     );
 
-    await expect.element(detail).toHaveTextContent("Lens-Rig: Checking the repo. Needs approval");
+    await expect.element(detail).toHaveTextContent("Kiln: Checking the repo. Needs approval");
     await expect.element(status).toHaveTextContent("Working");
   });
 });

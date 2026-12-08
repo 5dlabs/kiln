@@ -13,10 +13,10 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "Lens-Rig (Dev)" : "Lens-Rig (Beta)";
+const APP_DISPLAY_NAME = isDevelopment ? "Kiln (Dev)" : "Kiln (Beta)";
 const APP_BUNDLE_ID = isDevelopment
-  ? `ai.lensrig.desktop.dev.${devBundleIdSuffix || "local"}`
-  : "ai.lensrig.desktop";
+  ? `ai.kiln.desktop.dev.${devBundleIdSuffix || "local"}`
+  : "ai.kiln.desktop";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
@@ -268,8 +268,8 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "Lens-Rig captures the active window when you use the snapshot shortcut.",
-    NSDocumentsFolderUsageDescription: "Lens-Rig reads project files you open in the desktop app.",
+      "Kiln captures the active window when you use the snapshot shortcut.",
+    NSDocumentsFolderUsageDescription: "Kiln reads project files you open in the desktop app.",
   };
 }
 

@@ -85,10 +85,10 @@ const connectInspector = Effect.fn("measure.connectInspector")(function* (metro:
   const targets = yield* http
     .get(`${metro}/json/list`)
     .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(InspectorTargets)));
-  const target = targets.find((entry) => entry.appId.startsWith("ai.lensrig.mobile"));
+  const target = targets.find((entry) => entry.appId.startsWith("ai.kiln.mobile"));
   if (!target)
     return yield* new MeasureError({
-      message: `No Lens-Rig app is attached to Metro at ${metro}.`,
+      message: `No Kiln app is attached to Metro at ${metro}.`,
     });
   // Expo closes inspector sockets unless Origin matches Metro's advertised URL; pass that URL as --metro.
   const socket = yield* Socket.makeWebSocket(target.webSocketDebuggerUrl, {

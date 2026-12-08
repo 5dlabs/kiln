@@ -182,7 +182,7 @@ export function SuperbotThreadPicker({ state, onSelect, className }: SuperbotThr
           <div className="border-b border-border/70 px-3 py-2">
             <p className="text-2xs font-semibold text-foreground">Task thread context</p>
             <p className="mt-0.5 text-3xs text-muted-foreground">
-              Read-only progress · Lens-Rig chat stays separate
+              Read-only progress · Kiln chat stays separate
             </p>
           </div>
 

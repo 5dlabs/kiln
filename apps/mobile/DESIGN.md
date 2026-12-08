@@ -1,4 +1,4 @@
-# Lens-Rig for iOS
+# Kiln for iOS
 
 ## Overview
 

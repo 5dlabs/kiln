@@ -1,37 +1,37 @@
-# Lens-Rig Connect troubleshooting
+# Kiln Connect troubleshooting
 
-A Lens-Rig Connect connection goes through four parts, in this order:
+A Kiln Connect connection goes through four parts, in this order:
 
-1. **This device** reaches Lens-Rig Connect over the internet.
-2. **Lens-Rig Connect** checks your sign-in and the host's link.
+1. **This device** reaches Kiln Connect over the internet.
+2. **Kiln Connect** checks your sign-in and the host's link.
 3. **The host's tunnel** (cloudflared on the host) carries the request to the host.
-4. **Lens-Rig on the host** answers.
+4. **Kiln on the host** answers.
 
 When a connection fails, open **Settings > Environments**, find the environment,
 and select **Details**. The first part marked as failed is the cause. Find its
 section below.
 
 To see the host's side, run `t3 connect status` on the host, or open
-**Settings > Sharing & access** on the host. Both check the host's Lens-Rig Connect
+**Settings > Sharing & access** on the host. Both check the host's Kiln Connect
 address from the host, and say why it fails. `t3 connect` runs the same check
 when it finishes setup. This check cannot test another device's network. For a
 problem on one device, use **Details** on that device.
 
 ## The host's tunnel is offline
 
-Lens-Rig Connect could not reach the host's tunnel. This means one of these:
+Kiln Connect could not reach the host's tunnel. This means one of these:
 
 - The host is asleep, turned off, or offline.
-- Lens-Rig is not running on the host.
+- Kiln is not running on the host.
 - The host's network blocks the tunnel. See
   [Port 7844 is blocked on the host](#port-7844-is-blocked-on-the-host).
 
 Fix:
 
-1. Make sure the host is awake and Lens-Rig runs on it.
+1. Make sure the host is awake and Kiln runs on it.
 2. On the host, run `t3 connect status`. It names the problem on the host's side.
-3. If the host was offline for a long time, Lens-Rig Connect removes its tunnel. Start
-   Lens-Rig on the host and update it to the latest version. It gets a new tunnel.
+3. If the host was offline for a long time, Kiln Connect removes its tunnel. Start
+   Kiln on the host and update it to the latest version. It gets a new tunnel.
 
 ## Port 7844 is blocked on the host
 
@@ -50,27 +50,27 @@ Common causes:
   to be allowed, or use a direct route instead (see below).
 - **A firewall or strict network.** Allow outbound TCP and UDP port 7844.
 
-If you cannot unblock the port, you can connect without Lens-Rig Connect. When the
+If you cannot unblock the port, you can connect without Kiln Connect. When the
 host and this device are on the same Tailscale network, add the host's
 Tailscale address as a direct route. See
 [Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways).
 
-## The tunnel works, but Lens-Rig does not answer
+## The tunnel works, but Kiln does not answer
 
-The host's tunnel is up, but it cannot reach Lens-Rig on the host. Common causes:
+The host's tunnel is up, but it cannot reach Kiln on the host. Common causes:
 
-- Lens-Rig on the host stopped, crashed, or is still starting.
-- Lens-Rig restarted on a different port, for example after an update, and the
+- Kiln on the host stopped, crashed, or is still starting.
+- Kiln restarted on a different port, for example after an update, and the
   tunnel still points at the old port.
 - The server binds only one network address with `T3CODE_HOST`. The tunnel
   sends requests to `127.0.0.1`, so the server must also listen there.
 
-Fix: restart Lens-Rig on the host. For the background service, run
+Fix: restart Kiln on the host. For the background service, run
 `t3 service restart`. Then run `t3 connect status` on the host.
 
-## The Lens-Rig Connect address does not resolve or answer
+## The Kiln Connect address does not resolve or answer
 
-The host's Lens-Rig Connect address did not resolve, refused the connection, failed a
+The host's Kiln Connect address did not resolve, refused the connection, failed a
 secure (TLS) connection, or did not answer in time.
 
 Fix:
@@ -81,19 +81,19 @@ Fix:
    If it says the host's network has an old cached answer, wait: it usually
    clears within about 30 minutes.
 
-## This device can't reach Lens-Rig Connect
+## This device can't reach Kiln Connect
 
 The problem is on this device's network, not on the host. This device could
-not reach Lens-Rig Connect, or it reached Lens-Rig Connect but not the host's tunnel
+not reach Kiln Connect, or it reached Kiln Connect but not the host's tunnel
 address.
 
 Fix:
 
 1. Check this device's internet connection. On a captive or dead Wi-Fi network,
    the device can look online but cannot reach anything.
-2. A VPN, firewall, ad blocker, or DNS filter on this device can block Lens-Rig
+2. A VPN, firewall, ad blocker, or DNS filter on this device can block Kiln
    Connect. Turn it off for a moment to test.
-3. On iPhone, Connectivity Assist in the Wi-Fi settings can break Lens-Rig Connect.
+3. On iPhone, Connectivity Assist in the Wi-Fi settings can break Kiln Connect.
    Turn it off to test.
 4. Try another network, or add a direct route to the host, such as its
    Tailscale address. See
@@ -101,59 +101,59 @@ Fix:
 
 ## Sign-in, account, or link problems
 
-This device's Lens-Rig Connect sign-in is not ready yet, or Lens-Rig Connect does not have
+This device's Kiln Connect sign-in is not ready yet, or Kiln Connect does not have
 an active link between your account and the host.
 
-- **The host is linked to a different account.** Sign in to the same Lens-Rig Connect
+- **The host is linked to a different account.** Sign in to the same Kiln Connect
   account on this device and on the host. On the host, run `t3 connect logout`,
   then `t3 connect`.
-- **Lens-Rig Connect is off on the host, or the host only publishes agent activity.**
-  On the host, open **Settings > Sharing & access** and turn **Lens-Rig Connect** on, or
+- **Kiln Connect is off on the host, or the host only publishes agent activity.**
+  On the host, open **Settings > Sharing & access** and turn **Kiln Connect** on, or
   run `t3 connect`.
 - **The host was linked, but the server did not apply the link yet.** Restart
-  the server on the host: quit and reopen the Lens-Rig desktop app, run
+  the server on the host: quit and reopen the Kiln desktop app, run
   `t3 service restart`, or stop `t3 serve` and run it again.
 - **This device's sign-in expired, or the host no longer accepts this
-  device.** Sign out of Lens-Rig Connect and sign in again.
-- **This device is still loading its Lens-Rig Connect sign-in.** Wait a moment;
-  Lens-Rig retries on its own. If it keeps waiting, reload or restart Lens-Rig on
+  device.** Sign out of Kiln Connect and sign in again.
+- **This device is still loading its Kiln Connect sign-in.** Wait a moment;
+  Kiln retries on its own. If it keeps waiting, reload or restart Kiln on
   this device.
 - **Your account reached its tunnel limit.** Remove an environment you do not
-  use from your Lens-Rig account's Lens-Rig Connect page, or
+  use from your Kiln account's Kiln Connect page, or
   [link a paid T3 Chat account](./remote-access.md#more-machines-with-t3-chat)
-  for a higher limit. Then restart Lens-Rig on the host.
+  for a higher limit. Then restart Kiln on the host.
 
 ## The clock is off
 
-Lens-Rig Connect signs requests with short-lived proofs. When the clock on this
-device or the host is a few minutes wrong, Lens-Rig Connect rejects them. Turn on
+Kiln Connect signs requests with short-lived proofs. When the clock on this
+device or the host is a few minutes wrong, Kiln Connect rejects them. Turn on
 automatic date and time on both devices, then retry.
 
-## The host runs an older Lens-Rig
+## The host runs an older Kiln
 
-This app needs a newer Lens-Rig on the host. Update Lens-Rig on the host. See
-[Updating Lens-Rig](./updating.md).
+This app needs a newer Kiln on the host. Update Kiln on the host. See
+[Updating Kiln](./updating.md).
 
-## Lens-Rig Connect returned an error
+## Kiln Connect returned an error
 
 | Error                                                     | Fix                                                                                                                                         |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment_link_limit_exceeded` or managed tunnel limit | Remove an unused environment or link a paid T3 Chat account, then restart Lens-Rig on the host.                                             |
+| `environment_link_limit_exceeded` or managed tunnel limit | Remove an unused environment or link a paid T3 Chat account, then restart Kiln on the host.                                             |
 | `auth_invalid` or `invalid_bearer`                        | Run `t3 connect login`. If credentials were revoked, run `t3 connect logout`, then `t3 connect` again. Restart the server after signing in. |
-| Expired or invalid link proof                             | Check the host's date and time, update Lens-Rig, then restart it.                                                                           |
+| Expired or invalid link proof                             | Check the host's date and time, update Kiln, then restart it.                                                                           |
 | HTTP 403 without a recognized error                       | Check relay access, proxies, and firewall rules. Keep any Cloudflare Ray ID for a bug report.                                               |
-| HTTP 408, 429, or 5xx                                     | Wait a few minutes. Lens-Rig retries temporary failures on its own.                                                                         |
+| HTTP 408, 429, or 5xx                                     | Wait a few minutes. Kiln retries temporary failures on its own.                                                                         |
 
 After you fix a permanent rejection, restart the host's server with
 `t3 service restart`. For a foreground server, stop it and run `t3 serve` again.
 
-If Lens-Rig on the host disappears when SSH closes, see
+If Kiln on the host disappears when SSH closes, see
 [background-service troubleshooting](./background-service.md#troubleshooting).
 
 ## Report a problem
 
 If none of this helps, open an issue on
-[GitHub](https://github.com/5dlabs/lens-rig/issues). Include:
+[GitHub](https://github.com/5dlabs/kiln/issues). Include:
 
 - The text from **Copy diagnostics** in the environment's **Details**.
 - The output of `t3 connect status` on the host.

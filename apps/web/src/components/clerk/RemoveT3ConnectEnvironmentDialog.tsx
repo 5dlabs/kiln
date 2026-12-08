@@ -46,10 +46,10 @@ export function RemoveT3ConnectEnvironmentDialog({
         openAccountPage();
       }}
     >
-      Lens-Rig Connect settings
+      Kiln Connect settings
     </InlineButton>
   ) : (
-    "Lens-Rig Connect settings"
+    "Kiln Connect settings"
   );
 
   return (
@@ -69,14 +69,14 @@ export function RemoveT3ConnectEnvironmentDialog({
             <AlertDialogDescription>
               {shown.registration === "registered" ? (
                 <>
-                  It stays on your Lens-Rig Connect account and keeps its host space. Deregister it
+                  It stays on your Kiln Connect account and keeps its host space. Deregister it
                   in {accountPageLink} to free it.
                 </>
               ) : shown.registration === "unregistered" ? (
-                "It's no longer on your Lens-Rig Connect account."
+                "It's no longer on your Kiln Connect account."
               ) : (
                 <>
-                  This doesn't change your Lens-Rig Connect account. To deregister it there, use{" "}
+                  This doesn't change your Kiln Connect account. To deregister it there, use{" "}
                   {accountPageLink}.
                 </>
               )}

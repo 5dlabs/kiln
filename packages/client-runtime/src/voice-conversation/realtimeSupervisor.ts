@@ -163,7 +163,7 @@ export function openSupervisedRealtimeVoiceConversation(
     if (stopped) return;
     outageStartedAt ??= now();
     if (now() - outageStartedAt > policy.giveUpAfterMs) {
-      giveUp(end.message ?? "Voice lost its connection to Lens-Rig.");
+      giveUp(end.message ?? "Voice lost its connection to Kiln.");
       return;
     }
     failures += 1;

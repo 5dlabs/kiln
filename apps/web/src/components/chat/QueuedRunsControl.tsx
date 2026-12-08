@@ -423,7 +423,7 @@ function QueuedMessage(props: {
   return (
     <>
       {attribution === "t3code" ? (
-        <p className="me-1 text-2xs text-muted-foreground/70">Sent by Lens-Rig</p>
+        <p className="me-1 text-2xs text-muted-foreground/70">Sent by Kiln</p>
       ) : null}
       {presentation?.guestName === undefined ? null : (
         <GuestMessageName name={presentation.guestName} />

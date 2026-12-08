@@ -1,12 +1,16 @@
-<h1 align="center">Lens-Rig</h1>
+<p align="center">
+  <img src="./assets/brand/kiln-molten-vortex-1024.png" width="120" height="120" alt="Kiln" />
+</p>
 
-<p align="center">An open-source, voice-first control plane for coding agents across <strong>AR, VR (Meta Quest), Mobile, Desktop, and Web</strong>.</p>
+<h1 align="center">Kiln</h1>
+
+<p align="center"><strong>Where things get fired and shipped.</strong><br />An open-source, voice-first control plane for coding agents across <strong>AR, VR (Meta Quest), Mobile, Desktop, and Web</strong>.</p>
 
 <p align="center">
-  <a href="https://lens-rig.ai">Website</a> ·
-  <a href="https://github.com/5dlabs/lens-rig">Source</a> ·
+  <a href="https://kiln.ai">Website</a> ·
+  <a href="https://github.com/5dlabs/kiln">Source</a> ·
   <a href="./docs/README.md">Docs</a> ·
-  <a href="./docs/designs/lens-rig-spatial-architecture.md">Spatial Architecture</a>
+  <a href="./docs/designs/kiln-spatial-architecture.md">Spatial Architecture</a>
 </p>
 
 <p align="center">
@@ -19,15 +23,15 @@
   <a href="https://cua.ai"><img src="https://img.shields.io/badge/Cua_Spaces-141414?style=for-the-badge&logo=linux&logoColor=white" alt="Cua Spaces" /></a>
 </p>
 
-> **Lens-Rig is an unofficial fork based on the T3 Code source code (https://github.com/pingdotgg/t3code).** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and related marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](./TRADEMARK.md). Source code is licensed under the MIT License; see [LICENSE](./LICENSE).
+> **Kiln is an unofficial fork based on the T3 Code source code (https://github.com/pingdotgg/t3code).** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and related marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](./TRADEMARK.md). Source code is licensed under the MIT License; see [LICENSE](./LICENSE).
 
-Lens-Rig runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from another device.
+Kiln runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from another device.
 
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, Lens-Rig can control it.
+It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, Kiln can control it.
 
 ## What you get
 
-- **Your subscriptions.** Lens-Rig does not resell tokens. It drives the agents you are already signed in to.
+- **Your subscriptions.** Kiln does not resell tokens. It drives the agents you are already signed in to.
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
 - **Hardware-agnostic multi-modal surfaces.** One shared runtime across **Meta Quest (Horizon OS via `expo-horizon-core`)**, **AR display glasses**, **iOS & Android**, **Desktop**, **Web**, and hands-free **Voice**.
 - **On-demand Omarchy Linux VMs.** Spin up or wake remote Hyprland dev desktops and stream them straight into a panel.
@@ -38,25 +42,25 @@ It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kir
 
 ## Install
 
-Lens-Rig is built from source. The official T3 Code downloads, install scripts, npm package, and app store listings install upstream T3 Code, not Lens-Rig.
+Kiln is built from source. The official T3 Code downloads, install scripts, npm package, and app store listings install upstream T3 Code, not Kiln.
 
 ```bash
-git clone https://github.com/5dlabs/lens-rig
-cd lens-rig && vp i && vp run build:desktop
+git clone https://github.com/5dlabs/kiln
+cd kiln && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
-Prebuilt releases, when published, are on [GitHub Releases](https://github.com/5dlabs/lens-rig/releases). [Install Lens-Rig](./docs/user/install.md) has the details. The command-line entry point is still named `t3`.
+Prebuilt releases, when published, are on [GitHub Releases](https://github.com/5dlabs/kiln/releases). [Install Kiln](./docs/user/install.md) has the details. The command-line entry point is still named `t3`.
 
 ### Sign in to an agent
 
-Lens-Rig needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+Kiln needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
 [Provider setup](./docs/user/install.md#providers) has the steps for each agent.
 
 ## Documentation
 
-- [Spatial & multi-modal architecture (Quest, AR glasses, Omarchy VMs)](./docs/designs/lens-rig-spatial-architecture.md)
+- [Spatial & multi-modal architecture (Quest, AR glasses, Omarchy VMs)](./docs/designs/kiln-spatial-architecture.md)
 - [Install and first run](./docs/user/install.md)
 - [Remote access from a phone or another machine](./docs/user/remote-access.md)
 - [Permission modes](./docs/user/permission-modes.md)
@@ -69,7 +73,7 @@ Lens-Rig needs one agent that is installed and signed in. For example, install [
 ## Contributing
 
 - Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Report Lens-Rig issues at [github.com/5dlabs/lens-rig/issues](https://github.com/5dlabs/lens-rig/issues), not in the upstream T3 Code repository.
+- Report Kiln issues at [github.com/5dlabs/kiln/issues](https://github.com/5dlabs/kiln/issues), not in the upstream T3 Code repository.
 - Build from source with the [development runbook](./docs/operations/development.md#first-checkout). The [architecture overview](./docs/internals/overview.md) explains how it works.
 
 ## License

@@ -336,7 +336,7 @@ export function projectApprovedConversationItems(input: {
       text = normalizeHumanConversationText(text);
     } else {
       speakerKind = explicitAttribution?.speaker ?? "superbot";
-      speakerLabel = explicitAttribution?.speakerLabel?.trim() || "Lens-Rig";
+      speakerLabel = explicitAttribution?.speakerLabel?.trim() || "Kiln";
       text = text.trim();
     }
 
@@ -379,7 +379,7 @@ export function projectApprovedConversationItems(input: {
       merged.push({
         id: entry.id,
         speakerKind,
-        speakerLabel: speakerKind === "human" ? "You" : "Lens-Rig",
+        speakerLabel: speakerKind === "human" ? "You" : "Kiln",
         originThreadId: null,
         text: normalized,
         timestampLabel: formatShortClockTime(entry.timestamp),

@@ -33,7 +33,7 @@ export function EnvironmentContextChip(props: {
         }
       />
       <TooltipPopup side="top">
-        {environment ? "Lens-Rig environment" : "Machine not in this app"}
+        {environment ? "Kiln environment" : "Machine not in this app"}
       </TooltipPopup>
     </Tooltip>
   );

@@ -439,7 +439,7 @@ function CloudLinkSwitch({
   disabled,
   disabledReason,
   onCheckedChange,
-  ariaLabel = "Enable Lens-Rig Connect",
+  ariaLabel = "Enable Kiln Connect",
 }: {
   readonly checked: boolean;
   readonly disabled: boolean;
@@ -549,7 +549,7 @@ function ConfiguredCloudLinkRow({
 
   const disabledReason = canManageRelay
     ? null
-    : "Your session does not have permission to manage Lens-Rig Connect access.";
+    : "Your session does not have permission to manage Kiln Connect access.";
   const isBusy = isUpdating || isUpdatingPreference;
   const switchDisabled =
     !canManageRelay ||
@@ -602,15 +602,15 @@ function ConfiguredCloudLinkRow({
       toastManager.add({
         type: "success",
         title: enabled
-          ? "Lens-Rig Connect linked"
+          ? "Kiln Connect linked"
           : publishAgentActivity
-            ? "Lens-Rig Connect tunnel disabled"
-            : "Lens-Rig Connect unlinked",
+            ? "Kiln Connect tunnel disabled"
+            : "Kiln Connect unlinked",
         description: enabled
-          ? "This environment is available through Lens-Rig Connect."
+          ? "This environment is available through Kiln Connect."
           : publishAgentActivity
             ? "The managed tunnel was removed. Agent activity publishing stays on."
-            : "This environment is no longer available through Lens-Rig Connect.",
+            : "This environment is no longer available through Kiln Connect.",
       });
     }
     setIsUpdating(false);
@@ -644,7 +644,7 @@ function ConfiguredCloudLinkRow({
         type: "success",
         title: enabled ? "Webhooks held while offline" : "Webhooks no longer held",
         description: enabled
-          ? "Lens-Rig Connect keeps webhook requests for up to 24 hours while this environment is offline."
+          ? "Kiln Connect keeps webhook requests for up to 24 hours while this environment is offline."
           : "Requests to an offline environment now fail. Anything already held is still delivered.",
       });
     }
@@ -660,18 +660,18 @@ function ConfiguredCloudLinkRow({
             connectDenial !== undefined && !managedTunnelActive
               ? connectDenial
               : signedOut
-                ? "Sign in to make this environment available to your other devices through Lens-Rig Connect."
+                ? "Sign in to make this environment available to your other devices through Kiln Connect."
                 : linkRevoked
-                  ? "This environment was removed from Lens-Rig Connect. Turn it on to link it again."
+                  ? "This environment was removed from Kiln Connect. Turn it on to link it again."
                   : managedTunnelActive
                     ? reachability?.status === "unreachable"
-                      ? "Lens-Rig Connect is on, but other devices cannot reach this environment."
+                      ? "Kiln Connect is on, but other devices cannot reach this environment."
                       : reachability?.status === "reachable"
-                        ? "This environment is available to your other devices through Lens-Rig Connect."
-                        : "Lens-Rig Connect is on. Reachability has not been checked yet."
+                        ? "This environment is available to your other devices through Kiln Connect."
+                        : "Kiln Connect is on. Reachability has not been checked yet."
                     : managedTunnelOutOfSync
-                      ? "Lens-Rig Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Lens-Rig Connect on to repair it."
-                      : "Make this environment available to your other devices through Lens-Rig Connect."
+                      ? "Kiln Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn Kiln Connect on to repair it."
+                      : "Make this environment available to your other devices through Kiln Connect."
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}
@@ -695,12 +695,12 @@ function ConfiguredCloudLinkRow({
       ) : linkRevoked ? (
         <SettingsRow
           title={searchableSetting("t3-connect").title}
-          description="This environment was removed from Lens-Rig Connect. Run `t3 connect link` on the host to link it again."
+          description="This environment was removed from Kiln Connect. Run `t3 connect link` on the host to link it again."
         />
       ) : isElectron ? (
         <SettingsRow
           title={searchableSetting("t3-connect").title}
-          description="Run `t3 connect link` on the host, then restart Lens-Rig there."
+          description="Run `t3 connect link` on the host, then restart Kiln there."
         />
       ) : null}
       {signedOut && showSwitch ? null : (
@@ -709,7 +709,7 @@ function ConfiguredCloudLinkRow({
           description={
             signedOut
               ? "Sign in to send activity to mobile notifications and Live Activities."
-              : "Send activity to mobile notifications and Live Activities without Lens-Rig Connect."
+              : "Send activity to mobile notifications and Live Activities without Kiln Connect."
           }
           managed={connectDenial}
           control={
@@ -730,7 +730,7 @@ function ConfiguredCloudLinkRow({
       {managedTunnelActive && !signedOut ? (
         <SettingsRow
           title={searchableSetting("hold-webhooks-while-offline").title}
-          description="Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: Lens-Rig Connect only forwards requests and stores nothing."
+          description="Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: Kiln Connect only forwards requests and stores nothing."
           managed={connectDenial}
           control={
             <CloudLinkSwitch
@@ -760,7 +760,7 @@ export function CloudLinkRow({
   if (!canReadRelay) {
     return (
       <SettingsRow
-        title="Lens-Rig Connect"
+        title="Kiln Connect"
         description="To edit these settings, pair this connection with both View relay and Manage relay permissions."
       />
     );
@@ -778,7 +778,7 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
         <EmptyTitle>No saved remote environments</EmptyTitle>
         <EmptyDescription>
           {cloudEnabled
-            ? "Click “Add environment” to pair another environment, or connect one from Lens-Rig Connect."
+            ? "Click “Add environment” to pair another environment, or connect one from Kiln Connect."
             : "Click “Add environment” to pair another environment."}
         </EmptyDescription>
       </EmptyHeader>

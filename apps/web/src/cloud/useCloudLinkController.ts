@@ -71,14 +71,14 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
   const reportUpdateFailure = (cause: unknown, reason?: string) => {
     const message =
-      cause instanceof Error ? cause.message : "Could not update Lens-Rig Connect access.";
+      cause instanceof Error ? cause.message : "Could not update Kiln Connect access.";
     const traceId = findErrorTraceId(cause);
-    console.error("[t3-connect] Could not update Lens-Rig Connect", { message, traceId, cause });
+    console.error("[t3-connect] Could not update Kiln Connect", { message, traceId, cause });
     setOperationError(traceId ? `${message} Trace ID: ${traceId}` : message);
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: "Could not update Lens-Rig Connect",
+        title: "Could not update Kiln Connect",
         description: reason ?? relayFailureReason(cause) ?? message,
         ...(traceId
           ? {
@@ -119,7 +119,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       ) {
         reportUpdateFailure(
           new Error(
-            "This connection needs permission to view and manage Lens-Rig Connect settings.",
+            "This connection needs permission to view and manage Kiln Connect settings.",
           ),
         );
         return false;
@@ -130,7 +130,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       const state = readCachedCloudLinkState(target);
       if (state === null) {
         reportUpdateFailure(
-          new Error("Wait until the current Lens-Rig Connect settings can be read."),
+          new Error("Wait until the current Kiln Connect settings can be read."),
         );
       }
       return state;
@@ -158,7 +158,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
           reportUpdateFailure(
             cause,
             relayKeptLink
-              ? "Disconnected here, but Lens-Rig Connect still lists it. Remove it in Account."
+              ? "Disconnected here, but Kiln Connect still lists it. Remove it in Account."
               : undefined,
           );
         }
@@ -175,7 +175,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       }
       const clerkToken = tokenResult.value;
       if (!clerkToken) {
-        reportUpdateFailure(new Error("Sign in to Lens-Rig Connect before enabling this."));
+        reportUpdateFailure(new Error("Sign in to Kiln Connect before enabling this."));
         return false;
       }
       const currentManagedTunnel = isManagedTunnelActive(currentLinkState, relayProviderKind);

@@ -189,7 +189,7 @@ function routeAddressKey(route: ConnectionRoute): string | null {
 export function connectionRouteLabel(route: ConnectionRoute): string {
   switch (connectionRouteKind(route)) {
     case "relay":
-      return "Lens-Rig Connect";
+      return "Kiln Connect";
     case "loopback":
       return "This device";
     case "lan":

@@ -88,7 +88,7 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
     expect(sessionHtml).toContain('data-slot="voice-agent-session"');
     expect(sessionHtml).toContain('data-appearance="halo"');
     expect(sessionHtml).toContain('data-slot="halo-orb-glow"');
-    expect(sessionHtml).toContain('aria-label="Dock back into Lens-Rig"');
+    expect(sessionHtml).toContain('aria-label="Dock back into Kiln"');
     expect(sessionHtml).toContain('aria-label="Stop speaking"');
     expect(sessionHtml).toContain('aria-label="End call"');
     expect(sessionHtml).not.toContain(">Dock back</span>");
@@ -96,7 +96,7 @@ describe("Superbot Voice Dock & Orb Session surface continuity", () => {
     expect(sessionHtml).not.toContain(">End call</span>");
     expect(sessionHtml).toContain("Check the build status.");
     expect(sessionHtml).toContain("The build is green.");
-    expect(sessionHtml).toContain('aria-label="Send a text message to Lens-Rig"');
+    expect(sessionHtml).toContain('aria-label="Send a text message to Kiln"');
 
     const idleSessionHtml = renderToStaticMarkup(
       createElement(VoiceAgentSession, {

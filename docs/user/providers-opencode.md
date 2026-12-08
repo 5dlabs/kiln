@@ -2,18 +2,18 @@
 
 Install and authenticate OpenCode on the machine running your environment, then
 enable it in **Settings > Providers**. See [provider setup](./install.md#providers).
-Lens-Rig requires OpenCode 1.14.19 or newer, including when you connect an existing
+Kiln requires OpenCode 1.14.19 or newer, including when you connect an existing
 OpenCode server.
 
 ## OpenCode 2
 
-Lens-Rig supports OpenCode 2.0.18 and newer. It detects the version on its own, so
+Kiln supports OpenCode 2.0.18 and newer. It detects the version on its own, so
 the same provider settings work for OpenCode 1.x and 2.x. OpenCode 1.x shows
 **Limited support** in its provider settings.
 
 OpenCode 2 is a separate package, `@opencode/cli`. To move from 1.x, install it
 yourself, for example `npm install -g @opencode/cli`. Then refresh provider status.
-Lens-Rig's update button updates whichever package you have installed. It never
+Kiln's update button updates whichever package you have installed. It never
 switches a 1.x install to 2.x.
 
 OpenCode 2 converts the shared OpenCode database to its own format the first time it
@@ -22,7 +22,7 @@ started on 1.x continue on 2.x.
 
 ## Compaction
 
-OpenCode compacts long conversations itself, and Lens-Rig has no setting for it. On
+OpenCode compacts long conversations itself, and Kiln has no setting for it. On
 OpenCode 2, change it under `compaction` in an OpenCode configuration file, such as
 `opencode.json`: `auto` turns
 automatic compaction on or off, `buffer` sets the token headroom, and `keep.tokens`
@@ -31,28 +31,28 @@ Send `/compact` to compact a thread yourself.
 
 ## Local or external server
 
-Leave **Server URL** empty to let Lens-Rig start OpenCode locally. A password in
-provider settings applies to both that server and Lens-Rig's connection. With no
+Leave **Server URL** empty to let Kiln start OpenCode locally. A password in
+provider settings applies to both that server and Kiln's connection. With no
 password setting, the local server uses `OPENCODE_SERVER_PASSWORD` from its
 environment.
 
 To use an existing OpenCode server, set **Server URL** and its password in provider
-settings. Lens-Rig uses only that configured password for an external server; it
+settings. Kiln uses only that configured password for an external server; it
 does not forward a local `OPENCODE_SERVER_PASSWORD`. If connection or version checks
 fail, check the URL, credentials, and OpenCode version, then refresh provider status.
 
 When **Server URL** points to a locally running server (such as `127.0.0.1`),
 the update button upgrades its installed CLI. If that server is this machine's
-OpenCode background service, Lens-Rig then restarts it on the new version. The URL
+OpenCode background service, Kiln then restarts it on the new version. The URL
 must use the service's own protocol, host, and port. For a service listening on
 `0.0.0.0` use `127.0.0.1`, and for `[::]` use `[::1]`.
 
-Restarting interrupts running turns, and the service then runs with Lens-Rig's
+Restarting interrupts running turns, and the service then runs with Kiln's
 environment. Set any variables it needs with `opencode service set env <name> <value>`.
 
-Lens-Rig does not restart any other server, including the background service
+Kiln does not restart any other server, including the background service
 reached through `localhost`. That server can still report the previous version
-until you restart it. For a loopback URL, Lens-Rig shows that restart requirement
+until you restart it. For a loopback URL, Kiln shows that restart requirement
 instead of treating the CLI update as a failure.
 
 After a lost connection, send another prompt to reconnect to the same OpenCode
@@ -81,10 +81,10 @@ Credential changes are read on refresh. Native OpenCode configuration can remain
 cached while the local helper is running. Let it sit for 30 seconds without model
 refreshes or text-generation work, then refresh again to reload the files. Repeated
 refreshes keep the helper alive. An external server may need its own reload or
-restart before Lens-Rig can see configuration changes.
+restart before Kiln can see configuration changes.
 
 Models defined in a project's own `opencode.json` appear only in that project's
-model picker, after Lens-Rig reads the project's catalog the first time the picker
+model picker, after Kiln reads the project's catalog the first time the picker
 opens there.
 
 Existing threads keep their selected model and options even when it disappears

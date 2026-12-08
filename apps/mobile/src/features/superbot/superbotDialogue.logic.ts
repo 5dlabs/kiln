@@ -93,7 +93,7 @@ function classifyDialogueAuthor(input: {
   if (message.role === "assistant") {
     return {
       authorKind: "assistant",
-      authorLabel: mode === "superbot" ? "Lens-Rig" : "Task reply",
+      authorLabel: mode === "superbot" ? "Kiln" : "Task reply",
     };
   }
 
@@ -105,7 +105,7 @@ function classifyDialogueAuthor(input: {
     if (matchesSuperbot) {
       return {
         authorKind: "superbot_delegated",
-        authorLabel: "Lens-Rig · delegated",
+        authorLabel: "Kiln · delegated",
       };
     }
     const isDelegatedByAgent =

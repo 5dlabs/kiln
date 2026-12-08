@@ -121,7 +121,7 @@ describe("mobileTalkSession", () => {
     const storage = createMemoryRealtimeConversationStorage();
     const synthetic = syntheticPorts({ named: true });
     const ports = { ...synthetic.ports, transcriptStorage: storage };
-    startMobileTalk({ target: TARGET, targetTitle: "Lens-Rig", ports });
+    startMobileTalk({ target: TARGET, targetTitle: "Kiln", ports });
     await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
     synthetic.socket.receive({
       type: "provider-event",
@@ -152,7 +152,7 @@ describe("mobileTalkSession", () => {
     resetMobileTalkTranscriptsForTest();
     startMobileTalk({
       target: TARGET,
-      targetTitle: "Lens-Rig",
+      targetTitle: "Kiln",
       ports: { ...syntheticPorts({ named: true }).ports, transcriptStorage: storage },
     });
     await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
@@ -255,12 +255,12 @@ describe("mobileTalkSession", () => {
 
     const first = ensureMobileTalkSession({
       target: TARGET,
-      targetTitle: "Lens-Rig",
+      targetTitle: "Kiln",
       createPorts,
     });
     const second = ensureMobileTalkSession({
       target: TARGET,
-      targetTitle: "Lens-Rig",
+      targetTitle: "Kiln",
       createPorts,
     });
 
@@ -272,7 +272,7 @@ describe("mobileTalkSession", () => {
 
     const third = ensureMobileTalkSession({
       target: TARGET,
-      targetTitle: "Lens-Rig",
+      targetTitle: "Kiln",
       createPorts,
     });
     expect(third).toEqual({ started: false });
@@ -286,7 +286,7 @@ describe("mobileTalkSession", () => {
 
     ensureMobileTalkSession({
       target: TARGET,
-      targetTitle: "Lens-Rig",
+      targetTitle: "Kiln",
       createPorts: () => synthetic.ports,
     });
     openMobileTalkView({ environmentId: ENV, onRetry: retry });
@@ -315,7 +315,7 @@ describe("mobileTalkSession", () => {
     openMobileTalkView({ environmentId: ENV });
     ensureMobileTalkSession({
       target: TARGET,
-      targetTitle: "Lens-Rig",
+      targetTitle: "Kiln",
       createPorts: () => synthetic.ports,
     });
     await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));

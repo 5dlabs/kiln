@@ -16,12 +16,12 @@ export function agentActivityWidgetTimeline(source: AgentActivityWidgetSource, n
   const updatedAt = new Date(now).toISOString();
   if (source.kind !== "snapshot" || !source.aggregate) {
     const props: AgentActivityProps = {
-      title: "Lens-Rig",
+      title: "Kiln",
       subtitle:
         source.kind === "signed-out"
-          ? "Sign in to Lens-Rig Connect to see agents"
+          ? "Sign in to Kiln Connect to see agents"
           : source.kind === "unavailable"
-            ? "Couldn't reach Lens-Rig Connect"
+            ? "Couldn't reach Kiln Connect"
             : source.kind === "loading"
               ? "Loading agents…"
               : "No active agents",

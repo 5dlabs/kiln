@@ -58,7 +58,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
       <SidebarMenuItem>
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
-          <span>Sign in to Lens-Rig Connect</span>
+          <span>Sign in to Kiln Connect</span>
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>

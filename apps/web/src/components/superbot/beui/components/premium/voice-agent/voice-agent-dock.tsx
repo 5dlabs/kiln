@@ -13,7 +13,7 @@ import {
 
 /** beUI Pro Voice Dock using Halo Orb inside the T3 workspace. */
 export function VoiceAgentDock({
-  title = "Lens-Rig",
+  title = "Kiln",
   subtitle,
   transport,
   status,

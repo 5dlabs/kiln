@@ -141,7 +141,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       replace: true,
     }).catch(() => null);
     if (opened === null) {
-      setState({ status: "failed", message: "Lens-Rig could not open a new thread." });
+      setState({ status: "failed", message: "Kiln could not open a new thread." });
       return;
     }
     setState({ status: "opened" });
@@ -208,7 +208,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       setState({
         status: "failed",
         message:
-          "This machine cannot clone from a link. Update Lens-Rig on it, or clone the repository from the command palette.",
+          "This machine cannot clone from a link. Update Kiln on it, or clone the repository from the command palette.",
       });
       return;
     }

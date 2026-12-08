@@ -420,7 +420,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     } as unknown as ServerConfig);
     vi.mocked(useProjects).mockReturnValue([makeProject(PROJ_MAIN, "t3superbot")]);
     vi.mocked(useThreadShells).mockReturnValue([
-      makeThread(SUPERBOT_ID, PROJ_MAIN, "Lens-Rig", "idle"),
+      makeThread(SUPERBOT_ID, PROJ_MAIN, "Kiln", "idle"),
     ]);
     vi.mocked(useEnvironmentThread).mockImplementation(
       () =>
@@ -432,7 +432,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     );
 
     await act(async () => {
-      startMobileTalk({ target: TARGET, targetTitle: "Lens-Rig", ports: talkFixture.ports });
+      startMobileTalk({ target: TARGET, targetTitle: "Kiln", ports: talkFixture.ports });
     });
     await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
 
@@ -481,7 +481,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
   it("delivers Project -> Harness -> Work Thread scope, project-scoped running list, immutable conversation labels, real tile feed with feed-only pause, independent audio controls, persistent composer after End Talk, and zero-footprint appearance overlay", async () => {
     const talkFixture = createTalkSessionFixture();
     const restartSpy = vi.fn(() => {
-      startMobileTalk({ target: TARGET, targetTitle: "Lens-Rig", ports: talkFixture.ports });
+      startMobileTalk({ target: TARGET, targetTitle: "Kiln", ports: talkFixture.ports });
     });
 
     const serverConfig = {
@@ -511,7 +511,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
       environment: { capabilities: { voiceRealtime: true, liveKitVoiceRuntime: true } },
     } as unknown as ServerConfig;
 
-    const superbotShell = makeThread(SUPERBOT_ID, PROJ_MAIN, "Lens-Rig", "idle");
+    const superbotShell = makeThread(SUPERBOT_ID, PROJ_MAIN, "Kiln", "idle");
     const mobileShell = makeThread(THREAD_MOBILE, PROJ_MAIN, "Mobile UI review", "running");
     const voiceShell = makeThread(THREAD_VOICE, PROJ_MAIN, "Voice timing", "waiting");
     const desktopShell = makeThread(THREAD_DESKTOP, PROJ_MAIN, "Desktop polish", "completed");
@@ -633,7 +633,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     });
 
     await act(async () => {
-      startMobileTalk({ target: TARGET, targetTitle: "Lens-Rig", ports: talkFixture.ports });
+      startMobileTalk({ target: TARGET, targetTitle: "Kiln", ports: talkFixture.ports });
     });
     await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
 
@@ -764,18 +764,18 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     expect(container.textContent).toContain("Exited 0");
 
     // 7. Zero-footprint Appearance overlay switches Orb -> Mascot cleanly without restarting Talk
-    expect(container.querySelector('button[aria-label="Lens-Rig orb"]')).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Kiln orb"]')).toBeTruthy();
     await act(async () =>
-      findButton((btn) => btn.getAttribute("aria-label") === "Lens-Rig appearance").click(),
+      findButton((btn) => btn.getAttribute("aria-label") === "Kiln appearance").click(),
     );
     await act(async () =>
       findButton((btn) => btn.getAttribute("aria-label") === "Use Mascot appearance").click(),
     );
-    expect(container.querySelector('button[aria-label="Lens-Rig mascot"]')).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Kiln mascot"]')).toBeTruthy();
 
     // 8. Separate Speaker Mute & Mic Mute controls
     await act(async () =>
-      findButton((btn) => btn.getAttribute("aria-label") === "Mute Lens-Rig speaker").click(),
+      findButton((btn) => btn.getAttribute("aria-label") === "Mute Kiln speaker").click(),
     );
     expect(talkFixture.room.speakerMutedCalls).toEqual([true]);
     expect(talkFixture.room.micMutedCalls).toEqual([]);
@@ -813,7 +813,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
       setComposerDraftText(superbotDraftKey, "Follow up on safe-area metrics");
     });
     await act(async () =>
-      findButton((btn) => btn.getAttribute("aria-label") === "Send message to Lens-Rig").click(),
+      findButton((btn) => btn.getAttribute("aria-label") === "Send message to Kiln").click(),
     );
     expect(enqueueThreadOutboxMessageMock).toHaveBeenCalledTimes(1);
     expect(enqueueThreadOutboxMessageMock).toHaveBeenCalledWith(
@@ -965,7 +965,7 @@ describe("SuperbotFullScreenExperience (approved iPhone-first flow)", () => {
     // and r-late is temporarily retained.
     await render();
     expect(container.textContent).toContain("You");
-    expect(container.textContent).toContain("Lens-Rig");
+    expect(container.textContent).toContain("Kiln");
     expect(container.textContent).toContain("Mobile UI review");
     expect(container.textContent).not.toContain("Human");
     expect(container.textContent).toContain(

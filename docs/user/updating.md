@@ -1,10 +1,10 @@
-# Updating Lens-Rig
+# Updating Kiln
 
-> Lens-Rig's built-in updater, `t3 update`, and the release tracks below still
+> Kiln's built-in updater, `t3 update`, and the release tracks below still
 > follow upstream T3 Code's release feed, which installs T3 Code rather than
-> Lens-Rig. Until that changes, update a Lens-Rig build with `git pull` and a
+> Kiln. Until that changes, update a Kiln build with `git pull` and a
 > rebuild, or set a managed policy [`feedUrl`](./managed-policy.md#updates) that
-> points at your own Lens-Rig release mirror.
+> points at your own Kiln release mirror.
 
 The app you use and the server running your agents can be on different machines.
 When a server is behind your web or desktop app, the update button at the bottom
@@ -34,7 +34,7 @@ running, and you can retry. The confirmation lists each machine it skips and
 why, such as a machine that is offline or needs a manual update. Use
 **Settings → Environments** for those.
 
-If a desktop app restarts on its old version, Lens-Rig tells you the update did
+If a desktop app restarts on its old version, Kiln tells you the update did
 not apply. It does not install that version again on its own, even when another
 device asks. Use the update button on that machine to retry.
 
@@ -44,7 +44,7 @@ below.
 
 ## Switch between Stable and Nightly
 
-In the desktop app, change **Settings → About → Update track**. Lens-Rig shows each
+In the desktop app, change **Settings → About → Update track**. Kiln shows each
 connected machine it will move and each one it skips, then moves them in one
 step. Remote servers install the latest release on the new track. Remote desktop
 apps reinstall on the new track. This app reinstalls last. Your threads,
@@ -55,7 +55,7 @@ older than its Nightly, run `t3 update --channel stable --allow-downgrade` on
 that machine.
 
 A switch is blocked for a machine whose database already has changes the
-target release does not support, or when Lens-Rig cannot confirm that it does.
+target release does not support, or when Kiln cannot confirm that it does.
 The dialog says why: update a machine on its current track first when its
 release is too old to check, or wait until the target track includes the
 changes. A Mac running the desktop app must switch on that Mac.
@@ -75,7 +75,7 @@ It resumes supported active threads after an update, crash, or machine
 restart. Changes are saved to connected environments that support this setting;
 update older servers first. If a supported environment was offline or has a
 different value, use **Apply to all** in Settings after it connects.
-Lens-Rig must start again on that machine;
+Kiln must start again on that machine;
 the setting does not enable automatic startup. Terminal commands may still be
 interrupted, and threads without saved provider resume state need a new message.
 A thread that finished its turn to wait on a subagent, a background task, or a
@@ -87,7 +87,7 @@ while it is archived, snoozed, or settled. After three automatic resumes in a ro
 the thread waits for your next message.
 
 Updates from the previous orchestration system preserve conversation transcripts but cannot carry
-every kind of runtime history forward. Read [Threads from older Lens-Rig versions](./thread-migration.md)
+every kind of runtime history forward. Read [Threads from older Kiln versions](./thread-migration.md)
 before continuing an important older thread.
 
 ## When versions don't match
@@ -96,7 +96,7 @@ A client and server must speak the same orchestration protocol. If they do not, 
 refused rather than running half-upgraded:
 
 - An app newer than the server is blocked before connecting, with a notice telling you to update
-  Lens-Rig on the machine named in the notice.
+  Kiln on the machine named in the notice.
 - A server newer than your app refuses the connection with an update message.
 
 Update the side the notice names, then reconnect.
@@ -147,7 +147,7 @@ directory and pair with the running server.
 
 ## If the desktop app does not start
 
-If the desktop app's server keeps failing at startup, Lens-Rig shows a "Lens-Rig
+If the desktop app's server keeps failing at startup, Kiln shows a "Kiln
 could not start" window instead of the app. If a newer version is available,
 choose **Update** to install it. If not, the window links to the last version
 that started on your computer. Download and install it to go back. Use **Copy
@@ -155,12 +155,12 @@ details** to include the error in a bug report.
 
 ## Registries and proxies
 
-Each server checks Lens-Rig releases, and providers installed with npm, through
+Each server checks Kiln releases, and providers installed with npm, through
 its own npm, so the checks use npm's configured registry, authentication, and
 proxy settings. Providers installed with Homebrew or pnpm check through those
 tools.
 Configure npm on the server's machine. If that registry cannot be reached, the
-release shows as unavailable; Lens-Rig does not try the public registry instead.
+release shows as unavailable; Kiln does not try the public registry instead.
 Machines without npm check the public npm registry directly.
 
 ## Update providers
@@ -173,10 +173,10 @@ or when its instances use different update commands, such as two instances that
 run different CLI installs. Update those by hand, or point every instance of the
 provider at the same CLI.
 
-After a successful provider CLI update, Lens-Rig refreshes model discovery for
+After a successful provider CLI update, Kiln refreshes model discovery for
 every enabled instance of that provider using its own configuration. Connected
 clients receive the refreshed catalogs automatically. Provider update checks
-must be enabled to download the latest Lens-Rig model catalog.
+must be enabled to download the latest Kiln model catalog.
 
 Provider updates do not restart running chats. An existing session can keep
 using the previous CLI until it ends. If discovery fails, check the provider
@@ -195,7 +195,7 @@ These controls require a connected environment and permission to operate it.
 Provider update checks and restart continuation preferences are in
 **Settings → Maintenance**. If provider update checks are disabled, enable them
 there before refreshing to find newer versions. The same setting controls whether
-Lens-Rig downloads model catalog updates, so with it off new models may not appear
+Kiln downloads model catalog updates, so with it off new models may not appear
 until you enable it and refresh provider status.
 
 Install App Store or Google Play releases as usual. The mobile app can also

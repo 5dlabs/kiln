@@ -1,12 +1,12 @@
-# Lens-Rig: Spatial, Multi-Modal & Remote Compute Architecture
+# Kiln: Spatial, Multi-Modal & Remote Compute Architecture
 
 > Hardware-agnostic voice-first AI coding platform spanning **VR (Meta Quest)**, **AR Display Glasses**, **Mobile (iOS/Android)**, **Desktop**, **Web**, and **In-Car (Tesla / Bluetooth Voice)** — backed by on-demand **Omarchy Linux VMs** and BYO multi-provider coding agents.
 
 ## Spatial Concept Preview (Placeholder)
 
-[![Lens-Rig Spatial Concept Preview](./assets/lens-rig-spatial-concept-poster.png)](./assets/lens-rig-spatial-concept.mp4)
+[![Kiln Spatial Concept Preview](./assets/kiln-spatial-concept-poster.png)](./assets/kiln-spatial-concept.mp4)
 
-- **Concept video:** [lens-rig-spatial-concept.mp4](./assets/lens-rig-spatial-concept.mp4)
+- **Concept video:** [kiln-spatial-concept.mp4](./assets/kiln-spatial-concept.mp4)
 
 ## 1. Core Architecture Split
 
@@ -40,7 +40,7 @@
 
 ## 4. Hardware Strategy (Hardware-Agnostic)
 
-Rather than locking distribution to a single smart-glasses SKU, Lens-Rig is hardware-agnostic:
+Rather than locking distribution to a single smart-glasses SKU, Kiln is hardware-agnostic:
 - **MVP / Immediate:** **Meta Quest** (in hand; native Android APK sideloading + passthrough multi-panel & HUD modes).
 - **Near-term AR Glasses:** **RayNeo X3 Pro** (zero-MOQ retail full-color Android waveguide) and **Vuzix Ultralite Pro OEM** (white-label OEM path).
 - **Everyday Carry:** **iOS / Android**, **Desktop / Web**, and **Tesla** (browser + Bluetooth voice).

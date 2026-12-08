@@ -449,7 +449,7 @@ export function AddEnvironmentDialog({
     toastManager.add({
       type: "success",
       title: "Route added",
-      description: `${routeTarget.label} falls back to Lens-Rig Connect when its other routes are unreachable.`,
+      description: `${routeTarget.label} falls back to Kiln Connect when its other routes are unreachable.`,
     });
   };
   const renderRemoteModeBody = () => (
@@ -457,7 +457,7 @@ export function AddEnvironmentDialog({
       {relayRouteOffer !== null ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
           <p className="text-xs text-muted-foreground">
-            This machine is on your Lens-Rig Connect account. Use it as a fallback route.
+            This machine is on your Kiln Connect account. Use it as a fallback route.
           </p>
           <Button
             size="xs"
@@ -465,7 +465,7 @@ export function AddEnvironmentDialog({
             disabled={isAddingSavedBackend}
             onClick={() => void addRelayRoute()}
           >
-            Add Lens-Rig Connect
+            Add Kiln Connect
           </Button>
         </div>
       ) : null}

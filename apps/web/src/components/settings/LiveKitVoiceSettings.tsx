@@ -358,7 +358,7 @@ export function LiveKitVoiceSettings({
       />
       <SettingsRow
         title="Gemini Live voice"
-        description="Voice used by Gemini Live for Lens-Rig speech. Changes apply live on the next reply without reconnecting."
+        description="Voice used by Gemini Live for Kiln speech. Changes apply live on the next reply without reconnecting."
         control={
           <Select
             value={config.geminiVoice || DEFAULT_GEMINI_VOICE_VALUE}

@@ -1,13 +1,13 @@
 {
   "name": "@t3tools/monorepo",
   "private": true,
-  "homepage": "https://lensrig.ai",
+  "homepage": "https://kiln.ai",
   "bugs": {
-    "url": "https://github.com/5dlabs/lens-rig/issues"
+    "url": "https://github.com/5dlabs/kiln/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/5dlabs/lens-rig"
+    "url": "https://github.com/5dlabs/kiln"
   },
   "type": "module",
   "scripts": {

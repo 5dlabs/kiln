@@ -744,7 +744,7 @@ function TaskForm({
     if (draft.schedule.mode === "once" && !offersOnce) {
       Dialog.alert(
         "Once is not available here",
-        "This environment runs an older Lens-Rig. Update it to schedule a one-time task, or pick another schedule.",
+        "This environment runs an older Kiln. Update it to schedule a one-time task, or pick another schedule.",
       );
       return;
     }

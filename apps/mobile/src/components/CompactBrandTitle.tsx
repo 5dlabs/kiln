@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
-import { LensRigWordmark } from "./LensRigWordmark";
+import { KilnWordmark } from "./KilnWordmark";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
@@ -39,7 +39,7 @@ export function CompactBrandTitle(
         props.fit && showStage ? (event) => setFullWidth(event.nativeEvent.layout.width) : undefined
       }
       aria-level={1}
-      accessibilityLabel={props.accessibilityLabel ?? "Lens-Rig, Threads"}
+      accessibilityLabel={props.accessibilityLabel ?? "Kiln, Threads"}
       accessible
       role="heading"
       className="flex-row items-center gap-1.5"
@@ -49,7 +49,7 @@ export function CompactBrandTitle(
         props.fit && { flexShrink: 0 },
       ]}
     >
-      <LensRigWordmark colorClassName="accent-icon" height={15 * scale} />
+      <KilnWordmark colorClassName="accent-icon" height={15 * scale} />
       {showStage ? (
         <View
           className="rounded-full bg-subtle px-1.5 py-0.5"

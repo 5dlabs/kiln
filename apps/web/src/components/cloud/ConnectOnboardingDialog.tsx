@@ -188,9 +188,9 @@ function ConfiguredConnectOnboardingDialog() {
     if (!ok) return;
     toastManager.add({
       type: "success",
-      title: "Lens-Rig Connect enabled",
+      title: "Kiln Connect enabled",
       description: exposeEnvironment
-        ? "This environment is available to your other devices through Lens-Rig Connect."
+        ? "This environment is available to your other devices through Kiln Connect."
         : "This environment publishes agent activity to your mobile clients.",
     });
     setStep("devices");
@@ -214,7 +214,7 @@ function ConfiguredConnectOnboardingDialog() {
     >
       <WizardPopup>
         <WizardHeader
-          title="Set up Lens-Rig Connect"
+          title="Set up Kiln Connect"
           description={
             <>
               Mesh your devices together. Publish this environment and connect the rest, all in one
@@ -336,7 +336,7 @@ function PublishStep({
       <div className="rounded-lg border">
         <OnboardingToggleRow
           title="Publish this environment"
-          description="Make this environment available to your other devices through Lens-Rig Connect."
+          description="Make this environment available to your other devices through Kiln Connect."
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}

@@ -121,7 +121,7 @@ export function ComposerVoiceConversationButton(props: {
   const durableSuperbotThreadId =
     superbot.conversationThreadId ?? superbotThreadSettingId ?? voiceThreadId ?? null;
   const label = running
-    ? "Open Lens-Rig"
+    ? "Open Kiln"
     : blocker === undefined
       ? "Talk"
       : "Set up voice conversation";

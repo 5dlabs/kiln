@@ -1,4 +1,4 @@
-# Lens-Rig for iPhone
+# Kiln for iPhone
 
 ## Platform
 

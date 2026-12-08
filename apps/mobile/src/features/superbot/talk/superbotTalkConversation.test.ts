@@ -185,7 +185,7 @@ function reply(socket: FakeSocket, operationId: string, runId: string) {
     sourceRunId: runId,
     resultId: `voice-result:${runId}`,
     threadId: THREAD,
-    threadTitle: "Lens-Rig",
+    threadTitle: "Kiln",
     status: "completed",
     text: "Deploy is green.",
   });
@@ -317,7 +317,7 @@ describe("startSuperbotTalk over the shared realtime engine", () => {
       sourceRunId: "run:someone-else",
       resultId: "voice-result:x",
       threadId: THREAD,
-      threadTitle: "Lens-Rig",
+      threadTitle: "Kiln",
       status: "completed",
       text: "Not for you.",
     });

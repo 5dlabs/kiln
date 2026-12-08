@@ -3,9 +3,9 @@
     "details": [
       {
         "appIDs": [
-          "ARK85ZXQ4Z.ai.lensrig.mobile",
-          "ARK85ZXQ4Z.ai.lensrig.mobile.preview",
-          "ARK85ZXQ4Z.ai.lensrig.mobile.dev"
+          "ARK85ZXQ4Z.ai.kiln.mobile",
+          "ARK85ZXQ4Z.ai.kiln.mobile.preview",
+          "ARK85ZXQ4Z.ai.kiln.mobile.dev"
         ],
         "components": [{ "/": "/threads/*" }]
       }

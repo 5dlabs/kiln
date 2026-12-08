@@ -54,10 +54,10 @@ export function PullRequestToolbar(props: {
   }, [searching, closeSearch, navigation, isTabActive]);
   return (
     <AppBar
-      title="Lens-Rig"
+      title="Kiln"
       titleContent={
         <WorkspaceBrandTitle
-          accessibilityLabel="Lens-Rig, Pull requests"
+          accessibilityLabel="Kiln, Pull requests"
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
         />
       }
