@@ -114,9 +114,9 @@ export function superbotTalkBlock(input: SuperbotTalkAvailabilityInput): string 
   if (!input.serverRealtime || !input.serverLiveKit)
     return "This environment doesn't offer hosted LiveKit voice.";
   if (input.hasDedicatedThread === false)
-    return "No dedicated Superbot conversation is configured on this environment.";
+    return "No dedicated Lens-Rig conversation is configured on this environment.";
   if (!input.modelAvailable) return "This chat's model isn't available on its environment.";
-  if (!input.nativeLiveKit) return "Install the newer T3 Code build to use Talk.";
+  if (!input.nativeLiveKit) return "Install the newer Lens-Rig build to use Talk.";
   if (!input.liveVerified && !input.devLiveTalkOverride)
     return "Talk stays off until it's verified on a real iPhone build and voice route.";
   return null;

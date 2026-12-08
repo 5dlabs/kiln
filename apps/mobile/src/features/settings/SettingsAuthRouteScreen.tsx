@@ -20,7 +20,8 @@ const ClerkNativeViews: {
 } | null = (() => {
   if (isExpoGoRuntime()) return null;
   try {
-    const mod = require("@clerk/expo/native-components") as typeof import("@clerk/expo/native-components");
+    const mod =
+      require("@clerk/expo/native-components") as typeof import("@clerk/expo/native-components");
     if (!mod.AuthView || !mod.UserProfileView) return null;
     return { AuthView: mod.AuthView, UserProfileView: mod.UserProfileView };
   } catch {
@@ -31,7 +32,7 @@ const ClerkNativeViews: {
 const USER_PROFILE_CUSTOM_PAGES = [
   {
     path: "t3-connect",
-    label: "T3 Connect",
+    label: "Lens-Rig Connect",
     icon: "globe",
     content: <T3ConnectProfilePage />,
   },

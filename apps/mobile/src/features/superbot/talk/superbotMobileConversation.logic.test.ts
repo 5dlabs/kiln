@@ -244,7 +244,7 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
         text: "Check /Users/dev/app/src/config.ts and `const retries = 3` before shipping.",
       },
       {
-        speaker: "Superbot",
+        speaker: "Lens-Rig",
         text: "Retry count is already `3` in staging, and I asked Build pipeline to double-check the release checks.",
       },
       {
@@ -256,11 +256,11 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
         text: "Release checks are green and the archive is ready.",
       },
       {
-        speaker: "Superbot → Mobile layout",
+        speaker: "Lens-Rig → Mobile layout",
         text: "Please check layout metrics.",
       },
       {
-        speaker: "Superbot → Mobile layout",
+        speaker: "Lens-Rig → Mobile layout",
         text: "Can you verify bottom safe-area spacing?",
       },
       {
@@ -315,7 +315,7 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
         id: `durable:${ENV}:${SUPERBOT_ID}:msg-old-bad-report`,
         speaker: "superbot",
         kind: "superbot",
-        speakerLabel: "Superbot",
+        speakerLabel: "Lens-Rig",
         text: "## Earlier Cached Report\nChecked [App.tsx](file:///Users/dev/synth/App.tsx)\nrunId: run:old99999",
         status: "final",
         source: "durable",
@@ -323,7 +323,7 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
         provenance: {
           environmentId: ENV,
           threadId: SUPERBOT_ID,
-          label: "Superbot",
+          label: "Lens-Rig",
           messageId: MessageId.make("msg-old-bad-report"),
           capturedAt: "2026-12-01T09:51:00.000Z",
         },
@@ -353,7 +353,7 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
       superbotThread: {
         environmentId: ENV,
         threadId: SUPERBOT_ID,
-        label: "Superbot",
+        label: "Lens-Rig",
         messages: [],
       },
       taskThreads: [
@@ -407,7 +407,7 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
         text: "Archive verification passed on the first try.",
       },
       {
-        speaker: "Superbot → Mobile layout (Renamed)",
+        speaker: "Lens-Rig → Mobile layout (Renamed)",
         text: "Check tests",
       },
     ]);
@@ -504,7 +504,7 @@ describe("superbotMobileConversation.logic (iPhone three-speaker clean transcrip
 
     expect(result.entries.map((entry) => [entry.speakerLabel, entry.text])).toEqual([
       ["You", longHuman],
-      ["Superbot", longSuperbot],
+      ["Lens-Rig", longSuperbot],
       ["Mobile layout", longNamedThread],
     ]);
   });

@@ -272,7 +272,7 @@ export function SuperbotPopoutHost(props: SuperbotPopoutHostProps) {
     popupRef.current = popup;
     popup.document.head.replaceChildren();
     popup.document.body.replaceChildren();
-    popup.document.title = "T3 Superbot: Voice Assistant";
+    popup.document.title = "Lens-Rig: Voice Assistant";
     cloneDocumentStyles(document, popup.document);
 
     const mount = popup.document.createElement("div");
@@ -508,7 +508,7 @@ function SuperbotPopoutContent({
         setSendError(
           failure instanceof Error && failure.message.trim().length > 0
             ? failure.message
-            : "Could not update Superbot's T3 harness/model.",
+            : "Could not update Lens-Rig's harness/model.",
         );
       }
     }
@@ -559,7 +559,7 @@ function SuperbotPopoutContent({
     draftAttachments: ReadonlyArray<SuperbotDraftAttachment>,
   ) => {
     const capturedEnvironmentId = activeEnvironmentId;
-    if (capturedEnvironmentId === null || !canOperate) throw new Error("Superbot is unavailable.");
+    if (capturedEnvironmentId === null || !canOperate) throw new Error("Lens-Rig is unavailable.");
     const capturedConversationThreadId = conversationThreadId;
     setSendError(null);
     const capturedPayload = buildSuperbotTurnPayload({
@@ -601,7 +601,7 @@ function SuperbotPopoutContent({
       usesAttachmentUploads,
     });
     const targetThreadId = capturedConversationThreadId ?? (await ensureSuperbotThread());
-    if (targetThreadId === null) throw new Error("Could not open the Superbot conversation.");
+    if (targetThreadId === null) throw new Error("Could not open the Lens-Rig conversation.");
     checkCapabilities();
     const result = await startThreadTurn({
       environmentId: capturedEnvironmentId,
@@ -625,7 +625,7 @@ function SuperbotPopoutContent({
       throw new Error(
         failure instanceof Error && failure.message.trim().length > 0
           ? failure.message
-          : "Could not send message to Superbot.",
+          : "Could not send message to Lens-Rig.",
       );
     }
   };
@@ -657,7 +657,7 @@ function SuperbotPopoutContent({
           setSendError(
             failure instanceof Error && failure.message.trim().length > 0
               ? failure.message
-              : "Could not save Superbot's selected model before starting Talk.",
+              : "Could not save Lens-Rig's selected model before starting Talk.",
           );
           return;
         }
@@ -833,7 +833,7 @@ function SuperbotPopoutContent({
   return (
     <div
       role="dialog"
-      aria-label="Superbot Voice Assistant"
+      aria-label="Lens-Rig Voice Assistant"
       data-slot="superbot-popout-fallback"
       data-superbot-thread-id={conversationThreadId ?? ""}
       style={{

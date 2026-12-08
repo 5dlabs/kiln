@@ -52,7 +52,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
     if (!NativeControls) {
       Dialog.alert(
         "Preview unavailable in Expo Go",
-        "Native file preview requires a custom T3 Code build.",
+        "Native file preview requires a custom Lens-Rig build.",
       );
       onRequestClose();
       return;

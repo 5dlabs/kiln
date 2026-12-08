@@ -25,7 +25,8 @@ import { isExpoGoRuntime } from "../../native/optionalNative";
 const OptionalMaskedView: typeof MaskedViewType | null = (() => {
   if (isExpoGoRuntime()) return null;
   try {
-    const mod = require("@expo/ui/community/masked-view") as typeof import("@expo/ui/community/masked-view");
+    const mod =
+      require("@expo/ui/community/masked-view") as typeof import("@expo/ui/community/masked-view");
     return mod.MaskedView ?? null;
   } catch {
     return null;
@@ -74,7 +75,7 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { T3Wordmark } from "../../components/T3Wordmark";
+import { LensRigWordmark } from "../../components/LensRigWordmark";
 import { BrowserAppIcon } from "./BrowserAppIcon";
 import { useAppActive, useReduceMotionEnabled } from "../../lib/appState";
 import { cn } from "../../lib/cn";
@@ -144,7 +145,10 @@ function WorkLogIcon(props: {
   const colorClassName = props.highlighted ? "accent-foreground" : props.colorClassName;
   if (props.icon === "t3-code") {
     return (
-      <T3Wordmark height={10} {...(colorClassName ? { colorClassName } : { color: props.color })} />
+      <LensRigWordmark
+        height={10}
+        {...(colorClassName ? { colorClassName } : { color: props.color })}
+      />
     );
   }
   if (props.icon === "computer") {
@@ -329,7 +333,11 @@ export function ShimmeringWorkContent(props: {
         toolIcon={props.toolIcon}
         onTextLayout={(event) => setTextWidth(event.nativeEvent.lines[0]?.width ?? 0)}
       />
-      {OptionalMaskedView && !reducedMotion && appIsActive && screenIsFocused && contentWidth > 0 ? (
+      {OptionalMaskedView &&
+      !reducedMotion &&
+      appIsActive &&
+      screenIsFocused &&
+      contentWidth > 0 ? (
         <NativeAnimated.View
           pointerEvents="none"
           accessible={false}

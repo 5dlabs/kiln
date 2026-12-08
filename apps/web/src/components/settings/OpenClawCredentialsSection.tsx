@@ -81,7 +81,7 @@ function OpenClawCredentialRow({
         status === undefined
           ? "Keychain status unchecked"
           : status.staged === null
-            ? "Not configured in T3"
+            ? "Not configured in Lens-Rig"
             : status.staged.source === "one-password"
               ? "Imported into Keychain"
               : "Saved in Keychain"
@@ -159,7 +159,7 @@ export function OpenClawCredentialsSection(props: Props) {
       ) : (
         <SettingsRow
           title="Baseten"
-          status={<span>Not configured in T3</span>}
+          status={<span>Not configured in Lens-Rig</span>}
           description="Credential entry is pending Keychain integration. Baseten can be configured separately in the Gateway."
           control={<Input aria-label="Baseten API key" type="password" value="" disabled />}
         />

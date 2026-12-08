@@ -61,7 +61,7 @@ export function ComposerTalkVoiceMode({
   if (!hasVendor && !isControlled) return null;
   if (!hideTriggerButton && !composer && onOpenConversation) {
     return (
-      <Button label="Open Superbot" size="compact" tone="secondary" onPress={onOpenConversation} />
+      <Button label="Open Lens-Rig" size="compact" tone="secondary" onPress={onOpenConversation} />
     );
   }
 
@@ -83,7 +83,7 @@ export function ComposerTalkVoiceMode({
   const activeError =
     unavailableError ??
     (talk.state.phase === "error" ? (talk.state.error ?? "Voice conversation stopped.") : null);
-  const presentation = superbotTalkPresentation(talk.state, talk.targetTitle ?? "Superbot");
+  const presentation = superbotTalkPresentation(talk.state, talk.targetTitle ?? "Lens-Rig");
   const statusLabel = unavailableError !== null ? "Unavailable" : presentation.status;
 
   return (

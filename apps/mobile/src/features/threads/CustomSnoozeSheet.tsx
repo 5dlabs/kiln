@@ -68,7 +68,7 @@ export function CustomSnoozeSheet(props: {
               Custom snooze unavailable
             </AppText>
             <AppText className="text-sm text-foreground-muted">
-              Custom snooze pickers require the native T3 Code iOS build.
+              Custom snooze pickers require the native Lens-Rig iOS build.
             </AppText>
             <Pressable
               accessibilityRole="button"

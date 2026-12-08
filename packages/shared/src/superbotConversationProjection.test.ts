@@ -18,7 +18,9 @@ describe("superbotConversationProjection", () => {
       taskThreads: [fixture.taskAThread],
     });
 
-    expect(result.conversationScopeKey).toBe(`${fixture.environmentId}:${fixture.superbotThreadId}`);
+    expect(result.conversationScopeKey).toBe(
+      `${fixture.environmentId}:${fixture.superbotThreadId}`,
+    );
     expect(result.entries.map((entry) => entry.id)).toEqual(fixture.expectedInitialVisibleIds);
 
     // 1. Human-authored text with filesystem path and inline code is preserved verbatim.
@@ -40,7 +42,7 @@ describe("superbotConversationProjection", () => {
     const handoff1 = result.entries[2]!;
     expect(handoff1.speaker).toBe("superbot");
     expect(handoff1.kind).toBe("superbot_to_t3bot");
-    expect(handoff1.speakerLabel).toBe("Superbot → Deploy API");
+    expect(handoff1.speakerLabel).toBe("Lens-Rig → Deploy API");
     expect(handoff1.provenance.threadId).toBe(fixture.superbotThreadId);
     expect(handoff1.targetProvenance).toEqual(
       expect.objectContaining({
@@ -55,9 +57,7 @@ describe("superbotConversationProjection", () => {
     expect(reply1.speaker).toBe("t3bot");
     expect(reply1.kind).toBe("t3bot_reply");
     expect(reply1.speakerLabel).toBe("T3Bot · Deploy API");
-    expect(reply1.text).toBe(
-      "Staging retries are already set to 3 and the health check is green.",
-    );
+    expect(reply1.text).toBe("Staging retries are already set to 3 and the health check is green.");
     expect(reply1.provenance).toEqual(
       expect.objectContaining({
         environmentId: fixture.environmentId,

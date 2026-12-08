@@ -174,7 +174,7 @@ export function SuperbotReadOnlyTaskPane(props: SuperbotReadOnlyTaskPaneProps) {
     return (
       <ListSection
         title="Task dialogue · Read-only"
-        footer="Superbot's persistent conversation is the only place to send text or voice."
+        footer="Lens-Rig's persistent conversation is the only place to send text or voice."
       >
         <View className="gap-1 px-4 py-3">
           <Text textRole="body" className="font-t3-medium text-foreground">
@@ -182,7 +182,7 @@ export function SuperbotReadOnlyTaskPane(props: SuperbotReadOnlyTaskPaneProps) {
           </Text>
           <Text textRole="footnote" className="text-foreground-muted">
             Select a task thread below to read its real dialogue, including any separate messages
-            Superbot delegated to it and the task's replies.
+            Lens-Rig delegated to it and the task's replies.
           </Text>
         </View>
       </ListSection>
@@ -212,7 +212,7 @@ export function SuperbotReadOnlyTaskPane(props: SuperbotReadOnlyTaskPaneProps) {
   return (
     <ListSection
       title="Task dialogue · Read-only"
-      footer="Read-only view of this task's real dialogue. Send text or voice from the Superbot tab."
+      footer="Read-only view of this task's real dialogue. Send text or voice from the Lens-Rig tab."
     >
       <View className="gap-1 border-b border-border-subtle px-4 py-3">
         <View className="flex-row items-center justify-between gap-2">

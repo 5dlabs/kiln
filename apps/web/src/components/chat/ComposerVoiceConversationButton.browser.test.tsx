@@ -149,7 +149,7 @@ it("joins and focuses Superbot without stopping or duplicating when tapped while
   await using screen = await render(
     <ComposerVoiceConversationButton environmentId={environmentId} />,
   );
-  const button = screen.getByRole("button", { name: "Open Superbot" });
+  const button = screen.getByRole("button", { name: "Open Lens-Rig" });
   await expect.element(button).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "Pop out Voice Assistant" }).query()).toBeNull();
 

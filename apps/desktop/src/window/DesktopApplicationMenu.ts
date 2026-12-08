@@ -74,7 +74,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: "You're up to date!",
-      message: `T3 Code ${updateState.currentVersion} is currently the newest version available.`,
+      message: `Lens-Rig ${updateState.currentVersion} is currently the newest version available.`,
       buttons: ["OK"],
     });
   } else if (updateState.status === "error") {
@@ -191,7 +191,7 @@ export const make = Effect.gen(function* () {
         label: "File",
         submenu: [
           {
-            label: "Superbot",
+            label: "Lens-Rig",
             click: () => runMenuEffect("open-super-bot", dispatchMenuAction("open-super-bot")),
           },
           ...(environment.platform === "darwin"

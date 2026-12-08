@@ -149,7 +149,7 @@ export function SuperbotAttachmentComposer(props: {
       }
     } catch (cause) {
       if (mounted.current)
-        setError(cause instanceof Error ? cause.message : "Could not send message to Superbot.");
+        setError(cause instanceof Error ? cause.message : "Could not send message to Lens-Rig.");
     } finally {
       sendingRef.current = false;
       if (mounted.current) setSending(false);
@@ -165,7 +165,7 @@ export function SuperbotAttachmentComposer(props: {
 
   return (
     <form
-      aria-label="Superbot message composer"
+      aria-label="Lens-Rig message composer"
       data-slot="superbot-composer-bar"
       className="shrink-0 rounded-2xl px-2 py-1.5"
       onSubmit={(event) => {
@@ -225,7 +225,7 @@ export function SuperbotAttachmentComposer(props: {
           multiple
           hidden
           ref={input}
-          aria-label="Choose files for Superbot"
+          aria-label="Choose files for Lens-Rig"
           onChange={(event) => {
             add(Array.from(event.currentTarget.files ?? []));
             event.currentTarget.value = "";
@@ -243,10 +243,10 @@ export function SuperbotAttachmentComposer(props: {
           <PlusIcon className="size-4" aria-hidden="true" />
         </Button>
         <input
-          aria-label="Send a text message to Superbot"
+          aria-label="Send a text message to Lens-Rig"
           data-slot="superbot-composer-input"
           className="min-w-0 flex-1 px-1 text-sm focus:outline-none"
-          placeholder="Message Superbot…"
+          placeholder="Message Lens-Rig…"
           value={draft}
           disabled={props.disabled || sending}
           onChange={(event) => {

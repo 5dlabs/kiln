@@ -598,7 +598,7 @@ function setupSharedMocks(talkFixture: ReturnType<typeof createTalkFixture>) {
     environmentId: ENV,
     id: SUPERBOT_THREAD,
     projectId: PROJECT,
-    title: "Superbot Router",
+    title: "Lens-Rig Router",
     updatedAt: "2026-12-01T10:05:00.000Z",
     archivedAt: null,
     deletedAt: null,
@@ -858,7 +858,7 @@ describe("mobile-transcript-parity-20261201: both iOS entry points match desktop
         'button[aria-label="Start dictation"]',
       );
       const openSuperbotButton = container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Open Superbot"]',
+        'button[aria-label="Open Lens-Rig"]',
       );
       expect(dictateButton).toBeTruthy();
       expect(openSuperbotButton).toBeTruthy();
@@ -883,7 +883,7 @@ describe("mobile-transcript-parity-20261201: both iOS entry points match desktop
       expect(collapsedText).not.toContain("Human");
       expect(collapsedText).toContain(SYNTH_LONG_HUMAN);
       expect(collapsedText).not.toContain("t3-context://");
-      expect(collapsedText).toContain("Superbot");
+      expect(collapsedText).toContain("Lens-Rig");
       expect(collapsedText).toContain(SYNTH_LONG_SUPERBOT);
       expect(collapsedText).toContain("Mobile UI review");
       expect(collapsedText).toContain(SYNTH_NAMED_THREAD_REPLY);
@@ -944,7 +944,7 @@ describe("mobile-transcript-parity-20261201: both iOS entry points match desktop
               canOperateThread
               reportedModelSelection={MODEL_SELECTION}
               editorRef={editorRef}
-              placeholder="Message Superbot"
+              placeholder="Message Lens-Rig"
               contentMaxWidth={420}
               connectionState="connected"
               environmentLabel="Local Mac"
@@ -1017,7 +1017,7 @@ describe("mobile-transcript-parity-20261201: both iOS entry points match desktop
       expect(collapsedText).not.toContain("Human");
       expect(collapsedText).toContain(SYNTH_LONG_HUMAN);
       expect(collapsedText).not.toContain("t3-context://");
-      expect(collapsedText).toContain("Superbot");
+      expect(collapsedText).toContain("Lens-Rig");
       expect(collapsedText).toContain(SYNTH_LONG_SUPERBOT);
       expect(collapsedText).toContain("Mobile UI review");
       expect(collapsedText).toContain(SYNTH_NAMED_THREAD_REPLY);
@@ -1035,7 +1035,7 @@ describe("mobile-transcript-parity-20261201: both iOS entry points match desktop
       // Select Mobile UI review in existing-thread readout -> Thread updates stays COLLAPSED by default!
       const selectThreadBtn = [
         ...(dialog?.querySelectorAll<HTMLButtonElement>("button") ?? []),
-      ].find((btn) => btn.textContent?.includes("Select a T3 thread"));
+      ].find((btn) => btn.textContent?.includes("Select a Lens-Rig thread"));
       expect(selectThreadBtn).toBeDefined();
       await act(async () => {
         selectThreadBtn?.click();

@@ -92,22 +92,8 @@ function MascotGraphic(props: { readonly size: number; readonly phase: SuperbotT
         d="M52 76 C52 58 66 47 85 47 C103 47 115 58 115 76 C115 95 103 108 84 108 C65 108 52 95 52 76 Z"
         fill={isInactive ? "#CFC5BA" : SUPERBOT_PALETTE.ivory}
       />
-      <Rect
-        x="73"
-        y={eyeY}
-        width="6.5"
-        height={eyeHeight}
-        rx="3.25"
-        fill="#2C2220"
-      />
-      <Rect
-        x="92"
-        y={eyeY}
-        width="6.5"
-        height={eyeHeight}
-        rx="3.25"
-        fill="#2C2220"
-      />
+      <Rect x="73" y={eyeY} width="6.5" height={eyeHeight} rx="3.25" fill="#2C2220" />
+      <Rect x="92" y={eyeY} width="6.5" height={eyeHeight} rx="3.25" fill="#2C2220" />
     </Svg>
   );
 }
@@ -192,10 +178,10 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
         accessibilityRole="button"
         accessibilityLabel={
           canInterrupt
-            ? `Superbot ${appearance}. Speaking. Tap to interrupt`
-            : `Superbot ${appearance}`
+            ? `Lens-Rig ${appearance}. Speaking. Tap to interrupt`
+            : `Lens-Rig ${appearance}`
         }
-        accessibilityHint={canInterrupt ? "Stops Superbot's current spoken reply" : undefined}
+        accessibilityHint={canInterrupt ? "Stops Lens-Rig's current spoken reply" : undefined}
         onPress={() => {
           if (menuOpen) {
             setMenuOpen(false);
@@ -228,7 +214,7 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Superbot appearance"
+          accessibilityLabel="Lens-Rig appearance"
           accessibilityHint="Switch between Orb and Mascot appearance"
           accessibilityState={{ expanded: menuOpen }}
           onPress={() => {

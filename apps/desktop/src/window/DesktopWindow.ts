@@ -758,7 +758,7 @@ export const make = Effect.gen(function* () {
             height: 680,
             minWidth: 360,
             minHeight: 460,
-            title: "T3 Superbot: Voice Assistant",
+            title: "Lens-Rig: Voice Assistant",
             autoHideMenuBar: true,
             backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
           },

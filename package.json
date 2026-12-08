@@ -1,6 +1,14 @@
 {
   "name": "@t3tools/monorepo",
   "private": true,
+  "homepage": "https://lensrig.ai",
+  "bugs": {
+    "url": "https://github.com/5dlabs/lens-rig/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/5dlabs/lens-rig"
+  },
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",

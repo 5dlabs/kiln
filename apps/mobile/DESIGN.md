@@ -1,4 +1,4 @@
-# T3 Code for iOS
+# Lens-Rig for iOS
 
 ## Overview
 

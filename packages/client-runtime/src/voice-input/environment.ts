@@ -259,10 +259,7 @@ const isNamedTalkKeyMismatchError = (error: unknown): boolean => {
  */
 export const enrollEnvironmentNamedTalkDevice = Effect.fn(
   "clientRuntime.voiceInput.enrollEnvironmentNamedTalkDevice",
-)(function* (
-  prepared: PreparedConnection,
-  options?: { readonly requestOwnerApproval?: boolean },
-) {
+)(function* (prepared: PreparedConnection, options?: { readonly requestOwnerApproval?: boolean }) {
   const auth = prepared.httpAuthorization;
   const preparedUrl = new URL("/api/auth/named-talk/enroll", prepared.httpBaseUrl);
   if (preparedUrl.protocol !== "https:") {
@@ -281,7 +278,7 @@ export const enrollEnvironmentNamedTalkDevice = Effect.fn(
   if (Option.isNone(signer)) {
     return yield* new NamedTalkProofKeyUnavailableError({
       message:
-        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native T3 Code app build with Secure Store enabled, sign in with T3 Connect, or use Named Talk directly on your Mac.",
+        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native Lens-Rig app build with Secure Store enabled, sign in with Lens-Rig Connect, or use Named Talk directly on your Mac.",
     });
   }
   let endpoint = prepared.httpBaseUrl;
@@ -310,7 +307,7 @@ export const enrollEnvironmentNamedTalkDevice = Effect.fn(
               (cause) =>
                 new NamedTalkProofKeyUnavailableError({
                   message:
-                    "Could not sign a device proof key for Named Talk. Reinstall or use the native T3 Code app build with hardware key support, sign in with T3 Connect, or use Named Talk on your Mac.",
+                    "Could not sign a device proof key for Named Talk. Reinstall or use the native Lens-Rig app build with hardware key support, sign in with Lens-Rig Connect, or use Named Talk on your Mac.",
                   cause,
                 }),
             ),
@@ -359,7 +356,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
   if (Option.isNone(signer)) {
     return yield* new NamedTalkProofKeyUnavailableError({
       message:
-        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native T3 Code app build with Secure Store enabled, sign in with T3 Connect, or use Named Talk directly on your Mac.",
+        "This device cannot create a hardware-backed proof key for paired Named Talk. Use the native Lens-Rig app build with Secure Store enabled, sign in with Lens-Rig Connect, or use Named Talk directly on your Mac.",
     });
   }
   const mintTicket = () => {
@@ -385,7 +382,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
                 (cause) =>
                   new NamedTalkProofKeyUnavailableError({
                     message:
-                      "Could not sign a device proof key for Named Talk. Reinstall or use the native T3 Code app build with hardware key support, sign in with T3 Connect, or use Named Talk on your Mac.",
+                      "Could not sign a device proof key for Named Talk. Reinstall or use the native Lens-Rig app build with hardware key support, sign in with Lens-Rig Connect, or use Named Talk on your Mac.",
                     cause,
                   }),
               ),
@@ -418,9 +415,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
       enrollEnvironmentNamedTalkDevice(prepared, { requestOwnerApproval: true }),
     );
     if (enrollmentResult._tag === "Failure") {
-      if (
-        enrollmentResult.failure._tag === "NamedTalkProofKeyUnavailableError"
-      ) {
+      if (enrollmentResult.failure._tag === "NamedTalkProofKeyUnavailableError") {
         return yield* enrollmentResult.failure;
       }
       return yield* firstAttempt.failure;
@@ -463,7 +458,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
         (cause) =>
           new NamedTalkProofKeyUnavailableError({
             message:
-              "Could not sign a device proof key for Named Talk. Reinstall or use the native T3 Code app build with hardware key support, sign in with T3 Connect, or use Named Talk on your Mac.",
+              "Could not sign a device proof key for Named Talk. Reinstall or use the native Lens-Rig app build with hardware key support, sign in with Lens-Rig Connect, or use Named Talk on your Mac.",
             cause,
           }),
       ),

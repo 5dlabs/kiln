@@ -41,7 +41,7 @@ export interface VoiceAgentSessionProps extends VoiceAgentProps {
 
 /** beUI Pro Orb Session with Halo Orb for the standalone Voice Assistant window. */
 export function VoiceAgentSession({
-  title = "Superbot",
+  title = "Lens-Rig",
   subtitle,
   transport,
   status,
@@ -66,7 +66,7 @@ export function VoiceAgentSession({
   onInterrupt,
   onDockBack,
   onSendText,
-  textInputPlaceholder = "Type a message to Superbot…",
+  textInputPlaceholder = "Type a message to Lens-Rig…",
   textInputDisabled = false,
   primaryActionRef,
   className,
@@ -180,7 +180,7 @@ export function VoiceAgentSession({
             className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/60"
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5 text-2xs font-medium text-muted-foreground">
-              <span className="truncate">Superbot thread</span>
+              <span className="truncate">Lens-Rig thread</span>
               <span className="shrink-0 text-3xs text-muted-foreground/80">Live transcript</span>
             </div>
             <VoiceAgentTranscript
@@ -211,7 +211,7 @@ export function VoiceAgentSession({
                         : entry.role === "user"
                           ? "You"
                           : entry.role === "assistant"
-                            ? "Superbot"
+                            ? "Lens-Rig"
                             : "System"}
                     </span>
                     <span className="whitespace-pre-wrap">{entry.text}</span>
@@ -242,7 +242,7 @@ export function VoiceAgentSession({
             disabled={textInputDisabled || submitting}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={textInputPlaceholder}
-            aria-label="Send a text message to Superbot"
+            aria-label="Send a text message to Lens-Rig"
             className="h-9 min-w-0 flex-1 rounded-full border border-input bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
           <Tooltip>

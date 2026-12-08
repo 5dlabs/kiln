@@ -1,6 +1,6 @@
-# T3 Code
+# Lens-Rig
 
-T3 Code is an open-source control plane for coding agents. Developers use it to choose a project and checkout, start a thread, direct an agent, and review its work. A desktop can host the environment while another client follows the same work remotely.
+Lens-Rig is an open-source control plane for coding agents. Developers use it to choose a project and checkout, start a thread, direct an agent, and review its work. A desktop can host the environment while another client follows the same work remotely.
 
 ## Product identity
 

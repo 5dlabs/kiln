@@ -187,7 +187,11 @@ export interface SuperbotThreeSpeakerProjection {
   readonly withheld: ReadonlyArray<SuperbotWithheldEntry>;
 }
 
-export type SuperbotTaskActivitySpeakerKind = "user" | "superbot_delegated" | "delegated" | "assistant";
+export type SuperbotTaskActivitySpeakerKind =
+  | "user"
+  | "superbot_delegated"
+  | "delegated"
+  | "assistant";
 
 export interface SuperbotTaskActivityItem {
   /** Deterministic key (`activity:${environmentId}:${threadId}:${messageId}`) for in-place streaming updates. */
@@ -277,7 +281,9 @@ function containsUnsummarizedExecutionArtifact(text: string): boolean {
   if (text.includes("```")) return true;
   if (/^diff --git\s/m.test(text) || /^@@\s-\d+/m.test(text)) return true;
   if (/^\s+at\s+\S+\s+\([^)]+:\d+:\d+\)/m.test(text)) return true;
-  if (/^(?:Delegated task \[|Source thread:\s|Run:\s*run:|Exit code:\s*-?\d+|Command:\s)/m.test(text)) {
+  if (
+    /^(?:Delegated task \[|Source thread:\s|Run:\s*run:|Exit code:\s*-?\d+|Command:\s)/m.test(text)
+  ) {
     return true;
   }
   if (/^<\s*(?:t3_context|tool_call|tool_result|system_reminder)\b/im.test(text)) return true;
@@ -320,7 +326,7 @@ function inspectTurnItems(items: ReadonlyArray<SuperbotProjectionTurnItemLike> |
 }
 
 function formatHandoffSpeakerLabel(targetLabel: string): string {
-  return `Superbot → ${targetLabel}`;
+  return `Lens-Rig → ${targetLabel}`;
 }
 
 function formatT3BotSpeakerLabel(sourceLabel: string): string {
@@ -356,7 +362,7 @@ function projectExplicitAttribution(input: {
       createdAt: capturedAt,
       provenance: {
         ...input.record.source,
-        label: sanitizeLabel(input.record.source.label, "Superbot"),
+        label: sanitizeLabel(input.record.source.label, "Lens-Rig"),
         capturedAt,
       },
       targetProvenance: {
@@ -467,7 +473,7 @@ export function projectSuperbotThreeSpeakerConversation(
   // 1. Project durable Superbot thread messages (Human, Superbot, and any explicit backend attribution records).
   if (superbotThread !== null) {
     const { commentaryMessageIds } = inspectTurnItems(superbotThread.visibleTurnItems);
-    const superbotLabel = sanitizeLabel(superbotThread.label, "Superbot");
+    const superbotLabel = sanitizeLabel(superbotThread.label, "Lens-Rig");
 
     for (let index = 0; index < superbotThread.messages.length; index++) {
       const message = superbotThread.messages[index]!;
@@ -663,7 +669,7 @@ export function projectSuperbotThreeSpeakerConversation(
               provenance: {
                 environmentId: superbotThread.environmentId,
                 threadId: superbotThread.threadId,
-                label: sanitizeLabel(superbotThread.label, "Superbot"),
+                label: sanitizeLabel(superbotThread.label, "Lens-Rig"),
                 messageId: message.id as MessageId,
                 runId: message.runId ?? null,
                 capturedAt: createdAt,
@@ -762,7 +768,7 @@ export function projectSuperbotThreeSpeakerConversation(
       sortedDurable.length > 0 ? sortedDurable[sortedDurable.length - 1]!.createdAtMs : 0;
     const superbotEnvId = superbotThread?.environmentId ?? ("env:live-voice" as EnvironmentId);
     const superbotId = superbotThread?.threadId ?? ("thread:live-voice" as ThreadId);
-    const superbotLabel = sanitizeLabel(superbotThread?.label, "Superbot");
+    const superbotLabel = sanitizeLabel(superbotThread?.label, "Lens-Rig");
 
     const liveTurns = input.liveVoiceTurns ?? [];
     for (let index = 0; index < liveTurns.length; index++) {
@@ -914,12 +920,11 @@ export function projectSuperbotReadOnlyTaskActivity(input: {
   }
 
   const totalCount = projected.length;
-  const items =
-    !visible
-      ? []
-      : totalCount > maxItems
-        ? projected.slice(totalCount - maxItems)
-        : projected;
+  const items = !visible
+    ? []
+    : totalCount > maxItems
+      ? projected.slice(totalCount - maxItems)
+      : projected;
 
   return {
     visible,

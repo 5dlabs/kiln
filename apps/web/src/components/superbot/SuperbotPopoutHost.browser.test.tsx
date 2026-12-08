@@ -427,7 +427,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
 
       // Send a message while Task B is selected -> dispatches strictly to SUPERBOT_THREAD_ID!
       selectSuperbotTask({ environmentId: ENV_ID, threadId: TASK_B_ID, title: "Fix migration" });
-      const input = screen.getByRole("textbox", { name: "Send a text message to Superbot" });
+      const input = screen.getByRole("textbox", { name: "Send a text message to Lens-Rig" });
       await input.fill("Where are we at?");
       await screen.getByRole("button", { name: "Send message" }).click();
 
@@ -481,7 +481,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     let provisionedId: string | null = null;
     {
       await using screen = await render(<SuperbotPopoutHost />);
-      const input = screen.getByRole("textbox", { name: "Send a text message to Superbot" });
+      const input = screen.getByRole("textbox", { name: "Send a text message to Lens-Rig" });
       await input.fill("Hello brand new Superbot");
       await screen.getByRole("button", { name: "Send message" }).click();
 
@@ -641,7 +641,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
 
     // Independent T3 harness/model selector updates Super Thread's modelSelection independently of Gemini speech.
     const modelSelect = screen.getByRole("combobox", {
-      name: "Superbot T3 harness and model",
+      name: "Lens-Rig harness and model",
     });
     await modelSelect.selectOptions("claudeAgent::claude-sonnet-4-6");
 
@@ -656,7 +656,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     ]);
 
     // Submitting a message sends strictly to Super Thread with the newly chosen T3 harness/model.
-    const input = screen.getByRole("textbox", { name: "Send a text message to Superbot" });
+    const input = screen.getByRole("textbox", { name: "Send a text message to Lens-Rig" });
     await input.fill("Summarize what Deploy API found.");
     await screen.getByRole("button", { name: "Send message" }).click();
 
@@ -793,7 +793,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
         openedPopups.push(popup!);
 
         const popoutRoot = popup!.document.getElementById("t3-superbot-popout-root");
-        expect(popup!.document.title).toBe("T3 Superbot: Voice Assistant");
+        expect(popup!.document.title).toBe("Lens-Rig: Voice Assistant");
         expect(popoutRoot).not.toBeNull();
         // Relative stylesheet link in opener must resolve to an absolute URL in about:blank popout.
         const clonedLinks = Array.from(
@@ -870,7 +870,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
 
         // Submit typed Superbot input while Task B is selected -> dispatches strictly to SUPERBOT_THREAD_ID.
         const inputEl = activeRoot.querySelector<HTMLInputElement>(
-          'input[aria-label="Send a text message to Superbot"]',
+          'input[aria-label="Send a text message to Lens-Rig"]',
         );
         const sendBtn = activeRoot.querySelector<HTMLButtonElement>(
           'button[aria-label="Send message"]',
@@ -1117,7 +1117,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     const talkButton = screen.getByRole("button", { name: "Start Talk" });
     await expect.element(talkButton).toHaveTextContent("");
     await expect.element(talkButton).not.toHaveAttribute("title");
-    const dockBackButton = screen.getByRole("button", { name: "Dock back into T3" });
+    const dockBackButton = screen.getByRole("button", { name: "Dock back into Lens-Rig" });
     await expect.element(dockBackButton).toHaveTextContent("");
     await expect.element(dockBackButton).not.toHaveAttribute("title");
 
@@ -1426,7 +1426,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     });
 
     const dockBackButton = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Dock back into T3"]',
+      'button[aria-label="Dock back into Lens-Rig"]',
     );
     const talkButton = screen.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Start Talk"]',
@@ -1660,7 +1660,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
 
     // 3. Re-tapping while connecting focuses the existing popup without duplicate windows/sessions.
     const focusBeforeRetap = popups[0]!.focus.mock.calls.length;
-    await userEvent.click(screen.getByLabelText("Open Superbot"));
+    await userEvent.click(screen.getByLabelText("Open Lens-Rig"));
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(harnessState.startVoiceConversation).toHaveBeenCalledTimes(1);
     expect(harnessState.stopVoiceConversation).not.toHaveBeenCalled();
@@ -1707,7 +1707,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
       expect(popupDoc1.querySelector('button[aria-label="End Talk"]')).not.toBeNull();
     });
     const dockBackBtn = popupDoc1.querySelector<HTMLButtonElement>(
-      'button[aria-label="Dock back into T3"]',
+      'button[aria-label="Dock back into Lens-Rig"]',
     );
     expect(dockBackBtn).not.toBeNull();
     dockBackBtn!.click();
@@ -1716,7 +1716,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     });
     expect(harnessState.stopVoiceConversation).not.toHaveBeenCalled();
 
-    await userEvent.click(screen.getByLabelText("Open Superbot"));
+    await userEvent.click(screen.getByLabelText("Open Lens-Rig"));
     expect(getSuperbotSurfaceSnapshot().surface).toBe("popout");
     expect(openSpy).toHaveBeenCalledTimes(2);
     expect(harnessState.startVoiceConversation).toHaveBeenCalledTimes(2);
@@ -1782,7 +1782,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     expect(getSuperbotSurfaceSnapshot().popupBlocked).toBe(true);
 
     // Re-tap focuses fallback without calling window.open again or duplicating Talk.
-    await userEvent.click(screen.getByRole("button", { name: "Open Superbot" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open Lens-Rig" }));
     expect(openSpy).toHaveBeenCalledTimes(1);
     expect(harnessState.startVoiceConversation).toHaveBeenCalledTimes(1);
     expect(harnessState.stopVoiceConversation).not.toHaveBeenCalled();
@@ -1938,7 +1938,7 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
     await expect.element(screen.getByText("fixture.png")).toBeVisible();
     await expect.element(screen.getByText("fixture.txt")).toBeVisible();
     await screen
-      .getByRole("textbox", { name: "Send a text message to Superbot" })
+      .getByRole("textbox", { name: "Send a text message to Lens-Rig" })
       .fill("Compare these.");
     await screen.getByRole("button", { name: "Send message" }).click();
     await vi.waitFor(() =>

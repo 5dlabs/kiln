@@ -106,7 +106,7 @@ describe("deriveSuperbotDialogueEntries", () => {
     expect(view.omittedCount).toBe(0);
     expect(view.entries.map((entry) => [entry.id, entry.authorKind, entry.authorLabel])).toEqual([
       ["m-1", "user", "You"],
-      ["m-2", "superbot_delegated", "Superbot · delegated"],
+      ["m-2", "superbot_delegated", "Lens-Rig · delegated"],
       ["m-3", "assistant", "Task reply"],
       ["m-4", "delegated", "Delegated"],
     ]);
@@ -132,7 +132,7 @@ describe("deriveSuperbotDialogueEntries", () => {
 
     expect(view.entries).toMatchObject([
       { id: "s-1", authorKind: "user", authorLabel: "You", streaming: false },
-      { id: "s-2", authorKind: "assistant", authorLabel: "Superbot", streaming: true },
+      { id: "s-2", authorKind: "assistant", authorLabel: "Lens-Rig", streaming: true },
     ]);
   });
 

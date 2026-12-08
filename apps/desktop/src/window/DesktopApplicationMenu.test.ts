@@ -300,7 +300,7 @@ describe("DesktopApplicationMenu", () => {
       if (!Array.isArray(fileMenu?.submenu)) {
         throw new Error("Expected File menu submenu to be an array.");
       }
-      const superBotItem = fileMenu.submenu.find((item) => item.label === "Superbot");
+      const superBotItem = fileMenu.submenu.find((item) => item.label === "Lens-Rig");
       if (typeof superBotItem?.click !== "function") {
         throw new Error("Expected Superbot menu item to have a click handler.");
       }
