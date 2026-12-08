@@ -204,7 +204,7 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   await page.getByRole("button", { name: "Open thread" }).nth(1).click({ force: true });
   expect(onOpenThread).toHaveBeenLastCalledWith("thread:linked-lead", "environment:linked");
 
-  await expect.element(page.getByText("Sent by T3 Code")).toBeVisible();
+  await expect.element(page.getByText("Sent by Lens-Rig")).toBeVisible();
   await expect.element(page.getByText("Continue where you left off.")).toBeVisible();
 });
 
@@ -294,15 +294,15 @@ it("omits the redundant Send now button across active, compaction, and held stat
       expect.objectContaining({ runId: "run:queued-1", text: `Queued for ${workflowCase.name}` }),
     );
     expect(ref.current?.steerNext(false)).toBe(true);
-    await expect
-      .poll(() => state.commandCalls.length)
-      .toBe(1);
+    await expect.poll(() => state.commandCalls.length).toBe(1);
     expect(state.commandCalls[0]?.command).toBe(workflowCase.expectedCommand);
 
     // Independent Remove control still cancels the queued run.
     await page.getByRole("button", { name: "Remove queued message", exact: true }).click();
     await expect
-      .poll(() => state.commandCalls.some((call) => call.command === threadEnvironment.cancelQueuedRun))
+      .poll(() =>
+        state.commandCalls.some((call) => call.command === threadEnvironment.cancelQueuedRun),
+      )
       .toBe(true);
   }
 });

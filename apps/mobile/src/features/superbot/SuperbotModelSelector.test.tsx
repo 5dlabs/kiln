@@ -4,9 +4,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({
-  View: ({ children, accessibilityLabel }: { children?: ReactNode; accessibilityLabel?: string }) => (
-    <div aria-label={accessibilityLabel}>{children}</div>
-  ),
+  View: ({
+    children,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    accessibilityLabel?: string;
+  }) => <div aria-label={accessibilityLabel}>{children}</div>,
   Pressable: ({
     children,
     accessibilityLabel,
@@ -136,7 +140,9 @@ describe("SuperbotModelSelector", () => {
       );
     });
 
-    const toggle = host.querySelector('button[aria-label="Superbot model: Codex · GPT-5.4"]') as HTMLButtonElement | null;
+    const toggle = host.querySelector(
+      'button[aria-label="Lens-Rig model: Codex · GPT-5.4"]',
+    ) as HTMLButtonElement | null;
     expect(toggle).not.toBeNull();
     expect(host.querySelectorAll('[role="radio"]')).toHaveLength(0);
 

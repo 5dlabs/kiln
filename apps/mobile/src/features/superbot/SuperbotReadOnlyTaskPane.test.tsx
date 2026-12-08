@@ -4,9 +4,13 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({
-  View: ({ children, accessibilityLabel }: { children?: ReactNode; accessibilityLabel?: string }) => (
-    <div aria-label={accessibilityLabel}>{children}</div>
-  ),
+  View: ({
+    children,
+    accessibilityLabel,
+  }: {
+    children?: ReactNode;
+    accessibilityLabel?: string;
+  }) => <div aria-label={accessibilityLabel}>{children}</div>,
 }));
 
 vi.mock("../../components/ui/AppText", () => ({
@@ -43,7 +47,10 @@ vi.mock("../../components/ui/ListSection", () => ({
 }));
 
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
 import {
   EnvironmentId,
   MessageId,
@@ -162,7 +169,7 @@ describe("SuperbotReadOnlyTaskPane", () => {
 
     expect(host.textContent).toContain("Task dialogue · Read-only");
     expect(host.textContent).toContain("Expo Go smoke check");
-    expect(host.textContent).toContain("Superbot · delegated");
+    expect(host.textContent).toContain("Lens-Rig · delegated");
     expect(host.textContent).toContain("Run typecheck and report any native module errors.");
     expect(host.textContent).toContain("Task reply");
     expect(host.textContent).toContain("Typecheck passed with 0 errors");

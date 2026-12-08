@@ -207,7 +207,7 @@ const SETTINGS_SCREENS = {
   SettingsSuperbot: createNativeStackScreen({
     screen: SuperbotRouteScreen,
     linking: "settings/superbot",
-    options: settingsPage("Superbot"),
+    options: settingsPage("Lens-Rig"),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
@@ -724,7 +724,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ConnectOnboardingRouteScreen,
       linking: "connect-onboarding",
       options: sheetRoute({
-        title: "Set up T3 Connect",
+        title: "Set up Lens-Rig Connect",
         header: "solid",
         detent: 0.6,
         androidMaxDetent: 0.95,

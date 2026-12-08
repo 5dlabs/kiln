@@ -106,7 +106,7 @@ export function CombinedVoiceContent(props: {
           ? {
               environmentId: target.environmentId,
               threadId: target.threadId,
-              label: "Superbot",
+              label: "Lens-Rig",
               messages: conversationData.messages,
               visibleTurnItems: conversationData.visibleTurnItems,
             }
@@ -188,9 +188,9 @@ export function CombinedVoiceContent(props: {
     <ScrollView className="flex-1" keyboardShouldPersistTaps="handled">
       <View className="gap-2 pb-2">
         <Button
-          label={watched?.title ?? "Select a T3 thread"}
+          label={watched?.title ?? "Select a Lens-Rig thread"}
           accessibilityLabel={
-            watched ? `Selected T3 thread: ${watched.title}` : "Select a T3 thread"
+            watched ? `Selected Lens-Rig thread: ${watched.title}` : "Select a Lens-Rig thread"
           }
           size="compact"
           disabled={!canRead}
@@ -285,8 +285,8 @@ export function CombinedVoiceContent(props: {
             <Text textRole="footnote" className="text-foreground-muted">
               {Option.getOrNull(conversation.error) ??
                 (conversation.status === "empty" || conversation.status === "synchronizing"
-                  ? "Loading Superbot conversation…"
-                  : "No Superbot messages yet.")}
+                  ? "Loading Lens-Rig conversation…"
+                  : "No Lens-Rig messages yet.")}
             </Text>
           )}
         </View>

@@ -1,10 +1,14 @@
 {
   "name": "t3",
   "version": "0.1.9",
+  "homepage": "https://lensrig.ai",
+  "bugs": {
+    "url": "https://github.com/5dlabs/lens-rig/issues"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/5dlabs/lens-rig",
     "directory": "apps/server"
   },
   "bin": {

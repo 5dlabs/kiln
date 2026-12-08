@@ -277,7 +277,7 @@ it("renders runtime status cards with immediate fresh check verification and sho
   // Alpha has no persisted entireTrailHandoff and a just-completed provider check:
   // all 4 status cards appear, Current activity is immediately Verified (not future-dated), and no handoff row renders.
   await userEvent.click(screen.getByRole("button", { name: /Alpha.*mac/ }));
-  await expect.element(screen.getByRole("article", { name: "Superbot Harness" })).toBeVisible();
+  await expect.element(screen.getByRole("article", { name: "Lens-Rig Harness" })).toBeVisible();
   await expect.element(screen.getByRole("article", { name: "Last execution" })).toBeVisible();
   const currentCard = screen.getByRole("article", { name: "Current activity" });
   await expect.element(currentCard).toBeVisible();

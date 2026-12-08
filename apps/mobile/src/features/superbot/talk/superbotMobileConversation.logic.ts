@@ -338,14 +338,14 @@ function projectExplicitAttribution(input: {
         id: `handoff:${target.environmentId}:${target.threadId}:${canonicalMsgId}`,
         speaker: "superbot",
         kind: "superbot_to_t3bot",
-        speakerLabel: `Superbot → ${targetLabel}`,
+        speakerLabel: `Lens-Rig → ${targetLabel}`,
         text,
         status: input.message.streaming ? "streaming" : "final",
         source: "durable",
         createdAt: capturedAt,
         provenance: {
           ...input.record.source,
-          label: "Superbot",
+          label: "Lens-Rig",
           capturedAt,
         },
         targetProvenance: {
@@ -511,15 +511,16 @@ export function projectMobileSuperbotConversation(
       } else if (prior.kind === "superbot_to_t3bot") {
         const targetLabel = sanitizeLabel(
           stripLegacyT3BotPrefix(
-            prior.targetProvenance?.label || prior.speakerLabel.replace(/^Superbot\s*→\s*/i, ""),
+            prior.targetProvenance?.label ||
+              prior.speakerLabel.replace(/^(?:Lens-Rig|Superbot)\s*→\s*/i, ""),
           ),
           "Work thread",
         );
         upsertDurable(
           {
             ...prior,
-            speakerLabel: `Superbot → ${targetLabel}`,
-            provenance: { ...prior.provenance, label: "Superbot" },
+            speakerLabel: `Lens-Rig → ${targetLabel}`,
+            provenance: { ...prior.provenance, label: "Lens-Rig" },
             ...(prior.targetProvenance
               ? { targetProvenance: { ...prior.targetProvenance, label: targetLabel } }
               : {}),
@@ -530,8 +531,8 @@ export function projectMobileSuperbotConversation(
         upsertDurable(
           {
             ...prior,
-            speakerLabel: "Superbot",
-            provenance: { ...prior.provenance, label: "Superbot" },
+            speakerLabel: "Lens-Rig",
+            provenance: { ...prior.provenance, label: "Lens-Rig" },
           },
           false,
         );
@@ -550,7 +551,7 @@ export function projectMobileSuperbotConversation(
       const baseProvenance: SuperbotCapturedProvenance = {
         environmentId: superbotThread.environmentId,
         threadId: superbotThread.threadId,
-        label: message.role === "user" ? "You" : "Superbot",
+        label: message.role === "user" ? "You" : "Lens-Rig",
         messageId: message.id as MessageId,
         runId: message.runId ?? null,
         capturedAt: createdAt,
@@ -707,7 +708,7 @@ export function projectMobileSuperbotConversation(
             id: `durable:${superbotThread.environmentId}:${superbotThread.threadId}:${message.id}`,
             speaker: "superbot",
             kind: "superbot",
-            speakerLabel: "Superbot",
+            speakerLabel: "Lens-Rig",
             text,
             status: message.streaming ? "streaming" : "final",
             source: "durable",
@@ -820,7 +821,7 @@ export function projectMobileSuperbotConversation(
               id: `handoff:${taskThread.environmentId}:${taskThread.threadId}:${message.id}`,
               speaker: "superbot",
               kind: "superbot_to_t3bot",
-              speakerLabel: `Superbot → ${taskLabel}`,
+              speakerLabel: `Lens-Rig → ${taskLabel}`,
               text,
               status: message.streaming ? "streaming" : "final",
               source: "durable",
@@ -828,7 +829,7 @@ export function projectMobileSuperbotConversation(
               provenance: {
                 environmentId: superbotThread.environmentId,
                 threadId: superbotThread.threadId,
-                label: "Superbot",
+                label: "Lens-Rig",
                 messageId: message.id as MessageId,
                 runId: message.runId ?? null,
                 capturedAt: createdAt,
@@ -978,7 +979,7 @@ export function projectMobileSuperbotConversation(
         id: `voice:${turn.id}`,
         speaker,
         kind: speaker === "human" ? "human" : "superbot",
-        speakerLabel: speaker === "human" ? "You" : "Superbot",
+        speakerLabel: speaker === "human" ? "You" : "Lens-Rig",
         text: normalized,
         status: turn.final ? "final" : "streaming",
         source: "live_voice",
@@ -986,7 +987,7 @@ export function projectMobileSuperbotConversation(
         provenance: {
           environmentId: superbotEnvId,
           threadId: superbotId,
-          label: speaker === "human" ? "You" : "Superbot",
+          label: speaker === "human" ? "You" : "Lens-Rig",
           capturedAt: createdAt,
         },
       });

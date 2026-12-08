@@ -28,7 +28,8 @@ import { isExpoGoRuntime } from "../../native/optionalNative";
 const OptionalDateTimePicker: typeof DateTimePickerType | null = (() => {
   if (isExpoGoRuntime()) return null;
   try {
-    const mod = require("@expo/ui/community/datetime-picker") as typeof import("@expo/ui/community/datetime-picker");
+    const mod =
+      require("@expo/ui/community/datetime-picker") as typeof import("@expo/ui/community/datetime-picker");
     return mod.DateTimePicker ?? null;
   } catch {
     return null;
@@ -743,7 +744,7 @@ function TaskForm({
     if (draft.schedule.mode === "once" && !offersOnce) {
       Dialog.alert(
         "Once is not available here",
-        "This environment runs an older T3 Code. Update it to schedule a one-time task, or pick another schedule.",
+        "This environment runs an older Lens-Rig. Update it to schedule a one-time task, or pick another schedule.",
       );
       return;
     }

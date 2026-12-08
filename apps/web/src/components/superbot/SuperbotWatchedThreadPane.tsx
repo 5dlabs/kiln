@@ -94,7 +94,7 @@ export function SuperbotWatchedThreadPane({
         </div>
         <div className="relative flex min-w-0 max-w-[220px] flex-1 items-center justify-end">
           <select
-            aria-label="Watch T3 thread"
+            aria-label="Watch Lens-Rig thread"
             value={selectedValue}
             onChange={(event) => {
               const value = event.target.value;
@@ -180,7 +180,7 @@ export function SuperbotWatchedThreadPane({
 
           <div className="flex items-center justify-between gap-2 pt-0.5 text-3xs text-muted-foreground/80">
             <span className="truncate">
-              Active context for Superbot
+              Active context for Lens-Rig
               {progress.queuedCount > 0 ? ` · ${progress.queuedCount} queued` : ""}
             </span>
             <span className="shrink-0">
@@ -193,10 +193,10 @@ export function SuperbotWatchedThreadPane({
         <div className="space-y-2 px-3 py-2">
           <p className="text-2xs leading-relaxed text-muted-foreground">
             {watchableThreads.length === 0
-              ? "No other T3 threads yet. Superbot has full workspace context."
+              ? "No other threads yet. Lens-Rig has full workspace context."
               : activeThreads.length > 0
-                ? `${activeThreads.length} active ${activeThreads.length === 1 ? "thread" : "threads"} · Pick one to watch progress and focus Superbot.`
-                : `${watchableThreads.length} ${watchableThreads.length === 1 ? "thread" : "threads"} available · Pick one to watch progress and focus Superbot.`}
+                ? `${activeThreads.length} active ${activeThreads.length === 1 ? "thread" : "threads"} · Pick one to watch progress and focus Lens-Rig.`
+                : `${watchableThreads.length} ${watchableThreads.length === 1 ? "thread" : "threads"} available · Pick one to watch progress and focus Lens-Rig.`}
           </p>
           {activeThreads.length > 0 ? (
             <div className="flex flex-wrap gap-1.5">

@@ -13,10 +13,7 @@ import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentScope } from "../../state/session";
-import {
-  setRealtimeVoiceGeminiVoice,
-  useVoiceConversation,
-} from "../../speech/voiceConversation";
+import { setRealtimeVoiceGeminiVoice, useVoiceConversation } from "../../speech/voiceConversation";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -361,7 +358,7 @@ export function LiveKitVoiceSettings({
       />
       <SettingsRow
         title="Gemini Live voice"
-        description="Voice used by Gemini Live for Superbot speech. Changes apply live on the next reply without reconnecting."
+        description="Voice used by Gemini Live for Lens-Rig speech. Changes apply live on the next reply without reconnecting."
         control={
           <Select
             value={config.geminiVoice || DEFAULT_GEMINI_VOICE_VALUE}

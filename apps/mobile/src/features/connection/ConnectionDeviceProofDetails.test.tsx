@@ -140,7 +140,7 @@ it("surfaces the secure fallback for missing hardware proof keys and redacts une
   vi.mocked(runSpeech)
     .mockRejectedValueOnce(
       new NamedTalkProofKeyUnavailableError({
-        message: "Use the native T3 Code app build with Secure Store enabled.",
+        message: "Use the native Lens-Rig app build with Secure Store enabled.",
       }),
     )
     .mockRejectedValueOnce(new Error("private internal error details"));
@@ -148,7 +148,7 @@ it("surfaces the secure fallback for missing hardware proof keys and redacts une
   using view = await mount(paired);
   await view.press();
   expect(view.container.textContent).toContain(
-    "Use the native T3 Code app build with Secure Store enabled.",
+    "Use the native Lens-Rig app build with Secure Store enabled.",
   );
 
   await view.press();

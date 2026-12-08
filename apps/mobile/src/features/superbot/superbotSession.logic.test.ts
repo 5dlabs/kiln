@@ -159,7 +159,7 @@ describe("resolveSuperbotConversationThreadId", () => {
 describe("resolveDedicatedSuperbotOwner", () => {
   it("resolves only the dedicated Superbot conversation and keeps ordinary task threads separate", () => {
     const threads = [
-      threadFixture({ id: THREAD_SUPER, title: "Superbot" }),
+      threadFixture({ id: THREAD_SUPER, title: "Lens-Rig" }),
       threadFixture({ id: THREAD_TASK_1, title: "Fix mobile tests" }),
       threadFixture({ id: THREAD_TASK_2, title: "Ship desktop polish" }),
     ];
@@ -243,7 +243,7 @@ describe("resolveDedicatedSuperbotOwner", () => {
     expect(decodedConfig.settings.voiceRouterThreadId).toBe(THREAD_LEGACY);
 
     const threads = [
-      threadFixture({ environmentId: ENV_A, id: THREAD_SUPER, title: "Superbot" }),
+      threadFixture({ environmentId: ENV_A, id: THREAD_SUPER, title: "Lens-Rig" }),
       threadFixture({ environmentId: ENV_A, id: THREAD_TASK_1, title: "Ordinary task" }),
     ];
     const owner = resolveDedicatedSuperbotOwner({
@@ -252,7 +252,7 @@ describe("resolveDedicatedSuperbotOwner", () => {
     });
     expect(owner.isDedicatedSuperThread).toBe(true);
     expect(owner.superbotThread?.id).toBe(THREAD_SUPER);
-    expect(owner.superbotThread?.title).toBe("Superbot");
+    expect(owner.superbotThread?.title).toBe("Lens-Rig");
     expect(
       superbotTalkBlock({
         connected: true,
@@ -311,7 +311,7 @@ describe("Superbot independent T3 harness/model selection", () => {
   it("uses Superbot's dedicated thread model or pending draft override independently of any watched task", () => {
     const superbotThread = threadFixture({
       id: THREAD_SUPER,
-      title: "Superbot",
+      title: "Lens-Rig",
       instanceId: "codex-main",
       model: "gpt-5.4",
     });
@@ -337,8 +337,8 @@ describe("Superbot independent T3 harness/model selection", () => {
     const superBeta = ThreadId.make("thread-super-beta");
 
     const threads = [
-      threadFixture({ id: superAlpha, title: "Superbot · Alpha" }),
-      threadFixture({ id: superBeta, title: "Superbot · Beta" }),
+      threadFixture({ id: superAlpha, title: "Lens-Rig · Alpha" }),
+      threadFixture({ id: superBeta, title: "Lens-Rig · Beta" }),
       threadFixture({ id: THREAD_TASK_1, title: "Build API" }),
     ];
     const serverConfigs = new Map([

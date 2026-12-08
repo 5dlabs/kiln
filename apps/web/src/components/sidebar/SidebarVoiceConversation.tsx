@@ -81,7 +81,7 @@ export function SidebarVoiceConversation() {
       onClick={openSuperbot}
     >
       <ExternalLink aria-hidden="true" className="size-3.5" />
-      <span>Open Superbot</span>
+      <span>Open Lens-Rig</span>
     </Button>
   );
 
@@ -106,7 +106,7 @@ export function SidebarVoiceConversation() {
           className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-card px-2.5 py-2 text-xs text-foreground"
         >
           <div className="min-w-0">
-            <p className="truncate font-medium">Superbot popped out</p>
+            <p className="truncate font-medium">Lens-Rig popped out</p>
             <p className="truncate text-2xs text-muted-foreground">
               {status === "connecting"
                 ? "Connecting…"
@@ -166,7 +166,7 @@ export function SidebarVoiceConversation() {
     <div className="space-y-1.5">
       {openTrigger}
       <VoiceAgentDock
-        title="Superbot"
+        title="Lens-Rig"
         subtitle={subtitle}
         transport={transport}
         status={status}

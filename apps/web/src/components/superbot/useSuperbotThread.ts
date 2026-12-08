@@ -245,7 +245,7 @@ export function useSuperbotThread(input: {
   const ensureSuperbotThread = async (): Promise<ThreadId | null> => {
     if (conversationThreadId !== null) return conversationThreadId;
     if (environmentId === null || scopeKey === null || !canOperate || serverSettings === null) {
-      onError?.("Connect to an environment before starting a Superbot conversation.");
+      onError?.("Connect to an environment before starting a Lens-Rig conversation.");
       return null;
     }
 
@@ -265,7 +265,7 @@ export function useSuperbotThread(input: {
           }
         }
         if (hostProjectId === null) {
-          onError?.("Create or open a workspace before starting a Superbot conversation.");
+          onError?.("Create or open a workspace before starting a Lens-Rig conversation.");
           return null;
         }
         const envProviders =
@@ -276,7 +276,7 @@ export function useSuperbotThread(input: {
           serverSettings.fallbackModelSelection ??
           resolveProjectDefaultProviderModelSelection(envProviders, serverSettings, hostProjectId);
         if (modelSelection === null) {
-          onError?.("Configure a default model before starting a Superbot conversation.");
+          onError?.("Configure a default model before starting a Lens-Rig conversation.");
           return null;
         }
         const projectTitle =
@@ -307,7 +307,7 @@ export function useSuperbotThread(input: {
           onError?.(
             failure instanceof Error && failure.message.trim().length > 0
               ? failure.message
-              : "Could not create the Superbot conversation thread.",
+              : "Could not create the Lens-Rig conversation thread.",
           );
           return null;
         }
@@ -338,7 +338,7 @@ export function useSuperbotThread(input: {
     if (environmentId === null || scopeKey === null || !canOperate || serverSettings === null) {
       return {
         ok: false,
-        message: "Connect to an environment before starting a Superbot conversation.",
+        message: "Connect to an environment before starting a Lens-Rig conversation.",
       };
     }
     const existingPromise = provisioningByScope.get(scopeKey);
@@ -346,7 +346,7 @@ export function useSuperbotThread(input: {
       const resolved = await existingPromise;
       return resolved !== null
         ? { ok: true, threadId: resolved }
-        : { ok: false, message: "Could not create the Superbot conversation thread." };
+        : { ok: false, message: "Could not create the Lens-Rig conversation thread." };
     }
     const created = await ensureSuperbotThread();
     if (created !== null) {
@@ -354,7 +354,7 @@ export function useSuperbotThread(input: {
     }
     return {
       ok: false,
-      message: "Could not create the Superbot conversation thread.",
+      message: "Could not create the Lens-Rig conversation thread.",
     };
   };
 

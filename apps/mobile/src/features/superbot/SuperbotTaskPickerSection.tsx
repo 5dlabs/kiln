@@ -144,10 +144,10 @@ export function SuperbotTaskPickerSection(props: SuperbotTaskPickerSectionProps)
     ? `Showing ${filteredThreads.length} of ${watchableThreads.length} threads matching filters.`
     : watchableThreads.length > targetLimit
       ? `Showing the ${targetLimit} highest-priority and most recent of ${watchableThreads.length} threads.`
-      : "Selecting a thread shows its live progress and sets Superbot's active implicit context.";
+      : "Selecting a thread shows its live progress and sets Lens-Rig's active implicit context.";
 
   return (
-    <ListSection title="Watch T3 thread" footer={footerText}>
+    <ListSection title="Watch Lens-Rig thread" footer={footerText}>
       <View className="gap-2 border-b border-border-subtle px-4 py-3">
         <View className="flex-row flex-wrap items-center gap-2">
           <FilterDropdownPill
@@ -289,7 +289,7 @@ export function SuperbotTaskPickerSection(props: SuperbotTaskPickerSectionProps)
 
       <ListChoiceRow
         label="All threads (no focus)"
-        description="Unfocused workspace view · Superbot routes across all threads"
+        description="Unfocused workspace view · Lens-Rig routes across all threads"
         selected={watchedThread === null}
         separated={false}
         onPress={() => onSelectWatchedKey(null)}

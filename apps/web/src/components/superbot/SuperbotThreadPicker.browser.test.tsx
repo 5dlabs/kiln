@@ -172,7 +172,9 @@ describe("Superbot compact header thread picker (Option A)", () => {
       await expect.element(screen.getByText("Hey Superbot, keep track of my tasks.")).toBeVisible();
       await expect.element(screen.getByText("Ready. Pick any task in the header.")).toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Mute microphone" })).toBeVisible();
-      await expect.element(screen.getByRole("button", { name: "Dock back into T3" })).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "Dock back into Lens-Rig" }))
+        .toBeVisible();
       await expect.element(screen.getByRole("button", { name: "End call" })).toBeVisible();
 
       // Starts in explicit no-selection state.
@@ -208,7 +210,7 @@ describe("Superbot compact header thread picker (Option A)", () => {
       // Verify existing controls still fire normally.
       await screen.getByRole("button", { name: "Mute microphone" }).click();
       expect(onMutedChange).toHaveBeenCalledWith(true);
-      await screen.getByRole("button", { name: "Dock back into T3" }).click();
+      await screen.getByRole("button", { name: "Dock back into Lens-Rig" }).click();
       expect(onDockBack).toHaveBeenCalledTimes(1);
       await screen.getByRole("button", { name: "End call" }).click();
       expect(onEnd).toHaveBeenCalledTimes(1);
@@ -272,7 +274,7 @@ describe("Superbot compact header thread picker (Option A)", () => {
       <SuperbotPopoutHarness activeThreads={activeThreads} onDispatch={onDispatch} />,
     );
 
-    const input = screen.getByRole("textbox", { name: "Send a text message to Superbot" });
+    const input = screen.getByRole("textbox", { name: "Send a text message to Lens-Rig" });
     const sendButton = screen.getByRole("button", { name: "Send message" });
 
     // Submit Turn 1 while Thread A is selected.
@@ -350,7 +352,7 @@ describe("Superbot compact header thread picker (Option A)", () => {
           ?.textContent,
       ).toBe("Archived");
 
-      const input = screen.getByRole("textbox", { name: "Send a text message to Superbot" });
+      const input = screen.getByRole("textbox", { name: "Send a text message to Lens-Rig" });
       await input.fill("Hello without stale context");
       await screen.getByRole("button", { name: "Send message" }).click();
       expect(dispatched.at(-1)?.context).toBeUndefined();
@@ -494,7 +496,7 @@ describe("Superbot compact header thread picker (Option A)", () => {
 
     // Close dropdown and submit while active filters hide the selected task -> STILL sends Task Alpha's context unchanged.
     await trigger.click();
-    const messageInput = screen.getByRole("textbox", { name: "Send a text message to Superbot" });
+    const messageInput = screen.getByRole("textbox", { name: "Send a text message to Lens-Rig" });
     await messageInput.fill("Where are we at?");
     await screen.getByRole("button", { name: "Send message" }).click();
     expect(dispatched).toHaveLength(1);

@@ -261,7 +261,7 @@ export function VoiceAgentOrb({
       {unavailable ? (
         <div
           role="img"
-          aria-label={`Superbot halo orb (${LABELS[status]})`}
+          aria-label={`Lens-Rig halo orb (${LABELS[status]})`}
           data-slot="voice-orb"
           data-render-state="fallback"
           className="flex size-full flex-col items-center justify-center gap-1 rounded-full border border-border/80 text-foreground"
@@ -397,7 +397,7 @@ export function VoiceAgentControls({
                 type="button"
                 variant="outline"
                 size="icon-sm-pill"
-                aria-label="Dock back into T3"
+                aria-label="Dock back into Lens-Rig"
                 onClick={onDockBack}
               >
                 <Minimize2 aria-hidden="true" className="size-3.5" />

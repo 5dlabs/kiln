@@ -85,10 +85,10 @@ describe("superbotTalkBlock", () => {
     [
       "no dedicated conversation",
       { hasDedicatedThread: false },
-      "No dedicated Superbot conversation",
+      "No dedicated Lens-Rig conversation",
     ],
     ["model unavailable", { modelAvailable: false }, "model isn't available"],
-    ["old native build", { nativeLiveKit: false }, "newer T3 Code build"],
+    ["old native build", { nativeLiveKit: false }, "newer Lens-Rig build"],
     [
       "dev preview without auth",
       { liveVerified: false, devLiveTalkOverride: true, canOperate: false },

@@ -664,7 +664,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
       expect(openGlyph).toBeTruthy();
       expect(openGlyph?.querySelectorAll("path")).toHaveLength(2);
       expect(view.button().querySelector("[data-icon=waveform]")).toBeNull();
-      expect(view.button().getAttribute("aria-label")).toBe("Open Superbot");
+      expect(view.button().getAttribute("aria-label")).toBe("Open Lens-Rig");
       expect(view.button().disabled).toBe(false);
 
       await act(async () => view.button().click());
@@ -678,11 +678,11 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
       const dialog = view.container.querySelector('[role="dialog"]');
       expect(dialog).toBeTruthy();
       expect(dialog?.textContent).toContain("Listening");
-      expect(dialog?.querySelector('button[aria-label="Superbot orb"]')).toBeTruthy();
+      expect(dialog?.querySelector('button[aria-label="Lens-Rig orb"]')).toBeTruthy();
       expect(view.container.textContent).not.toContain("Expand voice mode");
       expect(
         [...view.container.querySelectorAll("button")].some(
-          (node) => node.textContent === "Open Superbot",
+          (node) => node.textContent === "Open Lens-Rig",
         ),
       ).toBe(false);
       expect(alert).not.toHaveBeenCalled();
@@ -700,7 +700,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
 
       if (stopFromBanner) {
         const collapseBtn = [...dialog!.querySelectorAll("button")].find(
-          (node) => node.getAttribute("aria-label") === "Back to T3",
+          (node) => node.getAttribute("aria-label") === "Back to Lens-Rig",
         );
         expect(collapseBtn).toBeDefined();
         await act(async () => collapseBtn?.click());
@@ -709,7 +709,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
         expect(view.container.textContent).not.toContain("Expand voice mode");
         expect(
           [...view.container.querySelectorAll("button")].some(
-            (node) => node.textContent === "Open Superbot",
+            (node) => node.textContent === "Open Lens-Rig",
           ),
         ).toBe(false);
         const bannerStop = [...view.container.querySelectorAll("button")].find(
@@ -728,7 +728,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
         expect(view.container.querySelector('[role="dialog"]')).toBeTruthy();
         expect(view.container.querySelector('[role="dialog"]')?.textContent).toContain("Talk off");
         const backBtn = [...view.container.querySelectorAll("button")].find(
-          (node) => node.getAttribute("aria-label") === "Back to T3",
+          (node) => node.getAttribute("aria-label") === "Back to Lens-Rig",
         );
         await act(async () => backBtn?.click());
         expect(view.container.querySelector('[role="dialog"]')).toBeNull();
@@ -761,7 +761,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
     expect(dialog).toBeTruthy();
     expect(dialog?.textContent).toContain("Connecting…");
     expect(dialog?.querySelector('[data-testid="activity-indicator"]')).toBeTruthy();
-    expect(dialog?.querySelector('button[aria-label="Superbot orb"]')).toBeTruthy();
+    expect(dialog?.querySelector('button[aria-label="Lens-Rig orb"]')).toBeTruthy();
     expect(createSuperbotTalkPorts).toHaveBeenCalledTimes(1);
     expect(requestMicrophone).toHaveBeenCalledTimes(1);
 
@@ -775,12 +775,12 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
     expect(fixture.sent.filter((frame) => frame.type === "start")).toHaveLength(1);
 
     const collapseBtn = [...view.container.querySelectorAll("button")].find(
-      (node) => node.getAttribute("aria-label") === "Back to T3",
+      (node) => node.getAttribute("aria-label") === "Back to Lens-Rig",
     );
     await act(async () => collapseBtn?.click());
     expect(view.container.querySelector('[role="dialog"]')).toBeNull();
     expect(fixture.room.disconnects).toBe(0);
-    expect(view.button().getAttribute("aria-label")).toBe("Open Superbot. Listening");
+    expect(view.button().getAttribute("aria-label")).toBe("Open Lens-Rig. Listening");
     expect(view.button().getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => view.button().click());
@@ -804,7 +804,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
     using _view = { [Symbol.dispose]: view.unmount };
 
     expect(view.container.querySelector('[role="dialog"]')).toBeNull();
-    expect(view.button().getAttribute("aria-label")).toBe("Open Superbot. Listening");
+    expect(view.button().getAttribute("aria-label")).toBe("Open Lens-Rig. Listening");
 
     await act(async () => view.button().click());
     expect(view.container.querySelector('[role="dialog"]')?.textContent).toContain("Listening");
@@ -844,7 +844,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
     await act(async () => view.button().click());
     await vi.waitFor(() =>
       expect(view.container.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
-        "Microphone access is off for T3 Code.",
+        "Microphone access is off for Lens-Rig.",
       ),
     );
     expect(alert).not.toHaveBeenCalled();
@@ -883,7 +883,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
     const dialog = view.container.querySelector('[role="dialog"]');
     expect(dialog).toBeTruthy();
     expect(dialog?.textContent).toContain("Listening");
-    expect(dialog?.querySelector('button[aria-label="Superbot orb"]')).toBeTruthy();
+    expect(dialog?.querySelector('button[aria-label="Lens-Rig orb"]')).toBeTruthy();
     expect(alert).not.toHaveBeenCalled();
   });
 
@@ -898,7 +898,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
       const view = await mount(fixture.element);
       using _view = { [Symbol.dispose]: view.unmount };
 
-      expect(view.button().getAttribute("aria-label")).toBe("Open Superbot. Unavailable");
+      expect(view.button().getAttribute("aria-label")).toBe("Open Lens-Rig. Unavailable");
       await act(async () => view.button().click());
       expect(alert).not.toHaveBeenCalled();
       expect(view.container.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
@@ -932,7 +932,7 @@ describe("ComposerTalkButton on a new task draft (iOS one-tap Open entry)", () =
   );
 
   it.each([
-    { reason: "missing dedicated Superbot thread", hasDedicatedThread: false },
+    { reason: "missing dedicated Lens-Rig thread", hasDedicatedThread: false },
     { reason: "unverified production build", verified: false },
   ])("hides Talk for $reason", async ({ reason: _reason, ...options }) => {
     const fixture = composerFixture(options);
@@ -1004,7 +1004,7 @@ it("keeps task cards and the task model route scoped away from the combined comp
   const synthetic = composerFixture({
     isDraft: false,
     composer: {
-      text: "a Superbot draft",
+      text: "a Lens-Rig draft",
       onChangeText: vi.fn(),
       onChangeSelection: vi.fn(),
       attachmentControl: <button onClick={openAttachments}>Add attachment</button>,
@@ -1056,7 +1056,7 @@ it("keeps task cards and the task model route scoped away from the combined comp
         source: {
           environmentId: ENV,
           threadId: THREAD,
-          label: "Superbot",
+          label: "Lens-Rig",
           capturedAt: "2026-11-29T18:20:00.000Z",
         },
         target: explicitReply.superbotConversation!.source,
@@ -1108,10 +1108,10 @@ it("keeps task cards and the task model route scoped away from the combined comp
     "Check /Users/edge/app/src/deploy.ts and `const retries = 3`",
   );
   expect(view.container.textContent).not.toContain("Thinking about calling t3_thread_send");
-  expect(view.container.textContent).toContain("Superbot → OpenClaw · Task A");
+  expect(view.container.textContent).toContain("Lens-Rig → OpenClaw · Task A");
   expect(view.container.textContent).not.toContain("Raw handoff machinery");
   expect(view.container.textContent).not.toContain("Task-only update");
-  await press("Select a T3 thread");
+  await press("Select a Lens-Rig thread");
   await press("Watch Regular task");
   const toggleUpdates = async (ariaPrefix: string) => {
     const button = [...view.container.querySelectorAll("button")].find((node) =>
@@ -1144,7 +1144,7 @@ it("keeps task cards and the task model route scoped away from the combined comp
   await press("Other task");
   await press("Watch Regular task");
   await press("Add attachment");
-  await press("Send a Superbot draft");
+  await press("Send a Lens-Rig draft");
   expect(openAttachments).toHaveBeenCalledOnce();
   expect(sendSuperbot).toHaveBeenCalledOnce();
   expect(navigate).not.toHaveBeenCalled();
