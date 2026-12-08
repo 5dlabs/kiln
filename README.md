@@ -4,7 +4,7 @@
 
 <h1 align="center">Kiln</h1>
 
-<p align="center"><strong>Where things get fired and shipped.</strong><br />An open-source, voice-first control plane for coding agents across <strong>AR, VR (Meta Quest), Mobile, Desktop, and Web</strong>.</p>
+<p align="center"><strong>Where things get forged and shipped.</strong><br />An open-source, voice-first control plane for coding agents across <strong>AR, VR (Meta Quest), Mobile, Desktop, and Web</strong>.</p>
 
 <p align="center">
   <a href="https://kiln.ai">Website</a> ·
