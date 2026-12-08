@@ -2,6 +2,12 @@
 
 > Hardware-agnostic voice-first AI coding platform spanning **VR (Meta Quest)**, **AR Display Glasses**, **Mobile (iOS/Android)**, **Desktop**, **Web**, and **In-Car (Tesla / Bluetooth Voice)** — backed by on-demand **Omarchy Linux VMs** and BYO multi-provider coding agents.
 
+## Spatial Concept Preview (Placeholder)
+
+[![Lens-Rig Spatial Concept Preview](./assets/lens-rig-spatial-concept-poster.png)](./assets/lens-rig-spatial-concept.mp4)
+
+- **Concept video:** [lens-rig-spatial-concept.mp4](./assets/lens-rig-spatial-concept.mp4)
+
 ## 1. Core Architecture Split
 
 | Layer | Where It Runs | Responsibilities |

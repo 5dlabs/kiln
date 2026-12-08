@@ -19,6 +19,14 @@
   <a href="https://cua.ai"><img src="https://img.shields.io/badge/Cua_Spaces-141414?style=for-the-badge&logo=linux&logoColor=white" alt="Cua Spaces" /></a>
 </p>
 
+<p align="center">
+  <a href="./docs/designs/assets/lens-rig-spatial-concept.mp4">
+    <img src="./docs/designs/assets/lens-rig-spatial-concept-poster.png" alt="Lens-Rig Spatial Concept Preview (click to watch video)" width="820" />
+  </a>
+  <br />
+  <sub>Spatial Workspace Concept (placeholder) — <a href="./docs/designs/assets/lens-rig-spatial-concept.mp4">watch full concept video (MP4)</a></sub>
+</p>
+
 > **Lens-Rig is an unofficial fork based on the T3 Code source code (https://github.com/pingdotgg/t3code).** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and related marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](./TRADEMARK.md). Source code is licensed under the MIT License; see [LICENSE](./LICENSE).
 
 Lens-Rig runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from another device.
