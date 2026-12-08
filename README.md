@@ -3,7 +3,7 @@
 <p align="center">An open-source, voice-first control plane for coding agents across <strong>AR, VR (Meta Quest), Mobile, Desktop, and Web</strong>.</p>
 
 <p align="center">
-  <a href="https://lensrig.ai">Website</a> ·
+  <a href="https://lens-rig.ai">Website</a> ·
   <a href="https://github.com/5dlabs/lens-rig">Source</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="./docs/designs/lens-rig-spatial-architecture.md">Spatial Architecture</a>
