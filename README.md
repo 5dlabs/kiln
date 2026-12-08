@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/brand/kiln-molten-vortex-1024.png" width="120" height="120" alt="Kiln" />
+  <img src="./assets/brand/kiln-ember-k-1024.png" width="120" height="120" alt="Kiln" />
 </p>
 
 <h1 align="center">Kiln</h1>
