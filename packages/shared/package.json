@@ -570,6 +570,10 @@
     "./voiceFloorControl": {
       "types": "./src/voiceFloorControl.ts",
       "import": "./src/voiceFloorControl.ts"
+    },
+    "./voiceEcho": {
+      "types": "./src/voiceEcho.ts",
+      "import": "./src/voiceEcho.ts"
     }
   },
   "scripts": {

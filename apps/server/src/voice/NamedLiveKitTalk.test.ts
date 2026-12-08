@@ -855,6 +855,18 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
     const createdRooms: string[] = [];
     const audits: Array<{ event: string; details: Record<string, string> }> = [];
     let activeSocket: NodeNet.Socket | undefined;
+    type WorkerFrame = Record<string, unknown>;
+    const received: Array<WorkerFrame> = [];
+    const waiters: Array<{
+      match: (frame: WorkerFrame) => boolean;
+      resolve: (f: WorkerFrame) => void;
+    }> = [];
+    const nextFrame = (match: (frame: WorkerFrame) => boolean) =>
+      new Promise<WorkerFrame>((resolve) => {
+        const found = received.find(match);
+        if (found) resolve(found);
+        else waiters.push({ match, resolve });
+      });
 
     const open = makeNamedTalkOpener(() => ({
       dispatch: {
@@ -868,6 +880,20 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
           const socket = NodeNet.createConnection(NodePath.join(directory, meta.correlationId));
           activeSocket = socket;
           socket.on("error", () => undefined);
+          let pending = "";
+          socket.on("data", (chunk: string) => {
+            pending += chunk;
+            let boundary: number;
+            while ((boundary = pending.indexOf("\n")) >= 0) {
+              const frame = JSON.parse(pending.slice(0, boundary)) as WorkerFrame;
+              pending = pending.slice(boundary + 1);
+              received.push(frame);
+              for (const waiter of waiters.filter((entry) => entry.match(frame))) {
+                waiters.splice(waiters.indexOf(waiter), 1);
+                waiter.resolve(frame);
+              }
+            }
+          });
           socket.setEncoding("utf8").once("data", () => {
             socket.write(JSON.stringify({ type: "ready", speechMode: "gemini-live" }) + "\n");
           });
@@ -902,6 +928,8 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         isBusy?: () => Promise<boolean> | boolean;
         onTranscript?: Parameters<typeof open>[0]["onTranscript"];
         resumeTalkSessionId?: string;
+        interruptTask?: Parameters<typeof open>[0]["interruptTask"];
+        onLocalTurn?: Parameters<typeof open>[0]["onLocalTurn"];
       } = {},
     ) =>
       open({
@@ -924,6 +952,8 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         ...(options.resumeTalkSessionId !== undefined
           ? { resumeTalkSessionId: options.resumeTalkSessionId }
           : {}),
+        ...(options.interruptTask !== undefined ? { interruptTask: options.interruptTask } : {}),
+        ...(options.onLocalTurn !== undefined ? { onLocalTurn: options.onLocalTurn } : {}),
         onRun: () => undefined,
         onAcknowledgment: () => undefined,
         submit: options.submit ?? (async () => ({ status: "completed", text: "ok" })),
@@ -931,9 +961,13 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         audit: (event, details) => audits.push({ event, details }),
       });
 
+    const writeFrame = (frame: object) => activeSocket!.write(JSON.stringify(frame) + "\n");
+
     return {
       openSession,
       getSocket: () => activeSocket!,
+      writeFrame,
+      nextFrame,
       deletedRooms,
       createdRooms,
       audits,
@@ -1004,13 +1038,15 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
     }
   });
 
-  it("runs as a permanent session with zero timeouts, forwards transcript lines, and lets a resume preempt its own stale lease", async () => {
+  it("runs as a permanent session with zero timeouts, forwards transcript lines, drops echoes of its own speech, and lets a resume preempt its own stale lease", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const directory = await NodeFSP.mkdtemp("/tmp/t3-perm-");
     await NodeFSP.chmod(directory, 0o700);
     const harness = createHarness(directory);
     const transcript: Array<{ role: string; id: string; text: string }> = [];
     const turnDone = Promise.withResolvers<void>();
+    const localTurns: Array<{ turnId: string; route: string }> = [];
+    let submitted = 0;
     let ended1 = 0;
     try {
       expect(resolveNamedTalkTimeoutMs(0)).toBe(0);
@@ -1022,7 +1058,9 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
           transcript.push(entry);
           if (entry.role === "assistant") turnDone.resolve();
         },
+        onLocalTurn: (exchange) => localTurns.push(exchange),
         submit: async (_op, _text, onRun, _signal, _onText, _completedOnly, onAccepted) => {
+          submitted += 1;
           onAccepted?.();
           onRun("run-1", "msg-1");
           return { status: "completed", text: "Deploy is green." };
@@ -1046,14 +1084,120 @@ describe("NamedLiveKitTalk bounded session lifecycle (Gate 2) and bounded per-tu
         { role: "assistant", id: "run-1", text: "Deploy is green." },
       ]);
 
+      // The mic hears the spoken reply back, slightly mis-transcribed: no new thread turn.
+      harness.writeFrame({ type: "turn", turnId: "turn-echo", text: "deploy is green" });
+      expect(await harness.nextFrame((frame) => frame.turnId === "turn-echo")).toEqual({
+        type: "result",
+        status: "ignored",
+        turnId: "turn-echo",
+        text: "",
+      });
+      expect(submitted).toBe(1);
+      expect(harness.audits.some((a) => a.event === "echo-suppressed")).toBe(true);
+
+      // A worker-answered exchange reaches the live transcript and the echo guard.
+      harness.writeFrame({
+        type: "local-turn",
+        turnId: "local-1",
+        route: "answer",
+        text: "Which branch am I on?",
+        answer: "You are on the main branch.",
+      });
+      harness.writeFrame({
+        type: "turn",
+        turnId: "turn-echo-local",
+        text: "you are on the main branch",
+        effort: "light",
+      });
+      await harness.nextFrame((frame) => frame.turnId === "turn-echo-local");
+      expect(transcript.slice(2)).toEqual([
+        { role: "user", id: "local-1", text: "Which branch am I on?" },
+        { role: "assistant", id: "local-1-answer", text: "You are on the main branch." },
+      ]);
+      expect(localTurns).toMatchObject([{ turnId: "local-1", route: "answer" }]);
+      expect(submitted).toBe(1);
+
       await expect(harness.openSession()).rejects.toMatchObject({ reason: "concurrent-session" });
-      const session2 = await harness.openSession({ resumeTalkSessionId: session1.talkSessionId });
+      const session2 = await harness.openSession({
+        resumeTalkSessionId: String(session1.talkSessionId),
+      });
       expect(ended1).toBe(1);
       expect(harness.deletedRooms).toEqual([harness.createdRooms[0]]);
       expect(harness.audits.some((a) => a.event === "resume-preempt")).toBe(true);
       await session2.stop();
     } finally {
       vi.useRealTimers();
+      await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    }
+  });
+
+  it("interrupts only tasks offered in the latest now map and sends each map change once", async () => {
+    const directory = await NodeFSP.mkdtemp("/tmp/t3-cmd-");
+    await NodeFSP.chmod(directory, 0o700);
+    const harness = createHarness(directory);
+    const interrupted: Array<{ threadId: string; runId: string; turnId: string }> = [];
+    try {
+      const session = await harness.openSession({
+        idleTimeoutMs: 0,
+        maxLifetimeMs: 0,
+        interruptTask: async (task) => {
+          interrupted.push(task);
+        },
+      });
+      const map = {
+        text: "## work (as of 10:00:00)",
+        sections: [{ name: "work" as const, asOf: 1 }],
+        tasks: [{ threadId: "thread-a", title: "Fix login", status: "running", runId: "run-a" }],
+        where: {
+          environment: "Studio Mac",
+          project: "t3code",
+          thread: "Superbot",
+          branch: null,
+          worktree: null,
+        },
+        who: { superbot: { provider: "antigravity", model: "gemini-4-neon" }, workers: [] },
+      };
+      session.publishNowMap?.(map, 1);
+      session.publishNowMap?.(map, 2);
+      session.publishNowMap?.({ ...map, text: "## work (as of 10:00:05)" }, 3);
+      const nowFrames = [
+        await harness.nextFrame((frame) => frame.type === "now" && frame.version === 1),
+        await harness.nextFrame((frame) => frame.type === "now" && frame.version === 2),
+      ];
+      expect(nowFrames.map((frame) => [frame.builtAt, frame.text])).toEqual([
+        [1, "## work (as of 10:00:00)"],
+        [3, "## work (as of 10:00:05)"],
+      ]);
+
+      harness.writeFrame({
+        type: "command",
+        turnId: "cmd-unknown",
+        action: "interrupt-task",
+        threadId: "thread-b",
+        runId: "run-b",
+      });
+      expect(await harness.nextFrame((frame) => frame.turnId === "cmd-unknown")).toEqual({
+        type: "command-result",
+        turnId: "cmd-unknown",
+        ok: false,
+      });
+      expect(interrupted).toEqual([]);
+
+      harness.writeFrame({
+        type: "command",
+        turnId: "cmd-known",
+        action: "interrupt-task",
+        threadId: "thread-a",
+        runId: "run-a",
+      });
+      expect(await harness.nextFrame((frame) => frame.turnId === "cmd-known")).toEqual({
+        type: "command-result",
+        turnId: "cmd-known",
+        ok: true,
+      });
+      expect(interrupted).toEqual([{ threadId: "thread-a", runId: "run-a", turnId: "cmd-known" }]);
+      await session.stop();
+    } finally {
       await NodeFSP.rm(directory, { recursive: true, force: true }).catch(() => undefined);
     }
   });

@@ -19,8 +19,10 @@ import {
   type ModelSelection,
   type ThreadId,
 } from "@t3tools/contracts";
+import { RecentSpeech } from "@t3tools/shared/voiceEcho";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import { LIVEKIT_VOICE_INPUT_TRACK, mintLiveKitAccessToken } from "./LiveKitToken.ts";
+import { nowMapContentKey, type NowMapPayload } from "./NowMap.ts";
 
 const NAMED_TALK_AGENT = "t3-superbot-local";
 const NAMED_TALK_PROTOCOL = "t3-dev-talk-v1";
@@ -332,16 +334,9 @@ function isCloudflareHttpsVisitorHeaderValid(rawVisitor: string | undefined): bo
 }
 
 /**
- * Authorizes an off-LAN `/ws/voice-realtime` upgrade for Named LiveKit Talk through T3 Connect.
- * Requires ALL of:
- * 1. Dev Named Talk environment enabled (production stays closed),
- * 2. Active server-verified Cloudflare Tunnel state (non-revoked CloudLink, confirmed loopback
- *    origin, running `cloudflared` connector with ready connections and known public hostname),
- * 3. Direct loopback TCP peer (local `cloudflared` -> local server) with verified HTTPS Cloudflare
- *    ingress headers matching the connector's public hostname and rejecting untrusted forwarding,
- * 4. Verified T3 Connect owner principal (`cloud-connect`, `dpop-access-token`), both
- *    `orchestration:read` and `orchestration:operate` scopes, DPoP proof key binding, and a
- *    dedicated single-use `voice-named-talk` ticket bound to this exact environment.
+ * Admits off-LAN Named Talk through T3 Connect only with all of: the Dev environment enabled, a
+ * live verified Cloudflare Tunnel, a direct loopback `cloudflared` peer with matching HTTPS ingress
+ * headers, and a DPoP-bound T3 Connect owner with read+operate scopes and a single-use ticket.
  */
 export function authorizeCloudConnectNamedTalkRequest(input: {
   readonly config: DevNamedTalkAdmissionConfig;
@@ -1242,6 +1237,23 @@ export interface NamedTalkInput {
   ) => Promise<{ text: string; status: string }>;
   readonly ended: () => void;
   readonly audit: (event: string, details: Record<string, string>) => void;
+  /** Stops a task the worker named from the latest `now` map. Rejects when it cannot. */
+  readonly interruptTask?: (task: {
+    readonly threadId: string;
+    readonly runId: string;
+    readonly turnId: string;
+  }) => Promise<void>;
+  /** An exchange the worker answered itself, without a thread turn. */
+  readonly onLocalTurn?: (exchange: NamedTalkLocalTurn) => void;
+}
+
+const NAMED_TALK_LOCAL_ROUTES = ["answer", "command", "recall"] as const;
+
+export interface NamedTalkLocalTurn {
+  readonly turnId: string;
+  readonly route: (typeof NAMED_TALK_LOCAL_ROUTES)[number];
+  readonly text: string;
+  readonly answer: string;
 }
 
 export interface NamedTalkTranscriptEntry {
@@ -1251,6 +1263,9 @@ export interface NamedTalkTranscriptEntry {
 }
 
 /** Zero means disabled; anything else is clamped to at least one millisecond. */
+const isFrameId = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-zA-Z0-9:_-]{1,128}$/.test(value);
+
 export function resolveNamedTalkTimeoutMs(value: number): number {
   return value === 0 ? 0 : Math.max(1, value);
 }
@@ -1321,6 +1336,10 @@ export function makeNamedTalkOpener(
     let maxLifetimeTimer: ReturnType<typeof setTimeout> | undefined;
     let ordinal = 0;
     const heard = new Set<string>();
+    const spoken = new RecentSpeech();
+    let nowVersion = 0;
+    let lastNowContent: string | undefined;
+    let nowTasks: NowMapPayload["tasks"] = [];
     const candidates = new Set<NodeNet.Socket>();
     const workerReady = Promise.withResolvers<void>();
     void workerReady.promise.catch(() => undefined);
@@ -1399,6 +1418,14 @@ export function makeNamedTalkOpener(
       turn?.abort();
       send({ type: "interrupt" });
       if (!turn) armIdleTimer();
+    };
+    const publishNowMap = (map: NowMapPayload, builtAt: number) => {
+      if (stopped || !ready) return;
+      const content = nowMapContentKey(map);
+      if (content === lastNowContent) return;
+      lastNowContent = content;
+      nowTasks = map.tasks;
+      send({ type: "now", version: ++nowVersion, builtAt, ...map });
     };
     const setVoice = (voice: GeminiLiveVoiceSetting) => {
       if (stopped || !ready) return;
@@ -1487,9 +1514,75 @@ export function makeNamedTalkOpener(
               continue;
             }
             if (
+              ready &&
+              frame.type === "command" &&
+              frame.action === "interrupt-task" &&
+              isFrameId(frame.turnId) &&
+              isFrameId(frame.threadId) &&
+              isFrameId(frame.runId)
+            ) {
+              const commandTurnId: string = frame.turnId;
+              const known = nowTasks.some(
+                (task) => task.threadId === frame.threadId && task.runId === frame.runId,
+              );
+              audit("task-command", {
+                action: "interrupt-task",
+                taskThreadId: frame.threadId,
+                runId: frame.runId,
+                known: String(known),
+              });
+              if (!known || !input.interruptTask) {
+                send({ type: "command-result", turnId: commandTurnId, ok: false });
+                continue;
+              }
+              void input
+                .interruptTask({
+                  threadId: frame.threadId,
+                  runId: frame.runId,
+                  turnId: commandTurnId,
+                })
+                .then(
+                  () => true,
+                  () => false,
+                )
+                .then((ok) => {
+                  if (!stopped) send({ type: "command-result", turnId: commandTurnId, ok });
+                });
+              continue;
+            }
+            if (
+              ready &&
+              frame.type === "local-turn" &&
+              isFrameId(frame.turnId) &&
+              (NAMED_TALK_LOCAL_ROUTES as ReadonlyArray<unknown>).includes(frame.route) &&
+              typeof frame.text === "string" &&
+              frame.text.length <= 4000 &&
+              typeof frame.answer === "string" &&
+              frame.answer.length <= 4000
+            ) {
+              const exchange: NamedTalkLocalTurn = {
+                turnId: frame.turnId,
+                route: frame.route,
+                text: frame.text,
+                answer: frame.answer,
+              };
+              input.onTranscript?.({ role: "user", id: exchange.turnId, text: exchange.text });
+              if (exchange.answer !== "") {
+                spoken.note(exchange.answer);
+                input.onTranscript?.({
+                  role: "assistant",
+                  id: `${exchange.turnId}-answer`,
+                  text: exchange.answer,
+                });
+              }
+              input.onLocalTurn?.(exchange);
+              audit("local-turn", { route: exchange.route });
+              if (!turn) armIdleTimer();
+              continue;
+            }
+            if (
               frame.type !== "turn" ||
               !ready ||
-              turn ||
               typeof frame.text !== "string" ||
               frame.text.length > 4000
             ) {
@@ -1505,6 +1598,16 @@ export function makeNamedTalkOpener(
               )
                 return void socket.destroy();
               heard.add(turnId);
+            }
+            // Superbot's own reply leaking back through the mic must not become a new turn.
+            if (spoken.isEcho(frame.text)) {
+              audit("echo-suppressed", { textLength: String(frame.text.length) });
+              send({ type: "result", status: "ignored", turnId, text: "" });
+              continue;
+            }
+            if (turn) return void socket.destroy();
+            if (frame.effort === "light" || frame.effort === "heavy") {
+              audit("turn-effort", { effort: frame.effort });
             }
             input.onTranscript?.({
               role: "user",
@@ -1570,6 +1673,7 @@ export function makeNamedTalkOpener(
                     result.text
                   ) {
                     input.onRun();
+                    spoken.note(result.text);
                     input.onTranscript?.({
                       role: "assistant",
                       id: boundRunId ?? operation,
@@ -1667,6 +1771,10 @@ export function makeNamedTalkOpener(
         interrupt,
         setVoice,
         speechMode,
+        // Optional in the type so fakes stay valid; frames go only to the local worker socket.
+        ...({ publishNowMap } as {
+          readonly publishNowMap?: (map: NowMapPayload, builtAt: number) => void;
+        }),
         // Optional in the type so fakes and older openers stay valid.
         ...({ talkSessionId: correlationId } as { readonly talkSessionId?: string }),
         inputTrack: LIVEKIT_VOICE_INPUT_TRACK,

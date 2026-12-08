@@ -13,7 +13,7 @@ import {
   resolveSpeechProviderConfig,
 } from "./config.ts";
 import { redactSecretText } from "./diagnostics.ts";
-import { connectNamedTalkWorker, NAMED_TALK_PROTOCOL } from "./namedTalkClient.ts";
+import { connectNamedTalkWorker, NAMED_TALK_PROTOCOL, parseNowFrame } from "./namedTalkClient.ts";
 import { createSpeechProviders, MeteredSpeechBlockedError } from "./speechProviders.ts";
 
 const VALID_WORKER_KEY = "c".repeat(64);
@@ -408,5 +408,194 @@ describe("Named Dev Talk Gemini Live worker config and dynamic session binding",
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
-});
 
+  it("keeps the newest now map, settles commands on command-result, and sends local turns and effort", async () => {
+    const dir = await NodeFSP.mkdtemp("/tmp/t3-nt-now-");
+    cleanupPaths.push(dir);
+    await NodeFSP.chmod(dir, 0o700);
+    const environmentId = "dev-env-now";
+    const threadId = "thread-now";
+    const correlationId = NodeCrypto.randomUUID();
+    const env: NodeJS.ProcessEnv = {
+      T3_DEV_NAMED_TALK_SOCKET_DIR: dir,
+      T3_DEV_NAMED_TALK_ENVIRONMENT_ID: environmentId,
+      T3_DEV_NAMED_TALK_WORKER_KEY: VALID_WORKER_KEY,
+    };
+    const nowFrame = (version: number, text: string) => ({
+      type: "now",
+      version,
+      builtAt: 1_000,
+      text,
+      sections: [{ name: "who", asOf: 900 }],
+      tasks: [{ threadId: "thread-task", title: "Task", status: "running", runId: "run-9" }],
+    });
+    const received: Array<Record<string, unknown>> = [];
+    const frameWaiters: Array<{ type: string; resolve: (frame: Record<string, unknown>) => void }> =
+      [];
+    const nextFrame = (type: string) => {
+      const found = received.find((frame) => frame.type === type);
+      if (found) {
+        received.splice(received.indexOf(found), 1);
+        return Promise.resolve(found);
+      }
+      const waiter = Promise.withResolvers<Record<string, unknown>>();
+      frameWaiters.push({ type, resolve: waiter.resolve });
+      return waiter.promise;
+    };
+    let serverSocket: NodeNet.Socket | undefined;
+    const server = NodeNet.createServer((socket) => {
+      serverSocket = socket;
+      let buffer = "";
+      socket.setEncoding("utf8").on("data", (chunk: string) => {
+        buffer += chunk;
+        let idx: number;
+        while ((idx = buffer.indexOf("\n")) >= 0) {
+          const frame = JSON.parse(buffer.slice(0, idx)) as Record<string, unknown>;
+          buffer = buffer.slice(idx + 1);
+          if (frame.type === "claim") {
+            socket.write(
+              JSON.stringify({
+                type: "grant",
+                browserIdentity: `talk-${correlationId}`,
+                environmentId,
+                threadId,
+                title: "Superbot",
+                modelSelection: { instanceId: ProviderInstanceId.make("provider-a"), model: "m" },
+              }) + "\n",
+            );
+            continue;
+          }
+          const waiter = frameWaiters.find((entry) => entry.type === frame.type);
+          if (waiter) {
+            frameWaiters.splice(frameWaiters.indexOf(waiter), 1);
+            waiter.resolve(frame);
+          } else {
+            received.push(frame);
+          }
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(NodePath.join(dir, correlationId), resolve));
+    let job: Awaited<ReturnType<typeof connectNamedTalkWorker>> | undefined;
+    try {
+      job = await connectNamedTalkWorker(
+        { protocol: NAMED_TALK_PROTOCOL, correlationId, environmentId, threadId },
+        `t3-talk-${correlationId}`,
+        env,
+      );
+      expect(await job.interruptTask({ turnId: "early", threadId: "t", runId: "r" })).toBe(false);
+      job.ready(
+        () => undefined,
+        () => undefined,
+        "gemini-live",
+      );
+      await nextFrame("ready");
+
+      // Frames on one socket arrive in order, so the command-result proves the maps were read.
+      serverSocket!.write(JSON.stringify(nowFrame(2, "newer")) + "\n");
+      serverSocket!.write(JSON.stringify(nowFrame(1, "older")) + "\n");
+      const result = job.interruptTask({ turnId: "c1", threadId: "thread-task", runId: "run-9" });
+      expect(await nextFrame("command")).toEqual({
+        type: "command",
+        action: "interrupt-task",
+        turnId: "c1",
+        threadId: "thread-task",
+        runId: "run-9",
+      });
+      serverSocket!.write(
+        JSON.stringify({ type: "command-result", turnId: "c1", ok: true }) + "\n",
+      );
+      expect(await result).toBe(true);
+      expect(job.getNowMap()).toMatchObject({ version: 2, text: "newer" });
+
+      job.reportLocalTurn({ turnId: "l1", route: "answer", text: "what model", answer: "m" });
+      expect(await nextFrame("local-turn")).toEqual({
+        type: "local-turn",
+        turnId: "l1",
+        route: "answer",
+        text: "what model",
+        answer: "m",
+      });
+
+      const turn = job.client.submitTurn({
+        threadId,
+        text: "fix it",
+        turnId: "t1",
+        effort: "heavy",
+      });
+      expect(await nextFrame("turn")).toEqual({
+        type: "turn",
+        text: "fix it",
+        turnId: "t1",
+        effort: "heavy",
+      });
+      serverSocket!.write(
+        JSON.stringify({ type: "result", status: "ignored", turnId: "t1", text: "" }) + "\n",
+      );
+      await expect(turn).resolves.toMatchObject({ text: "" });
+    } finally {
+      await job?.client.close().catch(() => undefined);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.each([
+    ["a valid frame", {}, true],
+    ["an unknown section", { sections: [{ name: "secrets", asOf: 1 }] }, false],
+    [
+      "a task without a run id field",
+      { tasks: [{ threadId: "t", title: "x", status: "running" }] },
+      false,
+    ],
+    ["a fractional version", { version: 1.5 }, false],
+    ["missing text", { text: undefined }, false],
+    [
+      "structured where and who",
+      {
+        where: {
+          environment: "local",
+          project: "acme/app",
+          thread: "T",
+          branch: null,
+          worktree: null,
+        },
+        who: {
+          superbot: { provider: "Codex", model: "gpt-6-luna" },
+          workers: [{ threadId: "t1", title: "Fix", provider: "Codex", model: "gpt-6-luna" }],
+        },
+      },
+      true,
+    ],
+    [
+      "a where without a thread",
+      { where: { environment: "local", project: "p", branch: null, worktree: null } },
+      false,
+    ],
+    [
+      "a who without a superbot model",
+      { who: { superbot: { provider: "Codex" }, workers: [] } },
+      false,
+    ],
+  ])("parses now frames: %s", (_name, patch, valid) => {
+    const frame = {
+      type: "now",
+      version: 1,
+      builtAt: 1,
+      text: "x".repeat(7000),
+      sections: [{ name: "work", asOf: 1 }],
+      tasks: Array.from({ length: 10 }, (_, index) => ({
+        threadId: `t${index}`,
+        title: "x",
+        status: "running",
+        runId: null,
+      })),
+      ...patch,
+    };
+    const parsed = parseNowFrame(frame);
+    expect(parsed !== null).toBe(valid);
+    if (parsed && Object.keys(patch).length === 0) {
+      expect(parsed.text).toHaveLength(6000);
+      expect(parsed.tasks).toHaveLength(8);
+    }
+  });
+});

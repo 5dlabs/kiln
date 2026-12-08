@@ -217,6 +217,7 @@ export async function narrateT3Result(
   emit: (frame: AudioFrame) => void,
   diagnostics?: DiagnosticTrace,
   requestId?: string,
+  onSpoken?: (text: string) => void,
 ) {
   if (!text.trim() || signal.aborted) return;
   if (text.length > MAX_TEXT) throw new Error("T3 result is too long for Gemini narration.");
@@ -226,6 +227,7 @@ export async function narrateT3Result(
     allowedSourceText: text,
     diagnostics,
     requestId,
+    onSpoken,
   });
 }
 
@@ -240,6 +242,8 @@ interface SpeechGenerationOptions {
   readonly allowedSourceText?: string | undefined;
   readonly diagnostics?: DiagnosticTrace | undefined;
   readonly requestId?: string | undefined;
+  /** What the narrator actually said, reported once it stops (even partway). */
+  readonly onSpoken?: ((text: string) => void) | undefined;
 }
 
 async function generateGeminiSpeech(
@@ -428,7 +432,7 @@ async function generateGeminiSpeech(
       if (error instanceof GeminiBoilerplateRejectedError) {
         throw error;
       }
-      throw new Error("Gemini narration failed.");
+      throw new Error("Gemini narration failed.", { cause: error });
     }
   } finally {
     finish(false, signal.aborted ? "aborted" : timeoutSignal.aborted ? "timeout" : terminalReason);
@@ -447,6 +451,13 @@ async function generateGeminiSpeech(
         clientPlayoutCompletion: "not_observed",
       },
     });
+    if (observedTranscription.trim() && emittedFrames > 0) {
+      try {
+        options?.onSpoken?.(observedTranscription);
+      } catch {
+        // Echo bookkeeping never affects narration.
+      }
+    }
     if (connection) connection.close();
     else
       void connecting.then(
@@ -550,6 +561,7 @@ export async function generateEarlyPlan(
   emit: (frame: AudioFrame) => void,
   diagnostics?: DiagnosticTrace,
   requestId?: string,
+  onSpoken?: (text: string) => void,
 ): Promise<boolean> {
   if (signal.aborted) return false;
   const sanitized = sanitizeEarlyPlanSummary(requestSummary);
@@ -575,6 +587,7 @@ export async function generateEarlyPlan(
         allowedSourceText: sanitized,
         diagnostics,
         requestId,
+        onSpoken,
       },
     );
     return emitted;
@@ -591,13 +604,12 @@ export async function generateFollowUpReceipt(
   diagnostics?: DiagnosticTrace,
   requestId?: string,
   currentActivity?: string | null,
+  onSpoken?: (text: string) => void,
 ): Promise<boolean> {
   if (signal.aborted) return false;
   const sanitized = sanitizeEarlyPlanSummary(followUpSummary);
   const activity =
-    typeof currentActivity === "string" && currentActivity.trim()
-      ? currentActivity.trim()
-      : null;
+    typeof currentActivity === "string" && currentActivity.trim() ? currentActivity.trim() : null;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(FOLLOWUP_BUDGET_MS)]);
   let emitted = false;
   try {
@@ -620,6 +632,7 @@ export async function generateFollowUpReceipt(
         allowedSourceText: sanitized,
         diagnostics,
         requestId,
+        onSpoken,
       },
     );
     return emitted;
@@ -635,6 +648,7 @@ export async function generateProgressUpdate(
   emit: (frame: AudioFrame) => void,
   diagnostics?: DiagnosticTrace,
   requestId?: string,
+  onSpoken?: (text: string) => void,
 ): Promise<boolean> {
   if (signal.aborted) return false;
   const phrase = PROGRESS_MILESTONE_PHRASES[milestone];
@@ -660,6 +674,7 @@ export async function generateProgressUpdate(
         allowedSourceText: phrase,
         diagnostics,
         requestId,
+        onSpoken,
       },
     );
     return emitted;
@@ -682,6 +697,8 @@ export class GeminiNarrationTTS extends tts.TTS {
   readonly followUp: OpenNarrator | undefined;
   readonly progress: OpenNarrator | undefined;
   readonly diagnostics: DiagnosticTrace | undefined;
+  /** Set by the worker so the turn coordinator can recognize Superbot's own voice as echo. */
+  onSpoken: ((text: string) => void) | undefined;
   private activeNonFinal: { controller: AbortController; turnId?: string } | null = null;
 
   constructor(
@@ -763,7 +780,8 @@ class NarrationStream extends tts.SynthesizeStream {
       if (chunk === NarrationStream.FLUSH_SENTINEL) continue;
       buffer += chunk;
       if (mode === "result") {
-        if (buffer.length > MAX_TEXT) throw new Error("T3 result is too long for Gemini narration.");
+        if (buffer.length > MAX_TEXT)
+          throw new Error("T3 result is too long for Gemini narration.");
         continue;
       }
 
@@ -806,6 +824,7 @@ class NarrationStream extends tts.SynthesizeStream {
                   emit,
                   this.owner.diagnostics,
                   requestId,
+                  this.owner.onSpoken,
                 );
               } else {
                 const frames = await generateAcknowledgment(
@@ -848,6 +867,7 @@ class NarrationStream extends tts.SynthesizeStream {
                   this.owner.diagnostics,
                   requestId,
                   decoded.currentActivity,
+                  this.owner.onSpoken,
                 );
               } else {
                 const frames = await generateAcknowledgment(
@@ -889,6 +909,7 @@ class NarrationStream extends tts.SynthesizeStream {
                   emit,
                   this.owner.diagnostics,
                   requestId,
+                  this.owner.onSpoken,
                 );
               },
               decoded.turnId,
@@ -933,6 +954,7 @@ class NarrationStream extends tts.SynthesizeStream {
           emit,
           this.owner.diagnostics,
           requestId,
+          this.owner.onSpoken,
         );
       } catch (error) {
         if (!(error instanceof GeminiBoilerplateRejectedError)) {

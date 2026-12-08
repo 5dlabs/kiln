@@ -1,5 +1,6 @@
 import * as NodeCrypto from "node:crypto";
-import { ReadableStream, type ReadableStreamDefaultReader } from "node:stream/web";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeStreamWeb from "node:stream/web";
 import {
   AutoSubscribe,
   FlushSentinel,
@@ -16,7 +17,7 @@ import {
   resolveSpeechProviderConfig,
   type SpeechProviderKind,
 } from "./config.ts";
-import { DiagnosticTrace, type DiagnosticEvent } from "./diagnostics.ts";
+import { DiagnosticTrace, registerRedactedSecret, type DiagnosticEvent } from "./diagnostics.ts";
 import {
   ACK_MARKER,
   FOLLOWUP_MARKER,
@@ -27,7 +28,14 @@ import {
 import { GEMINI_FINAL_NARRATION_TIMEOUT_MS, GeminiNarrationTTS } from "./geminiNarration.ts";
 import { createSpeechProviders } from "./speechProviders.ts";
 import { createSuperbotFloorGate, type SuperbotFloorGate } from "./superbotFloorGate.ts";
-import { SuperbotTurnCoordinator } from "./superbotTurnCoordinator.ts";
+import { SuperbotTurnCoordinator, type VoiceRouteLogEntry } from "./superbotTurnCoordinator.ts";
+import type { AnswerModel } from "./voiceRouter.ts";
+import {
+  createOpenAiCompatibleAnswerModel,
+  loadVoiceRouterLlmConfig,
+  probeVoiceRouterLlm,
+  type VoiceRouterProbeResult,
+} from "./voiceRouterModel.ts";
 import { FixtureT3ThreadClient, NativeT3ThreadClient, type T3ThreadClient } from "./t3Client.ts";
 import { connectNamedTalkWorker, NAMED_TALK_PROTOCOL } from "./namedTalkClient.ts";
 import { T3ThreadLLM } from "./t3Llm.ts";
@@ -135,6 +143,37 @@ export function createT3ClientForWorker(
   });
 }
 
+let voiceRouterModelOnce:
+  | Promise<{ readonly model: AnswerModel | null; readonly probe: VoiceRouterProbeResult }>
+  | undefined;
+
+/** Probes the local fast model once per worker process; unreachable disables the answer route. */
+function voiceRouterModel() {
+  voiceRouterModelOnce ??= (async () => {
+    const config = loadVoiceRouterLlmConfig(process.env);
+    registerRedactedSecret(config.apiKey);
+    const probe = await probeVoiceRouterLlm(config);
+    return {
+      model: probe.available ? createOpenAiCompatibleAnswerModel(config) : null,
+      probe,
+    };
+  })();
+  return voiceRouterModelOnce;
+}
+
+/** Appends routing decisions to `T3_VOICE_ROUTER_LOG` as JSONL, else to the diagnostics trace. */
+function createRouteLogger(diagnostics: DiagnosticTrace): (entry: VoiceRouteLogEntry) => void {
+  const path = process.env.T3_VOICE_ROUTER_LOG?.trim();
+  if (!path) {
+    return (entry) => diagnostics.record("voice_route_decided", { details: { ...entry } });
+  }
+  let tail = Promise.resolve();
+  return (entry) => {
+    const line = `${JSON.stringify(entry)}\n`;
+    tail = tail.then(() => NodeFSP.appendFile(path, line)).catch(() => undefined);
+  };
+}
+
 export const GEMINI_LIVE_TTS_IDLE_TIMEOUT_MS = GEMINI_FINAL_NARRATION_TIMEOUT_MS + 5_000;
 export const SUPERBOT_MIN_INTERRUPTION_WORDS = 2;
 export const SUPERBOT_AEC_WARMUP_DURATION_MS = 3_000;
@@ -224,17 +263,17 @@ export class SuperbotThreadAgent extends voice.Agent {
     chatCtx: llm.ChatContext,
     toolCtx: llm.ToolContext,
     modelSettings: voice.ModelSettings,
-  ): Promise<ReadableStream<llm.ChatChunk | string | FlushSentinel> | null> {
+  ): Promise<NodeStreamWeb.ReadableStream<llm.ChatChunk | string | FlushSentinel> | null> {
     const previousTurnDone = this.lastLlmTurnDone;
     const currentTurn = Promise.withResolvers<void>();
     this.lastLlmTurnDone = currentTurn.promise;
 
     const cancelled = Promise.withResolvers<void>();
     let isCancelled = false;
-    let baseStream: ReadableStream<llm.ChatChunk | string> | null = null;
-    let reader: ReadableStreamDefaultReader<llm.ChatChunk | string> | null = null;
+    let baseStream: NodeStreamWeb.ReadableStream<llm.ChatChunk | string> | null = null;
+    let reader: NodeStreamWeb.ReadableStreamDefaultReader<llm.ChatChunk | string> | null = null;
 
-    return new ReadableStream<llm.ChatChunk | string | FlushSentinel>({
+    return new NodeStreamWeb.ReadableStream<llm.ChatChunk | string | FlushSentinel>({
       start: (controller) => {
         void (async () => {
           try {
@@ -497,8 +536,23 @@ export default defineAgent({
               t3Llm.setActiveRunId(runId);
               floorGate?.setBackgroundWork(runId !== null);
             },
+            routingHost: namedJob,
+            onRouteDecision: createRouteLogger(diagnostics),
           })
         : undefined;
+    if (turnCoordinator && geminiTts) {
+      geminiTts.onSpoken = (text) => turnCoordinator.noteSpoken(text);
+    }
+    if (turnCoordinator && namedJob) {
+      void voiceRouterModel().then(({ model, probe }) => {
+        turnCoordinator.setAnswerModel(model);
+        diagnostics.record("voice_router_model", {
+          details: probe.available
+            ? { available: true }
+            : { available: false, reason: probe.reason },
+        });
+      });
+    }
 
     if (floorGate) {
       session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) =>
