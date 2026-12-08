@@ -462,6 +462,19 @@ const config: ExpoConfig = {
     // MainActivity mods run in reverse order; extend the tablet-orientation override.
     "./plugins/withAndroidWindowDisplayMetrics.cjs",
     "./plugins/withAndroidTabletOrientation.cjs",
+    [
+      "expo-horizon-core",
+      {
+        horizonAppId: repoEnv.EXPO_PUBLIC_HORIZON_APP_ID ?? "",
+        supportedDevices: "quest2|questpro|quest3|quest3s",
+        defaultWidth: "1280dp",
+        defaultHeight: "800dp",
+        minWidth: "600dp",
+        minHeight: "400dp",
+        disableVrHeadtracking: false,
+        allowBackup: false,
+      },
+    ],
     ...(isIosPersonalTeamBuild ? ["./plugins/withoutIosPersonalTeamCapabilities.cjs"] : []),
   ],
   extra: {

@@ -74,10 +74,28 @@
       "environment": "production",
       "autoIncrement": true,
       "android": {
-        "gradleCommand": ":app:bundleRelease -x lintVitalAnalyzeRelease -x lintVitalRelease"
+        "gradleCommand": ":app:bundleMobileRelease -x lintVitalAnalyzeRelease -x lintVitalRelease"
       },
       "ios": {
         "image": "macos-tahoe-26.6-xcode-27.1"
+      }
+    },
+    "quest:dev": {
+      "extends": "development",
+      "android": {
+        "gradleCommand": ":app:assembleQuestDebug"
+      }
+    },
+    "quest:preview": {
+      "extends": "preview",
+      "android": {
+        "gradleCommand": ":app:assembleQuestRelease"
+      }
+    },
+    "quest:prod": {
+      "extends": "production",
+      "android": {
+        "gradleCommand": ":app:assembleQuestRelease -x lintVitalAnalyzeRelease -x lintVitalRelease"
       }
     }
   },

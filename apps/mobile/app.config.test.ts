@@ -6,7 +6,10 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    EXPO_PUBLIC_HORIZON_APP_ID: process.env.EXPO_PUBLIC_HORIZON_APP_ID,
+  }),
 }));
 
 afterEach(() => {
@@ -44,4 +47,22 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("configures expo-horizon-core for Meta Quest builds", async () => {
+  vi.stubEnv("EXPO_PUBLIC_HORIZON_APP_ID", "1234567890");
+  const config = await loadConfig("development");
+  expect(config.plugins).toContainEqual([
+    "expo-horizon-core",
+    {
+      horizonAppId: "1234567890",
+      supportedDevices: "quest2|questpro|quest3|quest3s",
+      defaultWidth: "1280dp",
+      defaultHeight: "800dp",
+      minWidth: "600dp",
+      minHeight: "400dp",
+      disableVrHeadtracking: false,
+      allowBackup: false,
+    },
+  ]);
 });
