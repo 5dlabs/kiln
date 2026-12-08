@@ -749,6 +749,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       updateRequiredModels,
       slashCommands: dedupedSlashCommands,
       skills,
+      setup: { canAuthenticate: true, canInstall: false },
       probe: {
         installed: true,
         version: parsedVersion,
@@ -780,6 +781,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       updateRequiredModels,
       slashCommands: dedupedSlashCommands,
       skills,
+      setup: { canAuthenticate: true, canInstall: false },
       probe: {
         installed: true,
         version: parsedVersion,
@@ -828,6 +830,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     updateRequiredModels,
     slashCommands: dedupedSlashCommands,
     skills,
+    setup: { canAuthenticate: !customApiEndpoint, canInstall: false },
     probe: {
       installed: true,
       version: parsedVersion,
