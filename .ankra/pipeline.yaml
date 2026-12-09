@@ -1,0 +1,94 @@
+# Ankra Pipeline for Kilne (5dlabs/kilne.ai)
+# Runs the repository's Dagger CI checks on the entire-agents-ci Ankra cluster,
+# replacing the GitHub Actions CI workflow.
+apiVersion: ankra.io/v1
+kind: Pipeline
+metadata:
+  name: "kilne-ci"
+on:
+  push:
+    branches:
+      - "main"
+  pull_request:
+    branches:
+      - "main"
+    fork_policy: "read_only"
+  manual: {}
+concurrency:
+  group: "${{ ankra.repository.provider }}:${{ ankra.repository.owner }}/${{ ankra.repository.name }}-${{ ankra.ref }}"
+  cancel_in_progress: true
+workspace:
+  size: "20Gi"
+  access: "rwo"
+defaults:
+  timeout: "30m"
+  network: "egress-https"
+permissions:
+  contents: "read"
+stages:
+  - name: "checkout"
+    kind: "checkout"
+
+  - name: "dagger-lint"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
+      dagger call lint
+
+  - name: "dagger-build"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
+      dagger call build
+
+  - name: "dagger-test"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
+      dagger call test
+
+  - name: "dagger-test-web"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
+      dagger call test-web --shard 1/2
+      dagger call test-web --shard 2/2
+
+  - name: "dagger-test-server"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
+      dagger call test-server --shard 1/4
+      dagger call test-server --shard 2/4
+      dagger call test-server --shard 3/4
+      dagger call test-server --shard 4/4
+
+  - name: "dagger-rust"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
+      dagger call rust
