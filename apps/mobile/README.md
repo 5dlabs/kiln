@@ -1,4 +1,4 @@
-# Kiln Mobile
+# Kilne Mobile
 
 > [!NOTE]
 > To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
@@ -10,13 +10,13 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `Kiln Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `Kiln Preview`
-- `production`: store/release build as `Kiln`
+- `development`: Expo dev client, installable side-by-side as `Kilne Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `Kilne Preview`
+- `production`: store/release build as `Kilne`
 
 Run commands from `apps/mobile`.
 
-Kiln Connect is optional and disabled in a fresh clone. Public configuration belongs in the
+Kilne Connect is optional and disabled in a fresh clone. Public configuration belongs in the
 repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
 [`../../.env.example`](../../.env.example).
 

@@ -154,11 +154,11 @@ export function CloudEnvironmentConnectRows({
       toastManager.add({
         type: "success",
         title: savedWithoutRelay.has(environment.environmentId)
-          ? "Kiln Connect route added"
+          ? "Kilne Connect route added"
           : "Environment added",
         description: savedWithoutRelay.has(environment.environmentId)
-          ? `${environment.label} falls back to Kiln Connect when its other routes are unreachable.`
-          : `Connecting to ${environment.label} through Kiln Connect.`,
+          ? `${environment.label} falls back to Kilne Connect when its other routes are unreachable.`
+          : `Connecting to ${environment.label} through Kilne Connect.`,
       });
       return true;
     }
@@ -169,7 +169,7 @@ export function CloudEnvironmentConnectRows({
     const message =
       cause instanceof Error
         ? cause.message
-        : "Could not connect the Kiln Connect environment.";
+        : "Could not connect the Kilne Connect environment.";
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not connect environment", { message, traceId, cause });
     toastManager.add({
@@ -291,7 +291,7 @@ export function CloudEnvironmentConnectRows({
       return (
         <div className={ITEM_ROW_CLASSNAME}>
           <p className="text-sm font-medium text-destructive">
-            Could not load Kiln Connect environments
+            Could not load Kilne Connect environments
           </p>
           <p className="mt-1 text-xs text-muted-foreground">{discoveryProblem}</p>
           <Button
@@ -350,23 +350,23 @@ export function CloudEnvironmentConnectRows({
             ? "bg-warning"
             : "bg-muted-foreground/35";
     const notAdded = savedWithoutRelay.has(environment.environmentId)
-      ? "Saved without Kiln Connect"
+      ? "Saved without Kilne Connect"
       : "Not added";
     const statusText =
       unsupported && !savedEnvironment
-        ? `Kiln Connect · ${notAdded} · Client not supported`
+        ? `Kilne Connect · ${notAdded} · Client not supported`
         : offlineReason !== null
           ? offlineReason
           : savedConnection
             ? savedConnection.statusText
             : availability === "online"
-              ? `Kiln Connect · ${notAdded} · Relay online`
+              ? `Kilne Connect · ${notAdded} · Relay online`
               : availability === "offline"
-                ? `Kiln Connect · ${notAdded} · Relay offline`
+                ? `Kilne Connect · ${notAdded} · Relay offline`
                 : availability === "checking"
-                  ? `Kiln Connect · ${notAdded} · Checking relay status…`
+                  ? `Kilne Connect · ${notAdded} · Checking relay status…`
                   : (Option.getOrNull(error)?.message ??
-                    `Kiln Connect · ${notAdded} · Relay status unavailable`);
+                    `Kilne Connect · ${notAdded} · Relay status unavailable`);
     if (selection) {
       return (
         <label

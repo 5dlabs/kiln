@@ -178,10 +178,10 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
         accessibilityRole="button"
         accessibilityLabel={
           canInterrupt
-            ? `Kiln ${appearance}. Speaking. Tap to interrupt`
-            : `Kiln ${appearance}`
+            ? `Kilne ${appearance}. Speaking. Tap to interrupt`
+            : `Kilne ${appearance}`
         }
-        accessibilityHint={canInterrupt ? "Stops Kiln's current spoken reply" : undefined}
+        accessibilityHint={canInterrupt ? "Stops Kilne's current spoken reply" : undefined}
         onPress={() => {
           if (menuOpen) {
             setMenuOpen(false);
@@ -214,7 +214,7 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Kiln appearance"
+          accessibilityLabel="Kilne appearance"
           accessibilityHint="Switch between Orb and Mascot appearance"
           accessibilityState={{ expanded: menuOpen }}
           onPress={() => {

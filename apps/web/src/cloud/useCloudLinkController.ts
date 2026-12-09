@@ -71,14 +71,14 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
   const reportUpdateFailure = (cause: unknown, reason?: string) => {
     const message =
-      cause instanceof Error ? cause.message : "Could not update Kiln Connect access.";
+      cause instanceof Error ? cause.message : "Could not update Kilne Connect access.";
     const traceId = findErrorTraceId(cause);
-    console.error("[t3-connect] Could not update Kiln Connect", { message, traceId, cause });
+    console.error("[t3-connect] Could not update Kilne Connect", { message, traceId, cause });
     setOperationError(traceId ? `${message} Trace ID: ${traceId}` : message);
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: "Could not update Kiln Connect",
+        title: "Could not update Kilne Connect",
         description: reason ?? relayFailureReason(cause) ?? message,
         ...(traceId
           ? {
@@ -119,7 +119,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       ) {
         reportUpdateFailure(
           new Error(
-            "This connection needs permission to view and manage Kiln Connect settings.",
+            "This connection needs permission to view and manage Kilne Connect settings.",
           ),
         );
         return false;
@@ -130,7 +130,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       const state = readCachedCloudLinkState(target);
       if (state === null) {
         reportUpdateFailure(
-          new Error("Wait until the current Kiln Connect settings can be read."),
+          new Error("Wait until the current Kilne Connect settings can be read."),
         );
       }
       return state;
@@ -158,7 +158,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
           reportUpdateFailure(
             cause,
             relayKeptLink
-              ? "Disconnected here, but Kiln Connect still lists it. Remove it in Account."
+              ? "Disconnected here, but Kilne Connect still lists it. Remove it in Account."
               : undefined,
           );
         }
@@ -175,7 +175,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       }
       const clerkToken = tokenResult.value;
       if (!clerkToken) {
-        reportUpdateFailure(new Error("Sign in to Kiln Connect before enabling this."));
+        reportUpdateFailure(new Error("Sign in to Kilne Connect before enabling this."));
         return false;
       }
       const currentManagedTunnel = isManagedTunnelActive(currentLinkState, relayProviderKind);

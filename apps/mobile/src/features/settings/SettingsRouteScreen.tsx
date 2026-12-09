@@ -142,7 +142,7 @@ function ConfiguredSettingsRouteScreen() {
         {
           id: "account",
           icon: "person.crop.circle",
-          label: gt("Kiln Account"),
+          label: gt("Kilne Account"),
           value: accountLabel,
           disabled: !isLoaded,
           onPress: () => navigation.navigate("SettingsAuth"),
@@ -291,7 +291,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
         serverPage("SettingsThreads", "text.bubble", gt("Threads")),
         page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
-        page("SettingsSuperbot", "bolt.circle", gt("Kiln")),
+        page("SettingsSuperbot", "bolt.circle", gt("Kilne")),
       ],
     },
     {

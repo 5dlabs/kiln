@@ -165,7 +165,7 @@ export function SuperbotRouteScreen() {
   const activeCount = watchableThreads.filter(isThreadLive).length;
 
   return (
-    <SettingsScreen title="Kiln">
+    <SettingsScreen title="Kilne">
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -227,8 +227,8 @@ export function SuperbotRouteScreen() {
         <View style={activeTab === "superbot" ? undefined : { display: "none" }} className="gap-5">
           <Text textRole="footnote" className="text-foreground-muted">
             {superbotThread
-              ? `Dedicated Kiln conversation (${superbotThread.title}) is the only place to send text or voice. Selecting a task focuses context without mirroring transcripts.`
-              : "Kiln's dedicated conversation owns voice transcripts and replies. Configure Kiln on a connected environment; selecting a task below only inspects it read-only."}
+              ? `Dedicated Kilne conversation (${superbotThread.title}) is the only place to send text or voice. Selecting a task focuses context without mirroring transcripts.`
+              : "Kilne's dedicated conversation owns voice transcripts and replies. Configure Kilne on a connected environment; selecting a task below only inspects it read-only."}
           </Text>
 
           {superbotThread ? (
@@ -242,13 +242,13 @@ export function SuperbotRouteScreen() {
               }
             />
           ) : (
-            <ListSection title="Kiln conversation">
+            <ListSection title="Kilne conversation">
               <View className="gap-1 px-4 py-3">
                 <Text textRole="body" className="font-t3-medium text-foreground">
-                  No dedicated Kiln conversation configured
+                  No dedicated Kilne conversation configured
                 </Text>
                 <Text textRole="footnote" className="text-foreground-muted">
-                  Connect an environment with a dedicated Kiln thread configured so Kiln
+                  Connect an environment with a dedicated Kilne thread configured so Kilne
                   owns voice transcripts and replies separately from ordinary task chats.
                 </Text>
               </View>
@@ -308,8 +308,8 @@ function SuperbotPaneTabs(props: {
     {
       id: "superbot",
       icon: "bolt.circle",
-      label: "Kiln",
-      accessibilityLabel: "Kiln conversation (send text or voice)",
+      label: "Kilne",
+      accessibilityLabel: "Kilne conversation (send text or voice)",
     },
     {
       id: "task",
@@ -389,8 +389,8 @@ function WatchedThreadProgressSection(props: {
           </Text>
           <Text textRole="footnote" className="text-foreground-muted">
             {watchableCount === 0
-              ? "No other Kiln threads yet. Kiln has full workspace context."
-              : "Select a task thread below to inspect its read-only dialogue and focus Kiln's context."}
+              ? "No other Kilne threads yet. Kilne has full workspace context."
+              : "Select a task thread below to inspect its read-only dialogue and focus Kilne's context."}
           </Text>
         </View>
       </ListSection>
@@ -409,7 +409,7 @@ function WatchedThreadProgressSection(props: {
   });
 
   const metaParts = [
-    "Watched task context (separate from Kiln transcript)",
+    "Watched task context (separate from Kilne transcript)",
     progress.providerLabel,
     ...(progress.queuedCount > 0 ? [`${progress.queuedCount} queued`] : []),
     ...(progress.updatedLabel ? [progress.updatedLabel] : []),
@@ -513,10 +513,10 @@ function SuperbotSessionPanel(props: {
     );
   }
 
-  const sectionTitle = `Kiln · ${thread.title}${props.environmentLabel ? ` · ${props.environmentLabel}` : ""}`;
+  const sectionTitle = `Kilne · ${thread.title}${props.environmentLabel ? ` · ${props.environmentLabel}` : ""}`;
 
   const placeholder = watchedDifferentFromTarget
-    ? `Ask Kiln about ${watchedThread.title.trim() || "this thread"}…`
+    ? `Ask Kilne about ${watchedThread.title.trim() || "this thread"}…`
     : `Message ${thread.title}`;
 
   return (
@@ -547,14 +547,14 @@ function SuperbotSessionPanel(props: {
             superbotThreadId={thread.id}
             nowMs={nowMs}
             maxMessages={12}
-            loadingText="Loading Kiln conversation…"
-            emptyText="No Kiln messages yet. Send a message or start Talk above."
+            loadingText="Loading Kilne conversation…"
+            emptyText="No Kilne messages yet. Send a message or start Talk above."
           />
         </View>
         <View className="gap-2 px-4 py-3">
           <View className="flex-row items-end gap-2">
             <TextInput
-              accessibilityLabel="Message Kiln"
+              accessibilityLabel="Message Kilne"
               className="min-h-12 flex-1 rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground"
               placeholderTextColorClassName="accent-foreground-muted"
               placeholder={placeholder}
@@ -567,7 +567,7 @@ function SuperbotSessionPanel(props: {
               icon="arrow.up"
               variant="primary"
               accessibilityLabel={
-                sending ? "Sending message to Kiln" : "Send message to Kiln"
+                sending ? "Sending message to Kilne" : "Send message to Kilne"
               }
               disabled={sending || block !== null}
               onPress={() => void send()}
@@ -634,7 +634,7 @@ function RuntimeStatus(props: {
     ),
   });
   const rows = [
-    { title: "Kiln Harness", report: harness.configured },
+    { title: "Kilne Harness", report: harness.configured },
     { title: "Last execution", report: harness.lastExecution },
     { title: "Current activity", report: harness.current },
     {

@@ -3,9 +3,9 @@
     "details": [
       {
         "appIDs": [
-          "ARK85ZXQ4Z.ai.kiln.mobile",
-          "ARK85ZXQ4Z.ai.kiln.mobile.preview",
-          "ARK85ZXQ4Z.ai.kiln.mobile.dev"
+          "ARK85ZXQ4Z.ai.kilne.mobile",
+          "ARK85ZXQ4Z.ai.kilne.mobile.preview",
+          "ARK85ZXQ4Z.ai.kilne.mobile.dev"
         ],
         "components": [{ "/": "/threads/*" }]
       }

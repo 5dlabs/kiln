@@ -1,4 +1,4 @@
-# Kiln for iPhone
+# Kilne for iPhone
 
 ## Platform
 

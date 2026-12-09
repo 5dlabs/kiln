@@ -100,26 +100,26 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
     case "offline":
       return "This device is offline";
     case "session_pending":
-      return "This device is still loading its Kiln Connect sign-in";
+      return "This device is still loading its Kilne Connect sign-in";
     case "outdated":
-      return `${host} runs an older Kiln`;
+      return `${host} runs an older Kilne`;
     case "clock_skew":
       return "This device's clock is off";
     case "not_linked":
-      return `${host} is not linked to your Kiln Connect account`;
+      return `${host} is not linked to your Kilne Connect account`;
     case "relay_error":
-      return "Kiln Connect returned an error";
+      return "Kilne Connect returned an error";
     case "tunnel_pending":
       return `${host}'s tunnel is still being set up`;
     case "tunnel_not_enabled":
-      return `Kiln Connect is not turned on for ${host}`;
+      return `Kilne Connect is not turned on for ${host}`;
     case "released":
     case "tunnel_down":
       return `${host}'s tunnel is offline`;
     case "origin_unreachable":
-      return `Tunnel works, but Kiln on ${host} did not answer`;
+      return `Tunnel works, but Kilne on ${host} did not answer`;
     case "invalid_response":
-      return `Kiln on ${host} sent an unexpected answer`;
+      return `Kilne on ${host} sent an unexpected answer`;
     case "dns":
       return `${host}'s tunnel address did not resolve`;
     case "tls":
@@ -137,19 +137,19 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
       return "This device could not prepare the connection";
     case "relay":
       return failure?.reason === "authentication"
-        ? "Kiln Connect did not accept this device's sign-in"
-        : "This device can't reach Kiln Connect";
+        ? "Kilne Connect did not accept this device's sign-in"
+        : "This device can't reach Kilne Connect";
     case "tunnel":
       // The relay already reached the host when this device fails on its own.
       return failure?.reason === "network" ||
         failure?.reason === "transport" ||
         failure?.reason === "timeout"
         ? `This device can't reach ${host}'s tunnel`
-        : `Kiln Connect could not reach ${host}'s tunnel`;
+        : `Kilne Connect could not reach ${host}'s tunnel`;
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
-        ? `Kiln on ${host} did not accept this device`
-        : `Kiln on ${host} did not answer`;
+        ? `Kilne on ${host} did not accept this device`
+        : `Kilne on ${host} did not answer`;
   }
 }
 
@@ -157,40 +157,40 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
   const checkHost = `On ${host}, check Settings > Sharing & access or run \`t3 connect status\`.`;
   switch (located.cause) {
     case "offline":
-      return ["Connect this device to the internet. Kiln reconnects on its own."];
+      return ["Connect this device to the internet. Kilne reconnects on its own."];
     case "session_pending":
       return [
-        "Wait a moment. Kiln retries on its own.",
-        "If it keeps waiting, reload or restart Kiln on this device.",
+        "Wait a moment. Kilne retries on its own.",
+        "If it keeps waiting, reload or restart Kilne on this device.",
       ];
     case "outdated":
-      return [`Update Kiln on ${host}.`];
+      return [`Update Kilne on ${host}.`];
     case "clock_skew":
       return [`Turn on automatic date and time on this device and on ${host}, then retry.`];
     case "not_linked":
       return [
-        "Check that this device is signed in to the same Kiln Connect account as the host.",
-        `On ${host}, open Settings > Sharing & access and turn Kiln Connect on.`,
+        "Check that this device is signed in to the same Kilne Connect account as the host.",
+        `On ${host}, open Settings > Sharing & access and turn Kilne Connect on.`,
       ];
     case "tunnel_pending":
-      return ["Wait a minute. Kiln retries on its own.", checkHost];
+      return ["Wait a minute. Kilne retries on its own.", checkHost];
     case "relay_error":
       return [
-        "Wait a few minutes. Kiln retries on its own.",
+        "Wait a few minutes. Kilne retries on its own.",
         "If it keeps failing, copy the diagnostics and report it.",
       ];
     case "tunnel_not_enabled":
-      return [`On ${host}, open Settings > Sharing & access and turn Kiln Connect on.`];
+      return [`On ${host}, open Settings > Sharing & access and turn Kilne Connect on.`];
     case "released":
     case "tunnel_down":
       return [
-        `Make sure ${host} is awake and Kiln is running on it.`,
+        `Make sure ${host} is awake and Kilne is running on it.`,
         checkHost,
         `A VPN or Tailscale exit node on ${host} can block the tunnel (port 7844). Turn it off or allow the tunnel.`,
       ];
     case "origin_unreachable":
     case "invalid_response":
-      return [`Open or restart Kiln on ${host}.`, checkHost];
+      return [`Open or restart Kilne on ${host}.`, checkHost];
     // The relay saw these on its way to the host, so the fix is on the host.
     case "dns":
     case "tls":
@@ -204,15 +204,15 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
   switch (located.hop) {
     case "device":
       return [
-        "Restart Kiln on this device.",
+        "Restart Kilne on this device.",
         `If it keeps failing, remove ${host} from this device and add it again.`,
       ];
     case "relay":
       return failure?.reason === "authentication"
-        ? ["Sign out of Kiln Connect and sign in again."]
+        ? ["Sign out of Kilne Connect and sign in again."]
         : [
             "Check this device's internet connection.",
-            "A VPN, firewall, or ad blocker on this device can block Kiln Connect.",
+            "A VPN, firewall, or ad blocker on this device can block Kilne Connect.",
           ];
     case "tunnel":
       return failure?.reason === "network" ||
@@ -225,7 +225,7 @@ function steps(host: string, located: Located, failure: ConnectionAttemptError |
         : [`Make sure ${host} is awake and online.`, checkHost];
     case "server":
       return [
-        `Make sure Kiln is running on ${host}.`,
+        `Make sure Kilne is running on ${host}.`,
         "Retry. If it keeps failing, copy the diagnostics.",
       ];
   }
@@ -296,11 +296,11 @@ function hopLabel(hop: ConnectionHop, host: string): string {
     case "device":
       return "This device";
     case "relay":
-      return "Kiln Connect";
+      return "Kilne Connect";
     case "tunnel":
       return `${host} tunnel`;
     case "server":
-      return `Kiln on ${host}`;
+      return `Kilne on ${host}`;
   }
 }
 
@@ -348,7 +348,7 @@ export function presentConnectionDiagnosis(
       ? null
       : DateTime.formatIso(DateTime.makeUnsafe(input.state.retryAt)),
   );
-  add("Route", relayPath ? "Kiln Connect" : "Direct");
+  add("Route", relayPath ? "Kilne Connect" : "Direct");
   add("App version", input.clientVersion);
   add("Host version", input.serverVersion);
   add("Error", failure?.detail);
@@ -371,7 +371,7 @@ const HOP_MARK = { ok: "ok", failed: "FAILED", unchecked: "not checked" } as con
 /** One plain-text block for bug reports. */
 export function connectionDiagnosisText(hostLabel: string, diagnosis: ConnectionDiagnosis): string {
   return [
-    `Kiln connection to ${hostLabel}: ${diagnosis.headline}`,
+    `Kilne connection to ${hostLabel}: ${diagnosis.headline}`,
     "",
     ...diagnosis.hops.map((hop) => `${hop.label}: ${HOP_MARK[hop.result]}`),
     "",

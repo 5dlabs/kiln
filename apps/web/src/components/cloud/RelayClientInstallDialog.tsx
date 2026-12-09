@@ -70,8 +70,8 @@ export function RelayClientInstallDialog() {
           </DialogTitle>
           <DialogDescription>
             {isInstalling
-              ? "Kiln is preparing this environment for secure access through Kiln Connect."
-              : "Kiln needs the relay client to make this environment available through Kiln Connect."}
+              ? "Kilne is preparing this environment for secure access through Kilne Connect."
+              : "Kilne needs the relay client to make this environment available through Kilne Connect."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel scrollFade={false}>
@@ -92,14 +92,14 @@ export function RelayClientInstallDialog() {
                 value={activeStepIndex + 1}
               />
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Keep Kiln open while the relay client is installed.
+                Keep Kilne open while the relay client is installed.
               </p>
             </div>
           ) : (
             <div className="rounded-xl border border-border/70 bg-muted/35 p-3">
               <p className="text-sm font-medium text-foreground">Managed relay client</p>
               <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                Kiln will download and install version{" "}
+                Kilne will download and install version{" "}
                 {view.status === "confirming" ? view.version : ""} locally.
               </p>
             </div>

@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="./assets/brand/kiln-ember-k-1024.png" width="120" height="120" alt="Kiln" />
+  <img src="./assets/brand/kiln-ember-k-1024.png" width="120" height="120" alt="Kilne" />
 </p>
 
-<h1 align="center">Kiln</h1>
+<h1 align="center">Kilne</h1>
 
 <p align="center"><strong>Where things get forged and shipped.</strong><br />An open-source, voice-first control plane for coding agents across <strong>AR, VR (Meta Quest), Mobile, Desktop, and Web</strong>.</p>
 
 <p align="center">
-  <a href="https://kiln.ai">Website</a> ·
-  <a href="https://github.com/5dlabs/kiln">Source</a> ·
+  <a href="https://kilne.ai">Website</a> ·
+  <a href="https://github.com/5dlabs/kilne">Source</a> ·
   <a href="./docs/README.md">Docs</a> ·
   <a href="./docs/designs/kiln-spatial-architecture.md">Spatial Architecture</a>
 </p>
@@ -23,15 +23,15 @@
   <a href="https://cua.ai"><img src="https://img.shields.io/badge/Cua_Spaces-141414?style=for-the-badge&logo=linux&logoColor=white" alt="Cua Spaces" /></a>
 </p>
 
-> **Kiln is an unofficial fork based on the T3 Code source code (https://github.com/pingdotgg/t3code).** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and related marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](./TRADEMARK.md). Source code is licensed under the MIT License; see [LICENSE](./LICENSE).
+> **Kilne is an unofficial fork based on the T3 Code source code (https://github.com/pingdotgg/t3code).** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. "T3 Code" and related marks are trademarks of T3 Tools, Inc.; see [TRADEMARK.md](./TRADEMARK.md). Source code is licensed under the MIT License; see [LICENSE](./LICENSE).
 
-Kiln runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from another device.
+Kilne runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from another device.
 
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, Kiln can control it.
+It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, Kilne can control it.
 
 ## What you get
 
-- **Your subscriptions.** Kiln does not resell tokens. It drives the agents you are already signed in to.
+- **Your subscriptions.** Kilne does not resell tokens. It drives the agents you are already signed in to.
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
 - **Hardware-agnostic multi-modal surfaces.** One shared runtime across **Meta Quest (Horizon OS via `expo-horizon-core`)**, **AR display glasses**, **iOS & Android**, **Desktop**, **Web**, and hands-free **Voice**.
 - **On-demand Omarchy Linux VMs.** Spin up or wake remote Hyprland dev desktops and stream them straight into a panel.
@@ -42,19 +42,19 @@ It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kir
 
 ## Install
 
-Kiln is built from source. The official T3 Code downloads, install scripts, npm package, and app store listings install upstream T3 Code, not Kiln.
+Kilne is built from source. The official T3 Code downloads, install scripts, npm package, and app store listings install upstream T3 Code, not Kilne.
 
 ```bash
-git clone https://github.com/5dlabs/kiln
-cd kiln && vp i && vp run build:desktop
+git clone https://github.com/5dlabs/kilne
+cd kilne && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
-Prebuilt releases, when published, are on [GitHub Releases](https://github.com/5dlabs/kiln/releases). [Install Kiln](./docs/user/install.md) has the details. The command-line entry point is still named `t3`.
+Prebuilt releases, when published, are on [GitHub Releases](https://github.com/5dlabs/kilne/releases). [Install Kilne](./docs/user/install.md) has the details. The command-line entry point is still named `t3`.
 
 ### Sign in to an agent
 
-Kiln needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+Kilne needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
 [Provider setup](./docs/user/install.md#providers) has the steps for each agent.
 

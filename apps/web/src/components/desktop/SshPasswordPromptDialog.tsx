@@ -165,9 +165,9 @@ function ActiveSshPasswordPrompt({
         <DialogHeader>
           <DialogTitle>SSH verification required</DialogTitle>
           <DialogDescription>
-            Enter the password or verification code required by <code>{target}</code>. Kiln
+            Enter the password or verification code required by <code>{target}</code>. Kilne
             passes your response to the local SSH process and keeps it in memory to reuse for this
-            host. Kiln does not write it to disk.
+            host. Kilne does not write it to disk.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel scrollFade={false}>

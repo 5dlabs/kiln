@@ -688,12 +688,12 @@ it("says the phone is set up only once this computer is shared with the signed-i
       session([AuthOrchestrationOperateScope, AuthRelayReadScope, AuthRelayWriteScope]),
     ),
   );
-  state.linkError = "Could not read Kiln Connect link state.";
+  state.linkError = "Could not read Kilne Connect link state.";
   await using _screen = await mountWelcome();
   await click("Set up");
   // A failed read says so instead of asking to share the computer again.
-  await vi.waitFor(() => expect(pageText()).toContain("Could not check Kiln Connect."));
-  expect(pageText()).not.toContain("Set up Kiln Connect");
+  await vi.waitFor(() => expect(pageText()).toContain("Could not check Kilne Connect."));
+  expect(pageText()).not.toContain("Set up Kilne Connect");
 
   state.linkError = null;
   await act(async () =>
@@ -706,7 +706,7 @@ it("says the phone is set up only once this computer is shared with the signed-i
     }),
   );
   // Signed in, but "Not now" on the share step left this computer unreachable.
-  await vi.waitFor(() => expect(pageText()).toContain("Set up Kiln Connect"));
+  await vi.waitFor(() => expect(pageText()).toContain("Set up Kilne Connect"));
 
   const share = (reachability: EnvironmentCloudLinkStateResult["reachability"]) =>
     act(async () =>
@@ -730,12 +730,12 @@ it("says the phone is set up only once this computer is shared with the signed-i
     cause: "connector_not_running",
     reason: "The tunnel is not running.",
     hint: null,
-    fix: "Turn Kiln Connect off and on.",
+    fix: "Turn Kilne Connect off and on.",
   });
-  await vi.waitFor(() => expect(pageText()).toContain("Check Kiln Connect"));
+  await vi.waitFor(() => expect(pageText()).toContain("Check Kilne Connect"));
   expect(pageText()).not.toContain("Your phone can reach this computer.");
 
   await share({ status: "reachable", checkedAt, readyConnections: 4, protocol: "quic" });
   await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
-  expect(pageText()).not.toContain("Check Kiln Connect");
+  expect(pageText()).not.toContain("Check Kilne Connect");
 });

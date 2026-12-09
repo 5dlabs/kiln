@@ -214,7 +214,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {props.environment.isRelayManaged ? (
             <Text className="text-sm text-foreground-muted">
-              Managed by Kiln Connect. Tunnel details update automatically.
+              Managed by Kilne Connect. Tunnel details update automatically.
             </Text>
           ) : (
             <>

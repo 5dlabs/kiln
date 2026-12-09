@@ -316,7 +316,7 @@ export function McpConsent({
               value={pairingCode}
             />
             <p className="text-xs text-muted-foreground">
-              Get one from Use Kiln in another app (MCP), Settings → Sharing & access, or{" "}
+              Get one from Use Kilne in another app (MCP), Settings → Sharing & access, or{" "}
               <code>t3 auth pairing create</code> on this machine.
             </p>
           </div>

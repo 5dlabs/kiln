@@ -537,7 +537,7 @@ function RuntimeStatus({ thread }: { thread: EnvironmentThreadShell }) {
     readonly report: StatusReport;
     readonly handoffLabel?: string | null;
   }> = [
-    { title: "Kiln Harness", report: harness.configured },
+    { title: "Kilne Harness", report: harness.configured },
     { title: "Last execution", report: harness.lastExecution },
     { title: "Current activity", report: harness.current },
     { title: "Entire trail", report: entireTrail, handoffLabel },

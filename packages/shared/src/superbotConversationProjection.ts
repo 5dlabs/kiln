@@ -326,7 +326,7 @@ function inspectTurnItems(items: ReadonlyArray<SuperbotProjectionTurnItemLike> |
 }
 
 function formatHandoffSpeakerLabel(targetLabel: string): string {
-  return `Kiln → ${targetLabel}`;
+  return `Kilne → ${targetLabel}`;
 }
 
 function formatT3BotSpeakerLabel(sourceLabel: string): string {
@@ -362,7 +362,7 @@ function projectExplicitAttribution(input: {
       createdAt: capturedAt,
       provenance: {
         ...input.record.source,
-        label: sanitizeLabel(input.record.source.label, "Kiln"),
+        label: sanitizeLabel(input.record.source.label, "Kilne"),
         capturedAt,
       },
       targetProvenance: {
@@ -473,7 +473,7 @@ export function projectSuperbotThreeSpeakerConversation(
   // 1. Project durable Superbot thread messages (Human, Superbot, and any explicit backend attribution records).
   if (superbotThread !== null) {
     const { commentaryMessageIds } = inspectTurnItems(superbotThread.visibleTurnItems);
-    const superbotLabel = sanitizeLabel(superbotThread.label, "Kiln");
+    const superbotLabel = sanitizeLabel(superbotThread.label, "Kilne");
 
     for (let index = 0; index < superbotThread.messages.length; index++) {
       const message = superbotThread.messages[index]!;
@@ -669,7 +669,7 @@ export function projectSuperbotThreeSpeakerConversation(
               provenance: {
                 environmentId: superbotThread.environmentId,
                 threadId: superbotThread.threadId,
-                label: sanitizeLabel(superbotThread.label, "Kiln"),
+                label: sanitizeLabel(superbotThread.label, "Kilne"),
                 messageId: message.id as MessageId,
                 runId: message.runId ?? null,
                 capturedAt: createdAt,
@@ -768,7 +768,7 @@ export function projectSuperbotThreeSpeakerConversation(
       sortedDurable.length > 0 ? sortedDurable[sortedDurable.length - 1]!.createdAtMs : 0;
     const superbotEnvId = superbotThread?.environmentId ?? ("env:live-voice" as EnvironmentId);
     const superbotId = superbotThread?.threadId ?? ("thread:live-voice" as ThreadId);
-    const superbotLabel = sanitizeLabel(superbotThread?.label, "Kiln");
+    const superbotLabel = sanitizeLabel(superbotThread?.label, "Kilne");
 
     const liveTurns = input.liveVoiceTurns ?? [];
     for (let index = 0; index < liveTurns.length; index++) {

@@ -26,7 +26,7 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
         className="items-center justify-center rounded-xl bg-subtle px-4"
       >
         <AppText className="text-xs text-foreground-muted">
-          Native usage chart requires the Kiln iOS build.
+          Native usage chart requires the Kilne iOS build.
         </AppText>
       </View>
     );

@@ -149,7 +149,7 @@ describe("superbotApprovedFlowProjection", () => {
     });
     expect(items[1]).toMatchObject({
       speakerKind: "superbot",
-      speakerLabel: "Kiln",
+      speakerLabel: "Kilne",
       text: "I asked Mobile UI review to inspect the iPhone layout.",
     });
     expect(items[2]).toMatchObject({
@@ -160,7 +160,7 @@ describe("superbotApprovedFlowProjection", () => {
     });
     expect(items[3]).toMatchObject({
       speakerKind: "superbot",
-      speakerLabel: "Kiln",
+      speakerLabel: "Kilne",
       text: "Great, next I can check Voice timing.",
     });
   });
@@ -378,7 +378,7 @@ describe("superbotApprovedFlowProjection", () => {
     });
     expect(items.map((item) => [item.speakerLabel, item.text])).toEqual([
       ["You", longHuman],
-      ["Kiln", longSuperbot],
+      ["Kilne", longSuperbot],
       ["Mobile UI review", longNamedThread],
     ]);
 

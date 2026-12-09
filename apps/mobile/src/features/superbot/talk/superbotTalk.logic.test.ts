@@ -85,10 +85,10 @@ describe("superbotTalkBlock", () => {
     [
       "no dedicated conversation",
       { hasDedicatedThread: false },
-      "No dedicated Kiln conversation",
+      "No dedicated Kilne conversation",
     ],
     ["model unavailable", { modelAvailable: false }, "model isn't available"],
-    ["old native build", { nativeLiveKit: false }, "newer Kiln build"],
+    ["old native build", { nativeLiveKit: false }, "newer Kilne build"],
     [
       "dev preview without auth",
       { liveVerified: false, devLiveTalkOverride: true, canOperate: false },

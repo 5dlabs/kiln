@@ -213,9 +213,9 @@ function conversationSpeakerLabel(entry: SuperbotConversationEntry): string {
   if (entry.speaker === "human") return "You";
   if (entry.kind === "t3bot_reply") return entry.provenance.label;
   if (entry.kind === "superbot_to_t3bot" && entry.targetProvenance) {
-    return `Kiln → ${entry.targetProvenance.label}`;
+    return `Kilne → ${entry.targetProvenance.label}`;
   }
-  return "Kiln";
+  return "Kilne";
 }
 
 function toneColor(tone: SuperbotFeedEventTone): string {
@@ -361,7 +361,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
           ? {
               environmentId: superbotThread.environmentId,
               threadId: superbotThread.id,
-              label: "Kiln",
+              label: "Kilne",
               messages: superbotProjectionData.messages,
               visibleTurnItems: superbotProjectionData.visibleTurnItems,
             }
@@ -464,7 +464,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
         connection,
         canOperate,
       })
-    : "No dedicated Kiln conversation configured.";
+    : "No dedicated Kilne conversation configured.";
   const canSend = !sending && sendBlock === null;
 
   const handleSend = async () => {
@@ -514,7 +514,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
       setSendError(
         error instanceof Error && error.message.trim().length > 0
           ? error.message
-          : "Could not send message to Kiln. Your draft is kept.",
+          : "Could not send message to Kilne. Your draft is kept.",
       );
     } finally {
       setSending(false);
@@ -581,8 +581,8 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
         <View className="flex-row items-center justify-between px-4 pb-2 pt-1">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Back to Kiln"
-            accessibilityHint="Collapses Kiln without ending active Talk audio"
+            accessibilityLabel="Back to Kilne"
+            accessibilityHint="Collapses Kilne without ending active Talk audio"
             onPress={onCollapse}
             className="min-h-[44px] flex-row items-center gap-1.5 pr-3 active:opacity-75"
           >
@@ -597,13 +597,13 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               style={{ color: SUPERBOT_PALETTE.ivory }}
               className="font-t3-semibold text-[18px]"
             >
-              Kiln
+              Kilne
             </Text>
           </Pressable>
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Kiln voice options"
+            accessibilityLabel="Kilne voice options"
             accessibilityState={{ expanded: openPopover === "voice" }}
             onPress={() => setOpenPopover((cur) => (cur === "voice" ? null : "voice"))}
             className="size-[44px] items-center justify-center rounded-full active:opacity-75"
@@ -839,7 +839,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
 
         {openPopover === "harness" ? (
           <View
-            accessibilityLabel="Kiln harness options"
+            accessibilityLabel="Kilne harness options"
             className="mx-4 mb-2 rounded-2xl p-2"
             style={{
               backgroundColor: SUPERBOT_PALETTE.surfaceElevated,
@@ -852,7 +852,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               style={{ color: SUPERBOT_PALETTE.sand }}
               className="px-2 pb-1.5 pt-1 font-t3-medium"
             >
-              Kiln harness
+              Kilne harness
             </Text>
             <ScrollView style={{ maxHeight: 220 }}>
               {harnessOptions.map((option) => {
@@ -1021,7 +1021,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               style={{ color: SUPERBOT_PALETTE.ivory }}
               className="px-2 pb-1.5 pt-0.5 font-t3-semibold"
             >
-              Kiln voice
+              Kilne voice
             </Text>
             {canSetVoice && configuredVoice !== undefined ? (
               <ScrollView style={{ maxHeight: 200 }}>
@@ -1225,8 +1225,8 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               {Option.getOrNull(superbotThreadState.error) ??
                 (superbotThreadState.status === "empty" ||
                 superbotThreadState.status === "synchronizing"
-                  ? "Loading Kiln conversation…"
-                  : "Start speaking or message Kiln below. Conversation stays here even when Talk is off.")}
+                  ? "Loading Kilne conversation…"
+                  : "Start speaking or message Kilne below. Conversation stays here even when Talk is off.")}
             </Text>
           )}
         </ScrollView>
@@ -1479,8 +1479,8 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               onPickFiles={onPickDraftFiles}
             />
             <TextInput
-              accessibilityLabel="Message Kiln"
-              placeholder="Message Kiln"
+              accessibilityLabel="Message Kilne"
+              placeholder="Message Kilne"
               placeholderTextColor={SUPERBOT_PALETTE.muted}
               multiline
               editable={!sending && Boolean(superbotThread)}
@@ -1499,7 +1499,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                sending ? "Sending message to Kiln" : "Send message to Kiln"
+                sending ? "Sending message to Kilne" : "Send message to Kilne"
               }
               accessibilityState={{ disabled: !canSend }}
               disabled={!canSend}
@@ -1528,7 +1528,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                talk.speakerMuted ? "Unmute Kiln speaker" : "Mute Kiln speaker"
+                talk.speakerMuted ? "Unmute Kilne speaker" : "Mute Kilne speaker"
               }
               accessibilityState={{ selected: talk.speakerMuted, disabled: !talkActive }}
               disabled={!talkActive}
@@ -1565,7 +1565,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="End Talk"
-                accessibilityHint="Ends Talk audio while keeping Kiln conversation open"
+                accessibilityHint="Ends Talk audio while keeping Kilne conversation open"
                 onPress={endMobileTalkAudio}
                 className="size-[58px] items-center justify-center rounded-full active:opacity-85"
                 style={{ backgroundColor: SUPERBOT_PALETTE.coralRose }}
@@ -1581,7 +1581,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Start Talk"
-                accessibilityHint="Starts Kiln Talk audio in this conversation"
+                accessibilityHint="Starts Kilne Talk audio in this conversation"
                 accessibilityState={{ disabled: onStartOrRetryTalk === null }}
                 disabled={onStartOrRetryTalk === null}
                 onPress={() => onStartOrRetryTalk?.()}

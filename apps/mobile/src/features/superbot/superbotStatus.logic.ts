@@ -88,7 +88,7 @@ export function executionHarnessStatus(input: {
             ? `${name} is disabled.`
             : provider.status === "error"
               ? `${name}: ${provider.message ?? "provider check failed"}`
-              : `Configured Kiln Harness: ${name}.`,
+              : `Configured Kilne Harness: ${name}.`,
         evidence: [
           `Provider check: ${provider.status} at ${provider.checkedAt}${checkFuture ? " (future-dated)" : checkStale ? " (stale)" : ""}`,
           `Sign-in: ${provider.auth.status}`,
@@ -137,7 +137,7 @@ export function executionHarnessStatus(input: {
       return {
         level: "unverified",
         summary:
-          "No turn is in progress. Kiln reports no provider connection between runs, so it cannot be verified now.",
+          "No turn is in progress. Kilne reports no provider connection between runs, so it cannot be verified now.",
         evidence: [],
       };
     const activeRunId = runtime?.activeRunId;

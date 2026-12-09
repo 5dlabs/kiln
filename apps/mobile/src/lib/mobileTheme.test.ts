@@ -225,30 +225,34 @@ describe("mobile themes", () => {
   });
 
   it("migrates one theme choice to both appearances and preserves independent choices", () => {
-    expect(resolveMobileThemeIds({ themeId: "grove" })).toEqual({
-      light: "grove",
-      dark: "grove",
+    expect(resolveMobileThemeIds({ themeId: "kilne-forge" })).toEqual({
+      light: "kilne-forge",
+      dark: "kilne-forge",
     });
     expect(
-      resolveMobileThemeIds({ themeId: "grove", lightThemeId: "iris", darkThemeId: "ocean" }),
-    ).toEqual({ light: "iris", dark: "ocean" });
-    expect(resolveMobileThemeIds({ themeId: "grove", lightThemeId: "missing" })).toEqual({
+      resolveMobileThemeIds({
+        themeId: "kilne-forge",
+        lightThemeId: "kilne-cinder",
+        darkThemeId: "kilne-obsidian",
+      }),
+    ).toEqual({ light: "kilne-cinder", dark: "kilne-obsidian" });
+    expect(resolveMobileThemeIds({ themeId: "kilne-forge", lightThemeId: "missing" })).toEqual({
       light: DEFAULT_MOBILE_THEME_ID,
-      dark: "grove",
+      dark: "kilne-forge",
     });
   });
 
   it("changes either theme without switching the active appearance", () => {
-    const themeIds = { light: "t3-chat", dark: "grove" } as const;
-    expect(createMobileThemeSelectionPatch(themeIds, "light", "dark", "ocean")).toEqual({
-      lightThemeId: "t3-chat",
-      darkThemeId: "ocean",
-      themeId: "t3-chat",
+    const themeIds = { light: "kilne-ember", dark: "kilne-forge" } as const;
+    expect(createMobileThemeSelectionPatch(themeIds, "light", "dark", "kilne-obsidian")).toEqual({
+      lightThemeId: "kilne-ember",
+      darkThemeId: "kilne-obsidian",
+      themeId: "kilne-ember",
     });
-    expect(createMobileThemeSelectionPatch(themeIds, "light", "light", "iris")).toEqual({
-      lightThemeId: "iris",
-      darkThemeId: "grove",
-      themeId: "iris",
+    expect(createMobileThemeSelectionPatch(themeIds, "light", "light", "kilne-cinder")).toEqual({
+      lightThemeId: "kilne-cinder",
+      darkThemeId: "kilne-forge",
+      themeId: "kilne-cinder",
     });
   });
 

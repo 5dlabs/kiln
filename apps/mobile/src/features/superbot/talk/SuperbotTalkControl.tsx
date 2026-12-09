@@ -67,7 +67,7 @@ export function SuperbotTalkControl(props: {
       footer={
         props.block ??
         props.footer ??
-        "Two-way voice with Kiln's dedicated conversation over hosted LiveKit."
+        "Two-way voice with Kilne's dedicated conversation over hosted LiveKit."
       }
     >
       <View className="flex-row items-center justify-between gap-3 px-4 py-3">
