@@ -241,9 +241,7 @@ const makeControlledMultiThreadAdapter = (cwd: string) =>
           return stashed.splice(existingIdx, 1)[0]!;
         }
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
-          const next = yield* Queue.take(startedQueue).pipe(
-            Effect.timeoutOption("5 seconds"),
-          );
+          const next = yield* Queue.take(startedQueue).pipe(Effect.timeoutOption("5 seconds"));
           if (Option.isNone(next)) {
             return yield* Effect.die(`Timed out waiting for turn on ${threadId}`);
           }
@@ -266,7 +264,9 @@ const awaitThreadProjection = (
   orchestrator: Orchestrator.OrchestratorV2["Service"],
   threadId: ThreadId,
   predicate: (
-    projection: Effect.Success<ReturnType<Orchestrator.OrchestratorV2["Service"]["getThreadProjection"]>>,
+    projection: Effect.Success<
+      ReturnType<Orchestrator.OrchestratorV2["Service"]["getThreadProjection"]>
+    >,
   ) => boolean,
   label: string,
 ) =>
@@ -434,11 +434,15 @@ describe("SuperbotTaskRouting shared server entry-point integration", () => {
           };
           const projectStoreLayer = Layer.succeed(ProjectStore.ProjectStoreV2, {
             getShell: (id: ProjectId) =>
-              Effect.succeed(id === projectId ? Option.some(projectRecord as never) : Option.none()),
+              Effect.succeed(
+                id === projectId ? Option.some(projectRecord as never) : Option.none(),
+              ),
           } as unknown as ProjectStore.ProjectStoreV2["Service"]);
           const projectServiceLayer = Layer.mock(ProjectService.ProjectService)({
             getById: (id: ProjectId) =>
-              Effect.succeed(id === projectId ? Option.some(projectRecord as never) : Option.none()),
+              Effect.succeed(
+                id === projectId ? Option.some(projectRecord as never) : Option.none(),
+              ),
           });
           const adaptersLayer = ProviderAdapterRegistry.layerFromAdapters([controlled.adapter]);
           const receiptsLayer = CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer));
@@ -478,9 +482,7 @@ describe("SuperbotTaskRouting shared server entry-point integration", () => {
               namedProjectsRoot: cwd,
               folderForThread: () => Effect.succeedNone,
             }),
-            NodeServices.layer,
-            NodeCrypto.layer,
-          );
+          ).pipe(Layer.provideMerge(NodeServices.layer), Layer.provideMerge(NodeCrypto.layer));
           const threadManagementLayer = ThreadManagementService.layer.pipe(
             Layer.provideMerge(baseLayer),
           );
@@ -614,7 +616,10 @@ describe("SuperbotTaskRouting shared server entry-point integration", () => {
             const superDesktopTurn = yield* controlled.takeStartedFor(superThreadId);
             assert.include(superDesktopTurn.text, "Do NOT call `voice_say`");
             assert.include(superDesktopTurn.text, "Gemini Live");
-            assert.include(superDesktopTurn.text, "do not ask merely to disambiguate a task target");
+            assert.include(
+              superDesktopTurn.text,
+              "do not ask merely to disambiguate a task target",
+            );
             yield* superDesktopTurn.completeWith("I started the Deploy API health check task.");
 
             // Confirm legacy voice_say refuses superbotThreadId (no permissions widening, no ElevenLabs fallback).
@@ -678,7 +683,9 @@ describe("SuperbotTaskRouting shared server entry-point integration", () => {
             // Wait for Task B completion AND its SuperbotDelegationRelay return while Task A is STILL running!
             const superWakeB = yield* controlled.takeStartedFor(superThreadId);
             assert.include(superWakeB.text, "Release changelog audited: 4 entries verified.");
-            yield* superWakeB.completeWith("Release changelog audit is done with 4 entries verified.");
+            yield* superWakeB.completeWith(
+              "Release changelog audit is done with 4 entries verified.",
+            );
 
             const taskAWhileBFinished = yield* orchestrator.getThreadProjection(taskAId);
             assert.equal(taskAWhileBFinished.runs[0]?.status, "running");
@@ -783,9 +790,9 @@ describe("SuperbotTaskRouting shared server entry-point integration", () => {
             );
 
             // 6. Guardrail negatives: ambient chatter, missing scope, forbidden explicit targets, pending approvals!
-            const threadCountBeforeNegatives = (
-              yield* (yield* ThreadManagementService.ThreadManagementService).getShellSnapshot()
-            ).threads.length;
+            const threadCountBeforeNegatives =
+              (yield* (yield* ThreadManagementService.ThreadManagementService).getShellSnapshot())
+                .threads.length;
 
             const ambient = yield* executeSuperbotTaskRoute({
               superbotThreadId: superThreadId,
@@ -866,14 +873,19 @@ describe("SuperbotTaskRouting shared server entry-point integration", () => {
             const approvalTurn = yield* controlled.takeStartedFor(approvalTaskId);
             yield* approvalTurn.completeWith("Waiting on human approval.");
             const superWakeApproval = yield* controlled.takeStartedFor(superThreadId);
-            yield* superWakeApproval.completeWith("Production deploy is still waiting on approval.");
-            const pendingAfter = yield* projections.getRuntimeRequest(approvalTaskId, approvalReqId);
+            yield* superWakeApproval.completeWith(
+              "Production deploy is still waiting on approval.",
+            );
+            const pendingAfter = yield* projections.getRuntimeRequest(
+              approvalTaskId,
+              approvalReqId,
+            );
             assert.equal(pendingAfter?.status, "pending");
 
             // Zero new threads were created by ambient/missing-scope/forbidden-explicit negatives!
-            const threadCountAfterNegatives = (
-              yield* (yield* ThreadManagementService.ThreadManagementService).getShellSnapshot()
-            ).threads.length;
+            const threadCountAfterNegatives =
+              (yield* (yield* ThreadManagementService.ThreadManagementService).getShellSnapshot())
+                .threads.length;
             assert.equal(threadCountAfterNegatives, threadCountBeforeNegatives);
 
             // 7. Release slow Task A -> queued follow-ups auto-dispatch in strict FIFO order!

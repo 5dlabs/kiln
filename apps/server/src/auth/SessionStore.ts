@@ -941,10 +941,7 @@ const make = Effect.gen(function* () {
         actualEnvironmentId: claims.env,
       });
     }
-    if (
-      claims.aud === "voice-named-talk" &&
-      (!claims.jti || !claims.env || !claims.jkt)
-    ) {
+    if (claims.aud === "voice-named-talk" && (!claims.jti || !claims.env || !claims.jkt)) {
       return yield* new InvalidWebSocketTokenPayloadError({
         cause: "voice-named-talk ticket requires jti, env, and jkt claims.",
       });

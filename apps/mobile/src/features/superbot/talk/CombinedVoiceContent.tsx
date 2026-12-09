@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import type { SuperbotConversationEntry } from "@t3tools/shared/superbotConversationProjection";
 import * as Option from "effect/Option";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -87,59 +87,70 @@ export function CombinedVoiceContent(props: {
     return map;
   }, [watchable]);
 
-  const retainedByScopeRef = useRef<{
+  const [retainedByScope, setRetainedByScope] = useState<{
     scopeKey: string | null;
     entries: ReadonlyArray<SuperbotConversationEntry>;
   }>({ scopeKey: null, entries: [] });
 
+  const scopeKey = `${target.environmentId}:${target.threadId}`;
+  const priorEntries = retainedByScope.scopeKey === scopeKey ? retainedByScope.entries : undefined;
+
   // Uses the exact same clean three-speaker projection as New Chat one-tap and desktop 5ae4666:
   // unabridged You, Superbot's actual reply, and the named work thread's actual reply.
-  const entries = useMemo(() => {
-    const scopeKey = `${target.environmentId}:${target.threadId}`;
-    const priorEntries =
-      retainedByScopeRef.current.scopeKey === scopeKey
-        ? retainedByScopeRef.current.entries
-        : undefined;
-    const next = projectMobileSuperbotConversation({
-      superbotThread:
-        canRead && conversationData
-          ? {
-              environmentId: target.environmentId,
-              threadId: target.threadId,
-              label: "Kilne",
-              messages: conversationData.messages,
-              visibleTurnItems: conversationData.visibleTurnItems,
-            }
-          : null,
-      taskThreads:
-        canRead && watched && taskData
-          ? [
-              {
-                environmentId: watched.environmentId,
-                threadId: watched.id,
-                label: watched.title.trim() || "Work thread",
-                messages: taskData.messages,
-                visibleTurnItems: taskData.visibleTurnItems,
-              },
-            ]
-          : undefined,
+  const projection = useMemo(
+    () =>
+      projectMobileSuperbotConversation({
+        superbotThread:
+          canRead && conversationData
+            ? {
+                environmentId: target.environmentId,
+                threadId: target.threadId,
+                label: "Kilne",
+                messages: conversationData.messages,
+                visibleTurnItems: conversationData.visibleTurnItems,
+              }
+            : null,
+        taskThreads:
+          canRead && watched && taskData
+            ? [
+                {
+                  environmentId: watched.environmentId,
+                  threadId: watched.id,
+                  label: watched.title.trim() || "Work thread",
+                  messages: taskData.messages,
+                  visibleTurnItems: taskData.visibleTurnItems,
+                },
+              ]
+            : undefined,
+        knownThreadTitlesById,
+        priorEntries,
+        maxEntries: MOBILE_SUPERBOT_CONVERSATION_MAX_ENTRIES,
+      }),
+    [
+      canRead,
+      conversationData,
       knownThreadTitlesById,
       priorEntries,
-      maxEntries: MOBILE_SUPERBOT_CONVERSATION_MAX_ENTRIES,
-    });
-    if (conversationData !== null) {
-      retainedByScopeRef.current = { scopeKey, entries: next.durableEntries };
-    }
-    return next.entries;
-  }, [
-    canRead,
-    conversationData,
-    knownThreadTitlesById,
-    target.environmentId,
-    target.threadId,
-    taskData,
-    watched,
-  ]);
+      target.environmentId,
+      target.threadId,
+      taskData,
+      watched,
+    ],
+  );
+  if (
+    conversationData !== null &&
+    (retainedByScope.scopeKey !== scopeKey ||
+      retainedByScope.entries.length !== projection.durableEntries.length ||
+      retainedByScope.entries.some(
+        (entry, index) =>
+          entry.id !== projection.durableEntries[index]?.id ||
+          entry.text !== projection.durableEntries[index]?.text ||
+          entry.speakerLabel !== projection.durableEntries[index]?.speakerLabel,
+      ))
+  ) {
+    setRetainedByScope({ scopeKey, entries: projection.durableEntries });
+  }
+  const entries = projection.entries;
 
   // Selected-thread raw reports, tool logs, and actions live only behind collapsed Thread updates.
   const threadUpdatesFeed = useMemo(

@@ -196,10 +196,9 @@ export function OpenClawDecisionSection({
     } catch (error) {
       if (requestEpochRef.current !== epoch) return;
       setReadError(safeFailureMessage(error, "read"));
-    } finally {
-      if (requestEpochRef.current === epoch) {
-        setBusyMode(null);
-      }
+    }
+    if (requestEpochRef.current === epoch) {
+      setBusyMode(null);
     }
   }
 
@@ -232,10 +231,9 @@ export function OpenClawDecisionSection({
     } catch (error) {
       if (requestEpochRef.current !== epoch) return;
       setSaveError(safeFailureMessage(error, "write"));
-    } finally {
-      if (requestEpochRef.current === epoch) {
-        setBusyMode(null);
-      }
+    }
+    if (requestEpochRef.current === epoch) {
+      setBusyMode(null);
     }
   }
 

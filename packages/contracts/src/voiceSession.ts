@@ -107,7 +107,7 @@ export const GEMINI_LIVE_VOICES = [
   { name: "Sulafat", style: "Warm" },
 ] as const;
 
-export const GEMINI_LIVE_VOICE_NAMES = [
+const GEMINI_LIVE_VOICE_NAMES = [
   "Puck",
   "Zephyr",
   "Charon",

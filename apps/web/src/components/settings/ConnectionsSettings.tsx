@@ -2,7 +2,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -679,8 +679,17 @@ function ConnectionsSettingsContent({
     setIsRevokingOtherDesktopClients(false);
   };
 
-  const refreshNamedTalkDevices = useCallback(async () => {
-    if (!showsAccess || !canWriteAccess || !isPrimaryAccess || accessEnvironmentId === null) {
+  const canLoadNamedTalkDevices =
+    showsAccess && canWriteAccess && isPrimaryAccess && accessEnvironmentId !== null;
+  const effectiveNamedTalkOwnerAuthorized = canLoadNamedTalkDevices
+    ? namedTalkOwnerAuthorized
+    : false;
+  const effectiveNamedTalkDevicesBySessionId = canLoadNamedTalkDevices
+    ? namedTalkDevicesBySessionId
+    : new Map();
+
+  const refreshNamedTalkDevices = async () => {
+    if (!canLoadNamedTalkDevices) {
       setNamedTalkOwnerAuthorized(false);
       setNamedTalkDevicesBySessionId(new Map());
       return;
@@ -696,12 +705,31 @@ function ConnectionsSettingsContent({
       setNamedTalkOwnerAuthorized(false);
       setNamedTalkDevicesBySessionId(new Map());
     }
-  }, [accessEnvironmentId, canWriteAccess, isPrimaryAccess, listNamedTalkDevices, showsAccess]);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads local-owner Named Talk paired device statuses when Access settings are visible
   useEffect(() => {
-    void refreshNamedTalkDevices();
-  }, [refreshNamedTalkDevices, desktopClientSessions.length]);
+    if (!canLoadNamedTalkDevices) return;
+    let cancelled = false;
+    void listNamedTalkDevices({ environmentId: accessEnvironmentId, input: null }).then(
+      (result) => {
+        if (cancelled) return;
+        if (result._tag === "Success") {
+          setNamedTalkOwnerAuthorized(result.value.ownerAuthorized);
+          setActiveTemporaryTalkRoute(result.value.temporaryTalkRoute);
+          setNamedTalkDevicesBySessionId(
+            new Map(result.value.devices.map((device) => [device.sessionId, device])),
+          );
+        } else if (!isAtomCommandInterrupted(result)) {
+          setNamedTalkOwnerAuthorized(false);
+          setNamedTalkDevicesBySessionId(new Map());
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [accessEnvironmentId, canLoadNamedTalkDevices, listNamedTalkDevices]);
 
   const handleApproveNamedTalkDevice = async (
     sessionId: ServerClientSessionRecord["sessionId"],
@@ -1177,7 +1205,7 @@ function ConnectionsSettingsContent({
       onRevokePairingLink={handleRevokeDesktopPairingLink}
       onRevokeClientSession={handleRevokeDesktopClientSession}
       canRevoke={canWriteAccess}
-      namedTalkDevicesBySessionId={namedTalkDevicesBySessionId}
+      namedTalkDevicesBySessionId={effectiveNamedTalkDevicesBySessionId}
       updatingNamedTalkSessionId={updatingNamedTalkSessionId}
       onApproveNamedTalkDevice={(sessionId, enrollmentId) =>
         void handleApproveNamedTalkDevice(sessionId, enrollmentId)
@@ -1392,7 +1420,7 @@ function ConnectionsSettingsContent({
             ) : null}
           </SettingsSection>
 
-          {namedTalkOwnerAuthorized && activeTemporaryTalkRoute ? (
+          {effectiveNamedTalkOwnerAuthorized && activeTemporaryTalkRoute ? (
             <TemporaryTalkRouteRow
               key={activeTemporaryTalkRoute.id}
               route={activeTemporaryTalkRoute}
@@ -1437,7 +1465,7 @@ function ConnectionsSettingsContent({
                   <AuthorizedClientsHeaderAction
                     environmentId={accessEnvironmentId}
                     delegatableScopes={currentSessionScopes ?? []}
-                    canOptInNamedTalk={namedTalkOwnerAuthorized}
+                    canOptInNamedTalk={effectiveNamedTalkOwnerAuthorized}
                     onPairingLinkCreated={handlePairingLinkCreated}
                     clientSessions={
                       canReadAccess &&

@@ -9,7 +9,11 @@ export class ProviderPromptWatchdog {
       }
     | undefined;
 
-  constructor(readonly silenceMs: number) {}
+  readonly silenceMs: number;
+
+  constructor(silenceMs: number) {
+    this.silenceMs = silenceMs;
+  }
 
   accept(turnId: string, now: number) {
     if (this.#prompt?.turnId === turnId) return;

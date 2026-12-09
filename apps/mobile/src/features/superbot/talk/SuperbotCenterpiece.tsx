@@ -132,26 +132,28 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
   useEffect(() => {
     cancelAnimation(pulse);
     if (reducedMotion || phase === "stopped" || phase === "error") {
-      pulse.value = withTiming(1, { duration: 160, reduceMotion: ReduceMotion.System });
+      pulse.set(withTiming(1, { duration: 160, reduceMotion: ReduceMotion.System }));
       return;
     }
     const targetScale = phase === "speaking" ? 1.055 : phase === "connecting" ? 1.025 : 1.028;
     const duration = phase === "speaking" ? 680 : 1450;
-    pulse.value = withRepeat(
-      withSequence(
-        withTiming(targetScale, {
-          duration,
-          easing: Easing.inOut(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        }),
-        withTiming(0.985, {
-          duration,
-          easing: Easing.inOut(Easing.cubic),
-          reduceMotion: ReduceMotion.System,
-        }),
+    pulse.set(
+      withRepeat(
+        withSequence(
+          withTiming(targetScale, {
+            duration,
+            easing: Easing.inOut(Easing.cubic),
+            reduceMotion: ReduceMotion.System,
+          }),
+          withTiming(0.985, {
+            duration,
+            easing: Easing.inOut(Easing.cubic),
+            reduceMotion: ReduceMotion.System,
+          }),
+        ),
+        -1,
+        false,
       ),
-      -1,
-      false,
     );
     return () => cancelAnimation(pulse);
   }, [phase, pulse, reducedMotion]);
@@ -159,12 +161,13 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- softly fades the appearance overlay after idle while keeping it accessible and interactive
   useEffect(() => {
     if (menuOpen || reducedMotion) {
-      setGearDimmed(false);
       return;
     }
     const timer = setTimeout(() => setGearDimmed(true), GEAR_FADE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [menuOpen, reducedMotion, appearance]);
+  }, [menuOpen, reducedMotion]);
+
+  const effectiveGearDimmed = gearDimmed && !menuOpen && !reducedMotion;
 
   const animatedGraphicStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pulse.value }],
@@ -177,9 +180,7 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={
-          canInterrupt
-            ? `Kilne ${appearance}. Speaking. Tap to interrupt`
-            : `Kilne ${appearance}`
+          canInterrupt ? `Kilne ${appearance}. Speaking. Tap to interrupt` : `Kilne ${appearance}`
         }
         accessibilityHint={canInterrupt ? "Stops Kilne's current spoken reply" : undefined}
         onPress={() => {
@@ -226,7 +227,7 @@ export function SuperbotCenterpiece(props: SuperbotCenterpieceProps) {
             backgroundColor: SUPERBOT_PALETTE.surfaceElevated,
             borderWidth: 1,
             borderColor: SUPERBOT_PALETTE.border,
-            opacity: gearDimmed && !menuOpen ? GEAR_IDLE_OPACITY : 1,
+            opacity: effectiveGearDimmed ? GEAR_IDLE_OPACITY : 1,
           }}
         >
           <SymbolView

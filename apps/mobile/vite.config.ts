@@ -44,14 +44,17 @@ const reactTests = [
   "src/features/home/home-list-options.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
   "src/features/layout/workspace/useSearchScrollRestoration.test.tsx",
+  "src/features/connection/ConnectionDeviceProofDetails.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
   "src/features/keyboard/keyboardControllerState.test.tsx",
   "src/features/superbot/SuperbotModelSelector.test.tsx",
   "src/features/superbot/SuperbotReadOnlyTaskPane.test.tsx",
   "src/features/superbot/SuperbotTaskPickerSection.test.tsx",
+  "src/features/superbot/talk/SuperbotFullScreenExperience.test.tsx",
   "src/features/superbot/talk/SuperbotTalkControl.test.tsx",
   "src/features/threads/ThreadComposer.superbotOneTap.test.tsx",
+  "src/features/threads/ThreadComposer.transcriptParity.test.tsx",
 ];
 
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;

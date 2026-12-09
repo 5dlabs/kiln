@@ -18,8 +18,7 @@ export const tweets = [
     handle: "dhh",
     content:
       "Omarchy is going to ship with an installer for Kilne because it's a cool project that a lot of people enjoy. Squashing beefs in the process is just bonus.",
-    excerpt:
-      "Omarchy is going to ship with an installer for Kilne because it's a cool project...",
+    excerpt: "Omarchy is going to ship with an installer for Kilne because it's a cool project...",
     link: "https://x.com/dhh/status/2090332565966123041",
   },
   {

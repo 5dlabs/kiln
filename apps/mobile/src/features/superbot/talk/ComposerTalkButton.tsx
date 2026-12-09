@@ -412,10 +412,7 @@ export function ComposerTalkButton(props: {
       superbotThread === null ||
       superbotModelSelection === null
     ) {
-      Dialog.alert(
-        "Talk unavailable",
-        block ?? "The dedicated Kilne conversation is unavailable.",
-      );
+      Dialog.alert("Talk unavailable", block ?? "The dedicated Kilne conversation is unavailable.");
       return;
     }
     startMobileTalk({

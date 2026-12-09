@@ -80,12 +80,12 @@ export function VoiceAgentSession({
     const trimmed = draft.trim();
     if (!trimmed || !onSendText || submitting || textInputDisabled) return;
     setSubmitting(true);
-    try {
+    await (async () => {
       await onSendText(trimmed);
       setDraft("");
-    } finally {
+    })().finally(() => {
       setSubmitting(false);
-    }
+    });
   };
 
   const hasTranscriptItems = (transcriptItems?.length ?? 0) > 0;

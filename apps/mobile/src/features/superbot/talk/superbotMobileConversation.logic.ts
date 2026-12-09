@@ -383,18 +383,9 @@ function projectExplicitAttribution(input: {
 }
 
 /**
- * iPhone-first three-speaker Superbot conversation projection (`You`, `Superbot`, and actual
- * named work thread when it speaks).
- *
- * - Preserves actual human text verbatim (never strips inline code or censors paths).
- * - Preserves plain-language Superbot replies (including router turns that delegated via tools).
- * - Withholds raw Markdown reports, private `file:///` links, local filesystem paths, raw
- *   execution dumps, and server audit identifiers from non-human turns without fabricating turns.
- * - Requires genuine provenance for work-thread speech (explicit `superbotConversation` or
- *   explicit Superbot `senderThreadId`/`linkedSender` with matching non-empty `runId`, never
- *   generic MCP inference or runless fallback).
- * - Re-validates retained `priorEntries` so earlier cached bad entries are filtered out while
- *   valid earlier work-thread entries retain their immutable original thread labels across switches.
+ * Projects the three-speaker mobile conversation (`You`, `Superbot`, named work threads): keeps
+ * human text verbatim, filters raw tool/markdown/path dumps from non-human turns, requires explicit
+ * provenance with a matching `runId` for work-thread speech, and re-validates `priorEntries`.
  */
 export function projectMobileSuperbotConversation(
   input: ProjectMobileSuperbotConversationInput,

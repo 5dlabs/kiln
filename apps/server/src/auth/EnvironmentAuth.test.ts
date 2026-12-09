@@ -929,7 +929,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const ttlMs =
             namedTalkTicket.expiresAt.epochMilliseconds - nowBeforeMint.epochMilliseconds;
           expect(ttlMs).toBeGreaterThan(0);
-          expect(ttlMs).toBeLessThanOrEqual(Duration.toMillis(EnvironmentAuth.NAMED_TALK_TICKET_TTL));
+          expect(ttlMs).toBeLessThanOrEqual(
+            Duration.toMillis(EnvironmentAuth.NAMED_TALK_TICKET_TTL),
+          );
 
           const rawTicket = Redacted.value(namedTalkTicket.ticket);
           const makeUpgradeRequest = (
@@ -957,7 +959,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
 
           // Generic media, rpc, and legacy tickets cannot authenticate voice-named-talk upgrades.
-          const mediaTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, { use: "media" });
+          const mediaTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, {
+            use: "media",
+          });
           const rpcTicket = yield* serverAuth.issueWebSocketTicket(ownerSession, { use: "rpc" });
           const legacyTicket = yield* serverAuth.issueWebSocketTicket(ownerSession);
           for (const wrongTicket of [mediaTicket, rpcTicket, legacyTicket]) {
@@ -1105,7 +1109,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           );
           expect(revokedErr._tag).toBe("ServerAuthInvalidCredentialError");
         }).pipe(
-          Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
         ),
     );
   },

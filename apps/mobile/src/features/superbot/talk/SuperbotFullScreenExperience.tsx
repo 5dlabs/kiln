@@ -11,7 +11,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { SuperbotConversationEntry } from "@t3tools/shared/superbotConversationProjection";
 import { buildSuperbotTurnPayload } from "@t3tools/shared/superbotTaskPicker";
 import * as Option from "effect/Option";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -343,57 +343,70 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
 
   // Retain durable conversation entries across work-thread switches so earlier work-thread
   // replies keep their exact original thread labels while re-validating every retained entry.
-  const retainedByScopeRef = useRef<{
+  const [retainedByScope, setRetainedByScope] = useState<{
     scopeKey: string | null;
     entries: ReadonlyArray<SuperbotConversationEntry>;
   }>({ scopeKey: null, entries: [] });
 
-  const conversationProjection = useMemo(() => {
-    const scopeKey = superbotThread ? `${superbotThread.environmentId}:${superbotThread.id}` : null;
-    const priorEntries =
-      scopeKey !== null && retainedByScopeRef.current.scopeKey === scopeKey
-        ? retainedByScopeRef.current.entries
-        : undefined;
+  const scopeKey = superbotThread ? `${superbotThread.environmentId}:${superbotThread.id}` : null;
+  const priorEntries =
+    scopeKey !== null && retainedByScope.scopeKey === scopeKey
+      ? retainedByScope.entries
+      : undefined;
 
-    const next = projectMobileSuperbotConversation({
-      superbotThread:
-        canRead && superbotThread && superbotProjectionData
-          ? {
-              environmentId: superbotThread.environmentId,
-              threadId: superbotThread.id,
-              label: "Kilne",
-              messages: superbotProjectionData.messages,
-              visibleTurnItems: superbotProjectionData.visibleTurnItems,
-            }
-          : null,
-      taskThreads:
-        canRead && watchedThread && watchedProjectionData
-          ? [
-              {
-                environmentId: watchedThread.environmentId,
-                threadId: watchedThread.id,
-                label: watchedThread.title.trim() || "Work thread",
-                messages: watchedProjectionData.messages,
-                visibleTurnItems: watchedProjectionData.visibleTurnItems,
-              },
-            ]
-          : undefined,
+  const conversationProjection = useMemo(
+    () =>
+      projectMobileSuperbotConversation({
+        superbotThread:
+          canRead && superbotThread && superbotProjectionData
+            ? {
+                environmentId: superbotThread.environmentId,
+                threadId: superbotThread.id,
+                label: "Kilne",
+                messages: superbotProjectionData.messages,
+                visibleTurnItems: superbotProjectionData.visibleTurnItems,
+              }
+            : null,
+        taskThreads:
+          canRead && watchedThread && watchedProjectionData
+            ? [
+                {
+                  environmentId: watchedThread.environmentId,
+                  threadId: watchedThread.id,
+                  label: watchedThread.title.trim() || "Work thread",
+                  messages: watchedProjectionData.messages,
+                  visibleTurnItems: watchedProjectionData.visibleTurnItems,
+                },
+              ]
+            : undefined,
+        knownThreadTitlesById,
+        priorEntries,
+        maxEntries: MOBILE_SUPERBOT_CONVERSATION_MAX_ENTRIES,
+      }),
+    [
+      canRead,
       knownThreadTitlesById,
       priorEntries,
-      maxEntries: MOBILE_SUPERBOT_CONVERSATION_MAX_ENTRIES,
-    });
-    if (scopeKey !== null && superbotProjectionData !== null) {
-      retainedByScopeRef.current = { scopeKey, entries: next.durableEntries };
-    }
-    return next;
-  }, [
-    canRead,
-    knownThreadTitlesById,
-    superbotProjectionData,
-    superbotThread,
-    watchedProjectionData,
-    watchedThread,
-  ]);
+      superbotProjectionData,
+      superbotThread,
+      watchedProjectionData,
+      watchedThread,
+    ],
+  );
+  if (
+    scopeKey !== null &&
+    superbotProjectionData !== null &&
+    (retainedByScope.scopeKey !== scopeKey ||
+      retainedByScope.entries.length !== conversationProjection.durableEntries.length ||
+      retainedByScope.entries.some(
+        (entry, index) =>
+          entry.id !== conversationProjection.durableEntries[index]?.id ||
+          entry.text !== conversationProjection.durableEntries[index]?.text ||
+          entry.speakerLabel !== conversationProjection.durableEntries[index]?.speakerLabel,
+      ))
+  ) {
+    setRetainedByScope({ scopeKey, entries: conversationProjection.durableEntries });
+  }
 
   // Selected-thread tile feed (real turn items only, with independent feed-only pause buffer).
   const liveFeed = useMemo(
@@ -407,16 +420,14 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
     [nowMs, watchedProjectionData, watchedThread],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets tile-feed pause snapshot cleanly when the user switches work threads
-  useEffect(() => {
-    if (pauseState.paused && pauseState.threadKey !== effectiveWatchedKey) {
-      setPauseState(UNPAUSED_THREAD_FEED);
-    }
-  }, [effectiveWatchedKey, pauseState.paused, pauseState.threadKey]);
+  const effectivePauseState =
+    pauseState.paused && pauseState.threadKey === effectiveWatchedKey
+      ? pauseState
+      : UNPAUSED_THREAD_FEED;
 
   const displayedFeed = useMemo(
-    () => resolveDisplayedThreadFeed({ live: liveFeed, pauseState }),
-    [liveFeed, pauseState],
+    () => resolveDisplayedThreadFeed({ live: liveFeed, pauseState: effectivePauseState }),
+    [effectivePauseState, liveFeed],
   );
 
   // Superbot execution harness & model selection (updates future turns live, never restarts Talk).
@@ -473,42 +484,41 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
     const submittedAttachments = superbotDraft.attachments;
     setSending(true);
     setSendError(null);
+    const validWatched =
+      watchedThread &&
+      watchedThread.environmentId === superbotThread.environmentId &&
+      watchedThread.id !== superbotThread.id
+        ? watchedThread
+        : null;
+    const { text, context } = buildSuperbotTurnPayload({
+      text: submittedText.trim(),
+      selection: validWatched
+        ? {
+            kind: "selected",
+            option: {
+              environmentId: validWatched.environmentId,
+              threadId: validWatched.id,
+              projectId: validWatched.projectId,
+              projectName: projectScope.activeProjectName,
+              title: validWatched.title,
+              updatedAt: validWatched.updatedAt,
+              progress: { status: "idle", label: "Idle", tone: "idle" },
+            },
+          }
+        : { kind: "none" },
+    });
+    const queuedMessage = superbotQueuedMessage({
+      thread: superbotThread,
+      text,
+      attachments: submittedAttachments,
+      ...(context ? { context } : {}),
+      ...(activeModelSelection ? { modelSelection: activeModelSelection } : {}),
+      messageId: uuidv4(),
+      commandId: uuidv4(),
+      createdAt: new Date().toISOString(),
+    });
     try {
-      const validWatched =
-        watchedThread &&
-        watchedThread.environmentId === superbotThread.environmentId &&
-        watchedThread.id !== superbotThread.id
-          ? watchedThread
-          : null;
-      const { text, context } = buildSuperbotTurnPayload({
-        text: submittedText.trim(),
-        selection: validWatched
-          ? {
-              kind: "selected",
-              option: {
-                environmentId: validWatched.environmentId,
-                threadId: validWatched.id,
-                projectId: validWatched.projectId,
-                projectName: projectScope.activeProjectName,
-                title: validWatched.title,
-                updatedAt: validWatched.updatedAt,
-                progress: { status: "idle", label: "Idle", tone: "idle" },
-              },
-            }
-          : { kind: "none" },
-      });
-      await enqueueThreadOutboxMessage(
-        superbotQueuedMessage({
-          thread: superbotThread,
-          text,
-          attachments: submittedAttachments,
-          ...(context ? { context } : {}),
-          ...(activeModelSelection ? { modelSelection: activeModelSelection } : {}),
-          messageId: uuidv4(),
-          commandId: uuidv4(),
-          createdAt: new Date().toISOString(),
-        }),
-      );
+      await enqueueThreadOutboxMessage(queuedMessage);
       clearComposerDraft(superbotDraftKey);
     } catch (error) {
       setSendError(
@@ -516,9 +526,8 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
           ? error.message
           : "Could not send message to Kilne. Your draft is kept.",
       );
-    } finally {
-      setSending(false);
     }
+    setSending(false);
   };
 
   // Optional Talk audio state & controls.
@@ -1498,9 +1507,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
             />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                sending ? "Sending message to Kilne" : "Send message to Kilne"
-              }
+              accessibilityLabel={sending ? "Sending message to Kilne" : "Send message to Kilne"}
               accessibilityState={{ disabled: !canSend }}
               disabled={!canSend}
               onPress={() => void handleSend()}
@@ -1527,9 +1534,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
           <View className="items-center gap-1">
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                talk.speakerMuted ? "Unmute Kilne speaker" : "Mute Kilne speaker"
-              }
+              accessibilityLabel={talk.speakerMuted ? "Unmute Kilne speaker" : "Mute Kilne speaker"}
               accessibilityState={{ selected: talk.speakerMuted, disabled: !talkActive }}
               disabled={!talkActive}
               onPress={() => setMobileTalkSpeakerMuted(!talk.speakerMuted)}

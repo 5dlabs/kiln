@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { RegistryContext } from "@effect/atom-react";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -108,7 +107,15 @@ vi.mock("react-native-reanimated", () => ({
   cancelAnimation: () => undefined,
   useAnimatedStyle: () => ({}),
   useReducedMotion: () => reducedMotion.value,
-  useSharedValue: <T,>(value: T) => ({ value }),
+  useSharedValue: <T,>(value: T) => {
+    const shared = {
+      value,
+      set(next: T) {
+        shared.value = next;
+      },
+    };
+    return shared;
+  },
   withRepeat: <T,>(value: T) => value,
   withSequence: <T,>(value: T) => value,
   withTiming: <T,>(value: T) => value,

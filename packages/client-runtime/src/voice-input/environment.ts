@@ -326,17 +326,9 @@ export const enrollEnvironmentNamedTalkDevice = Effect.fn(
 });
 
 /**
- * Resolves the WebSocket URL for Named Talk:
- * - For off-LAN / remote connections (Cloud Connect `DPoP` or paired `Bearer` over HTTPS):
- *   fails closed on non-HTTPS URLs, mints a dedicated short-lived, single-use, proof-bound
- *   `voice-named-talk` ticket with a live device DPoP proof, and attaches a `GET` upgrade DPoP
- *   proof bound to the ticket and socket URL (`wss:` only).
- * - If a paired `Bearer` device has not bound its device key yet (`named_talk_ticket_not_allowed`)
- *   or rotated its device key (`dpopFailureReason === "key_mismatch"`), dynamically attempts
- *   verified device-key enrollment on connect: if pre-approved during pairing, enrollment finishes
- *   immediately and retries ticket minting; otherwise fails with `NamedTalkOwnerApprovalRequiredError`
- *   carrying the short verification code for the Mac owner.
- * - For local loopback desktop connections: preserves the existing `media` ticket path.
+ * Resolves the Named Talk WebSocket URL: HTTPS/WSS remote connections mint a proof-bound
+ * `voice-named-talk` ticket with DPoP (enrolling or requesting owner approval on missing/rotated
+ * device keys), while loopback desktop connections use the existing `media` ticket path.
  */
 export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
   "clientRuntime.voiceInput.getEnvironmentNamedTalkSocketUrl",

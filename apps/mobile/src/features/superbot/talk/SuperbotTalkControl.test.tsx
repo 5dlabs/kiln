@@ -73,7 +73,15 @@ vi.mock("react-native-reanimated", () => ({
   cancelAnimation: () => undefined,
   useAnimatedStyle: () => ({}),
   useReducedMotion: () => false,
-  useSharedValue: <T,>(value: T) => ({ value }),
+  useSharedValue: <T,>(value: T) => {
+    const shared = {
+      value,
+      set(next: T) {
+        shared.value = next;
+      },
+    };
+    return shared;
+  },
   withRepeat: <T,>(value: T) => value,
   withSequence: <T,>(value: T) => value,
   withTiming: <T,>(value: T) => value,

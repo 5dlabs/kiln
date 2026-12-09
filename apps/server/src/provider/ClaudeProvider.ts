@@ -741,27 +741,29 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 
   if (!capabilities) {
-    return buildServerProvider({
-      presentation: CLAUDE_PRESENTATION,
-      enabled: claudeSettings.enabled,
-      checkedAt,
-      models,
-      updateRequiredModels,
-      slashCommands: dedupedSlashCommands,
-      skills,
+    return {
+      ...buildServerProvider({
+        presentation: CLAUDE_PRESENTATION,
+        enabled: claudeSettings.enabled,
+        checkedAt,
+        models,
+        updateRequiredModels,
+        slashCommands: dedupedSlashCommands,
+        skills,
+        probe: {
+          installed: true,
+          version: parsedVersion,
+          status: "warning",
+          auth: { status: "unknown" },
+          message: probeFailure
+            ? Cause.isTimeoutError(probeFailure)
+              ? `Timed out after ${CAPABILITIES_PROBE_TIMEOUT_MS / 1_000}s while checking Claude account status.`
+              : "Claude Agent CLI failed while checking account status."
+            : "Could not verify Claude authentication status from initialization result.",
+        },
+      }),
       setup: { canAuthenticate: true, canInstall: false },
-      probe: {
-        installed: true,
-        version: parsedVersion,
-        status: "warning",
-        auth: { status: "unknown" },
-        message: probeFailure
-          ? Cause.isTimeoutError(probeFailure)
-            ? `Timed out after ${CAPABILITIES_PROBE_TIMEOUT_MS / 1_000}s while checking Claude account status.`
-            : "Claude Agent CLI failed while checking account status."
-          : "Could not verify Claude authentication status from initialization result.",
-      },
-    });
+    };
   }
 
   // First-party account fields cannot verify custom endpoint credentials.
@@ -773,26 +775,28 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
       .CLAUDE_CONFIG_DIR;
-    return buildServerProvider({
-      presentation: CLAUDE_PRESENTATION,
-      enabled: claudeSettings.enabled,
-      checkedAt,
-      models,
-      updateRequiredModels,
-      slashCommands: dedupedSlashCommands,
-      skills,
+    return {
+      ...buildServerProvider({
+        presentation: CLAUDE_PRESENTATION,
+        enabled: claudeSettings.enabled,
+        checkedAt,
+        models,
+        updateRequiredModels,
+        slashCommands: dedupedSlashCommands,
+        skills,
+        probe: {
+          installed: true,
+          version: parsedVersion,
+          status: "error",
+          auth: { status: "unauthenticated" },
+          message:
+            configDir === undefined
+              ? "Claude Code is not authenticated. Run `claude auth login` and try again."
+              : claudeSignedOutMessage({ configDir, cwd: path.resolve(cwd ?? ".") }),
+        },
+      }),
       setup: { canAuthenticate: true, canInstall: false },
-      probe: {
-        installed: true,
-        version: parsedVersion,
-        status: "error",
-        auth: { status: "unauthenticated" },
-        message:
-          configDir === undefined
-            ? "Claude Code is not authenticated. Run `claude auth login` and try again."
-            : claudeSignedOutMessage({ configDir, cwd: path.resolve(cwd ?? ".") }),
-      },
-    });
+    };
   }
 
   // A proxy's ANTHROPIC_AUTH_TOKEN reads as an API key; the endpoint is what the token is for.
@@ -822,29 +826,31 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     parsedVersion
       ? yield* resolveResetCredits(parsedVersion)
       : undefined;
-  return buildServerProvider({
-    presentation: CLAUDE_PRESENTATION,
-    enabled: claudeSettings.enabled,
-    checkedAt,
-    models,
-    updateRequiredModels,
-    slashCommands: dedupedSlashCommands,
-    skills,
-    setup: { canAuthenticate: !customApiEndpoint, canInstall: false },
-    probe: {
-      installed: true,
-      version: parsedVersion,
-      status: "ready",
-      auth: {
-        status: "authenticated",
-        ...(capabilities.email ? { email: capabilities.email } : {}),
-        ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
-        ...(authMetadata ? authMetadata : {}),
+  return {
+    ...buildServerProvider({
+      presentation: CLAUDE_PRESENTATION,
+      enabled: claudeSettings.enabled,
+      checkedAt,
+      models,
+      updateRequiredModels,
+      slashCommands: dedupedSlashCommands,
+      skills,
+      probe: {
+        installed: true,
+        version: parsedVersion,
+        status: "ready",
+        auth: {
+          status: "authenticated",
+          ...(capabilities.email ? { email: capabilities.email } : {}),
+          ...(capabilities.workspaceId ? { workspaceId: capabilities.workspaceId } : {}),
+          ...(authMetadata ? authMetadata : {}),
+        },
+        ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
+        usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
       },
-      ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
-    },
-  });
+    }),
+    setup: { canAuthenticate: !customApiEndpoint, canInstall: false },
+  };
 });
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);

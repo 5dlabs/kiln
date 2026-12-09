@@ -49,7 +49,7 @@ function OpenClawCredentialRow({
   async function run(action: OpenClawCredentialInput["action"]) {
     setBusy(true);
     setError(undefined);
-    try {
+    await (async () => {
       const result = await manage({
         environmentId,
         input: { instanceId, provider, action },
@@ -64,13 +64,13 @@ function OpenClawCredentialRow({
             : "Could not stage credential. Check its status before retrying.",
         );
       }
-    } finally {
+    })().finally(() => {
       setBusy(false);
       if (action.type !== "status") {
         setDraft("");
         setValid(true);
       }
-    }
+    });
   }
 
   return (

@@ -28,7 +28,7 @@ vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("expo-modules-core", () => ({
   requireOptionalNativeModule: () => null,
   requireNativeModule: () => ({}),
-  EventEmitter: class {},
+  EventEmitter: vi.fn(),
 }));
 vi.mock("../../state/composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -185,7 +185,15 @@ vi.mock("react-native-reanimated", () => {
     useAnimatedStyle: () => ({}),
     useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     useReducedMotion: () => false,
-    useSharedValue: <T,>(value: T) => ({ value }),
+    useSharedValue: <T,>(value: T) => {
+      const shared = {
+        value,
+        set(next: T) {
+          shared.value = next;
+        },
+      };
+      return shared;
+    },
     withRepeat: <T,>(value: T) => value,
     withSequence: <T,>(value: T) => value,
     withTiming: <T,>(value: T) => value,

@@ -150,11 +150,10 @@ export function SuperbotAttachmentComposer(props: {
     } catch (cause) {
       if (mounted.current)
         setError(cause instanceof Error ? cause.message : "Could not send message to Kilne.");
-    } finally {
-      sendingRef.current = false;
-      if (mounted.current) setSending(false);
-      else clearAttachments(composerImagesRef, composerFilesRef);
     }
+    sendingRef.current = false;
+    if (mounted.current) setSending(false);
+    else clearAttachments(composerImagesRef, composerFilesRef);
   }
 
   const sendDisabled =

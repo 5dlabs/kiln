@@ -248,8 +248,8 @@ export function SuperbotRouteScreen() {
                   No dedicated Kilne conversation configured
                 </Text>
                 <Text textRole="footnote" className="text-foreground-muted">
-                  Connect an environment with a dedicated Kilne thread configured so Kilne
-                  owns voice transcripts and replies separately from ordinary task chats.
+                  Connect an environment with a dedicated Kilne thread configured so Kilne owns
+                  voice transcripts and replies separately from ordinary task chats.
                 </Text>
               </View>
             </ListSection>
@@ -566,9 +566,7 @@ function SuperbotSessionPanel(props: {
             <IconButton
               icon="arrow.up"
               variant="primary"
-              accessibilityLabel={
-                sending ? "Sending message to Kilne" : "Send message to Kilne"
-              }
+              accessibilityLabel={sending ? "Sending message to Kilne" : "Send message to Kilne"}
               disabled={sending || block !== null}
               onPress={() => void send()}
             />

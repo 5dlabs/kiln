@@ -206,7 +206,7 @@ describe("buildSuperbotMessageWithWatchedContext", () => {
     expect(built.context?.records).toHaveLength(1);
     expect(built.context?.records[0]).toMatchObject({
       kind: "thread",
-      role: "watched",
+      scopeMode: "superbot-task",
       environmentId: ENV_A,
       threadId: "thread-deploy",
       title: "Deploy API",

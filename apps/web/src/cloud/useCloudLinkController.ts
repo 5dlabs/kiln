@@ -118,9 +118,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         !readEnvironmentScope(environmentId, AuthRelayWriteScope)
       ) {
         reportUpdateFailure(
-          new Error(
-            "This connection needs permission to view and manage Kilne Connect settings.",
-          ),
+          new Error("This connection needs permission to view and manage Kilne Connect settings."),
         );
         return false;
       }

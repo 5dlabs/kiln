@@ -24,7 +24,7 @@ export interface RealtimeReconnectPolicy {
   readonly giveUpAfterMs: number;
 }
 
-export const DEFAULT_REALTIME_RECONNECT_POLICY: RealtimeReconnectPolicy = {
+const DEFAULT_REALTIME_RECONNECT_POLICY: RealtimeReconnectPolicy = {
   initialDelayMs: 500,
   maxDelayMs: 10_000,
   giveUpAfterMs: 5 * 60_000,

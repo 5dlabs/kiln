@@ -1451,40 +1451,40 @@ export const make = Effect.gen(function* () {
   ) =>
     authenticateRequest(request).pipe(Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"));
 
-  const consumeSingleUseNamedTalkTicket = Effect.fn("EnvironmentAuth.consumeSingleUseNamedTalkTicket")(
-    function* (sessionId: AuthSessionId, tokenId: string) {
-      const replayKey = yield* digest
-        .digest(Digest.sha256, new TextEncoder().encode(`${currentEnvironmentId}:${tokenId}`))
-        .pipe(
-          Effect.map(Base64Url.encode),
-          Effect.mapError((cause) => new ServerAuthDpopReplayKeyCalculationError({ cause })),
-        );
-      const consumedAt = yield* DateTime.now;
-      yield* secretStore
-        .create(
-          `${NAMED_TALK_TICKET_REPLAY_MARKER_PREFIX}${replayKey}`,
-          new TextEncoder().encode(
-            [
-              `environmentId=${currentEnvironmentId}`,
-              `sessionId=${sessionId}`,
-              `jti=${tokenId}`,
-              `consumedAt=${DateTime.formatIso(consumedAt)}`,
-            ].join("\n"),
-          ),
-        )
-        .pipe(
-          Effect.mapError((error): ServerAuthInvalidCredentialError | ServerAuthInternalError =>
-            ServerSecretStore.isSecretAlreadyExistsError(error)
-              ? new ServerAuthInvalidCredentialError({
-                  diagnostic: "Single-use Named Talk WebSocket ticket was already consumed.",
-                  dpopFailureReason: "replay",
-                  cause: error,
-                })
-              : new ServerAuthDpopReplayStateRecordError({ cause: error }),
-          ),
-        );
-    },
-  );
+  const consumeSingleUseNamedTalkTicket = Effect.fn(
+    "EnvironmentAuth.consumeSingleUseNamedTalkTicket",
+  )(function* (sessionId: AuthSessionId, tokenId: string) {
+    const replayKey = yield* digest
+      .digest(Digest.sha256, new TextEncoder().encode(`${currentEnvironmentId}:${tokenId}`))
+      .pipe(
+        Effect.map(Base64Url.encode),
+        Effect.mapError((cause) => new ServerAuthDpopReplayKeyCalculationError({ cause })),
+      );
+    const consumedAt = yield* DateTime.now;
+    yield* secretStore
+      .create(
+        `${NAMED_TALK_TICKET_REPLAY_MARKER_PREFIX}${replayKey}`,
+        new TextEncoder().encode(
+          [
+            `environmentId=${currentEnvironmentId}`,
+            `sessionId=${sessionId}`,
+            `jti=${tokenId}`,
+            `consumedAt=${DateTime.formatIso(consumedAt)}`,
+          ].join("\n"),
+        ),
+      )
+      .pipe(
+        Effect.mapError((error): ServerAuthInvalidCredentialError | ServerAuthInternalError =>
+          ServerSecretStore.isSecretAlreadyExistsError(error)
+            ? new ServerAuthInvalidCredentialError({
+                diagnostic: "Single-use Named Talk WebSocket ticket was already consumed.",
+                dpopFailureReason: "replay",
+                cause: error,
+              })
+            : new ServerAuthDpopReplayStateRecordError({ cause: error }),
+        ),
+      );
+  });
 
   const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {

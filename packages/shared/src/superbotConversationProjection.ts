@@ -14,8 +14,8 @@ import * as DateTime from "effect/DateTime";
 
 export const SUPERBOT_DELEGATION_RETURN_ID_PREFIX = "message:superbot-delegation-return:";
 export const SUPERBOT_VOICE_WATCH_ID_PREFIX = "message:voice-watch:";
-export const DEFAULT_SUPERBOT_CONVERSATION_MAX_ENTRIES = 40;
-export const DEFAULT_SUPERBOT_ACTIVITY_MAX_ITEMS = 40;
+const DEFAULT_SUPERBOT_CONVERSATION_MAX_ENTRIES = 40;
+const DEFAULT_SUPERBOT_ACTIVITY_MAX_ITEMS = 40;
 
 /**
  * Execution/tool turn-item types whose presence on a run marks that run as tool-bearing.
@@ -237,7 +237,7 @@ function toIsoTimestamp(value: DateTime.Utc | string | undefined, fallbackOrder:
     return DateTime.formatIso(value);
   }
   // Deterministic epoch-relative fallback for synthetic messages without createdAt.
-  return new Date(fallbackOrder * 1_000).toISOString();
+  return DateTime.formatIso(DateTime.makeUnsafe(fallbackOrder * 1_000));
 }
 
 function parseTimestampMs(iso: string): number {
@@ -782,7 +782,7 @@ export function projectSuperbotThreeSpeakerConversation(
       const createdAt =
         turn.createdAt && turn.createdAt.trim().length > 0
           ? turn.createdAt.trim()
-          : new Date(lastDurableMs + (index + 1) * 100).toISOString();
+          : DateTime.formatIso(DateTime.makeUnsafe(lastDurableMs + (index + 1) * 100));
       combined.push({
         id: `voice:${turn.id}`,
         speaker,
@@ -806,7 +806,9 @@ export function projectSuperbotThreeSpeakerConversation(
         ? stripSuperbotVoicePrefix(input.provisionalHeard)
         : "";
     if (provisional.length > 0 && !seenVoiceKeys.has(dedupeKeyFor("human", provisional))) {
-      const createdAt = new Date(lastDurableMs + (liveTurns.length + 1) * 100).toISOString();
+      const createdAt = DateTime.formatIso(
+        DateTime.makeUnsafe(lastDurableMs + (liveTurns.length + 1) * 100),
+      );
       combined.push({
         id: "voice:provisional-heard",
         speaker: "human",

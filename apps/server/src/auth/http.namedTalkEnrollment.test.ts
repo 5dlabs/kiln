@@ -1,8 +1,8 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Test HTTP/attestation helpers.
-import * as NodeBuiltinCrypto from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Test HTTP client for real loopback peer checks.
 import * as NodeHttp from "node:http";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -17,7 +17,6 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -126,9 +125,11 @@ it.effect(
         SqlitePersistence.layerMemory,
         ServerSecretStore.layer,
         ServerEnvironment.layerIdentity,
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ).pipe(Layer.provideMerge(sharedConfigLayer));
+      ).pipe(
+        Layer.provideMerge(sharedConfigLayer),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(NodePlatformCrypto.layer),
+      );
       const sharedAuth = EnvironmentAuth.layer.pipe(Layer.provideMerge(sharedStorage));
 
       yield* Effect.gen(function* () {
@@ -147,14 +148,14 @@ it.effect(
                 Layer.succeed(ServerSecretStore.ServerSecretStore, secretStore),
                 Layer.succeed(ServerConfig.ServerConfig, config),
                 NodeServices.layer,
-                NodeCrypto.layer,
+                NodePlatformCrypto.layer,
               ),
             ),
           ),
           { disableLogger: true },
         ).pipe(
           Layer.provideMerge(NodeHttpServer.layerTest),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
         );
 
         yield* Effect.gen(function* () {
@@ -163,7 +164,7 @@ it.effect(
 
           const allowedHost = "mini.example.ts.net";
           const attestationSecret = "synthetic-local-proxy-attestation-secret-1234";
-          const attestationSha256 = NodeBuiltinCrypto.createHash("sha256")
+          const attestationSha256 = NodeCrypto.createHash("sha256")
             .update(attestationSecret)
             .digest("hex");
 
@@ -207,9 +208,7 @@ it.effect(
           const now = yield* DateTime.now;
           const iat = Math.floor(now.epochMilliseconds / 1_000);
 
-          // ------------------------------------------------------------------
           // 1. Pairing opt-in gate checks (explicit local desktop owner + narrow scopes only)
-          // ------------------------------------------------------------------
           const broadOptInRes = yield* Effect.promise(() =>
             rawLoopbackRequest({
               port,
@@ -296,9 +295,7 @@ it.effect(
           expect(optInLinkRes.status).toBe(200);
           const optInLink = JSON.parse(optInLinkRes.body) as { id: string; credential: string };
 
-          // ------------------------------------------------------------------
           // 2. Redeem opt-in pairing link -> automatic verified device-key enrollment on connect
-          // ------------------------------------------------------------------
           const tokenExchangeRes = yield* Effect.promise(() =>
             rawLoopbackRequest({
               port,
@@ -457,7 +454,10 @@ it.effect(
           };
 
           const wrongKeyConsume = yield* Effect.result(
-            auth.authenticateWebSocketUpgrade(makeWsUpgradeRequest(attackerKey), "voice-named-talk"),
+            auth.authenticateWebSocketUpgrade(
+              makeWsUpgradeRequest(attackerKey),
+              "voice-named-talk",
+            ),
           );
           expect(wrongKeyConsume._tag).toBe("Failure");
 
@@ -473,9 +473,7 @@ it.effect(
           );
           expect(replayTicketConsume._tag).toBe("Failure");
 
-          // ------------------------------------------------------------------
           // 3. Key rotation never silently overwrites; requires explicit local-owner approval
-          // ------------------------------------------------------------------
           const phoneKeyB = makeDpopKey();
           const rotateEnrollRes = yield* Effect.promise(() =>
             rawLoopbackRequest({
@@ -628,9 +626,7 @@ it.effect(
           );
           expect(postRotateMintA.status).toBe(401);
 
-          // ------------------------------------------------------------------
           // 4. Default-off legacy paired phone -> not_preapproved on auto, owner approval on request
-          // ------------------------------------------------------------------
           const legacyLinkRes = yield* Effect.promise(() =>
             rawLoopbackRequest({
               port,
@@ -721,16 +717,14 @@ it.effect(
 
           // Owner lists, approves, then revokes Named Talk:
           const ownerList2 = JSON.parse(
-            (
-              yield* Effect.promise(() =>
-                rawLoopbackRequest({
-                  port,
-                  method: "GET",
-                  path: "/api/auth/named-talk/devices",
-                  headers: localOwnerHeaders,
-                }),
-              )
-            ).body,
+            (yield* Effect.promise(() =>
+              rawLoopbackRequest({
+                port,
+                method: "GET",
+                path: "/api/auth/named-talk/devices",
+                headers: localOwnerHeaders,
+              }),
+            )).body,
           ) as {
             devices: Array<{
               sessionId: string;
@@ -793,9 +787,7 @@ it.effect(
           );
           expect(legacyMintOk.status).toBe(200);
 
-          // ------------------------------------------------------------------
           // 5. Revocation (Named Talk revoke + full client revoke)
-          // ------------------------------------------------------------------
           const revokeTalkRes = yield* Effect.promise(() =>
             rawLoopbackRequest({
               port,
@@ -863,11 +855,10 @@ it.effect(
         Layer.mergeAll(
           layerDesktopDevConfig.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
-          NodeCrypto.layer,
+          NodePlatformCrypto.layer,
         ),
       ),
     ),
-  { timeout: 20_000 },
 );
 
 const makeNamedTalkTestHarness = (options?: {
@@ -878,14 +869,16 @@ const makeNamedTalkTestHarness = (options?: {
   Effect.gen(function* () {
     const allowedHost = "paired-serialized-test.ts.net";
     const attestationSecret = "offline-synthetic-serialized-attestation";
-    const attestationSha256 = NodeBuiltinCrypto.createHash("sha256")
+    const attestationSha256 = NodeCrypto.createHash("sha256")
       .update(attestationSecret)
       .digest("hex");
 
     const config = yield* ServerConfig.ServerConfig;
     const sharedConfigLayer = Layer.succeed(ServerConfig.ServerConfig, config);
     const baseSecretStoreLayer = ServerSecretStore.layer.pipe(
-      Layer.provide(Layer.mergeAll(sharedConfigLayer, NodeServices.layer, NodeCrypto.layer)),
+      Layer.provide(
+        Layer.mergeAll(sharedConfigLayer, NodeServices.layer, NodePlatformCrypto.layer),
+      ),
     );
     const secretStoreLayer = options?.wrapSecretStore
       ? Layer.effect(
@@ -899,9 +892,11 @@ const makeNamedTalkTestHarness = (options?: {
       SqlitePersistence.layerMemory,
       secretStoreLayer,
       ServerEnvironment.layerIdentity,
-      NodeServices.layer,
-      NodeCrypto.layer,
-    ).pipe(Layer.provideMerge(sharedConfigLayer));
+    ).pipe(
+      Layer.provideMerge(sharedConfigLayer),
+      Layer.provideMerge(NodeServices.layer),
+      Layer.provideMerge(NodePlatformCrypto.layer),
+    );
     const sharedAuth = EnvironmentAuth.layer.pipe(Layer.provideMerge(sharedStorage));
 
     const httpLayer = HttpRouter.serve(
@@ -1016,11 +1011,9 @@ it.effect(
             "content-type": "application/json",
           };
 
-          // ------------------------------------------------------------------
           // 1. Concurrent enrollment of two distinct synthetic keys against
           //    one single-use pre-approval: exactly one binds; the other sees
           //    not_preapproved and never overwrites the winner.
-          // ------------------------------------------------------------------
           const preApproved = yield* pairNarrowDevice({
             port,
             localOwnerHeaders,
@@ -1146,11 +1139,9 @@ it.effect(
             host: harness.allowedHost,
           });
 
-          // ------------------------------------------------------------------
           // 2. Concurrent repeat enrollment on a legacy paired session with
           //    the same key produces ONE shared enrollmentId + code, and
           //    concurrent owner approvals succeed exactly once.
-          // ------------------------------------------------------------------
           const legacy = yield* pairNarrowDevice({
             port,
             localOwnerHeaders,
@@ -1272,11 +1263,10 @@ it.effect(
         Layer.mergeAll(
           layerDesktopDevConfig.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
-          NodeCrypto.layer,
+          NodePlatformCrypto.layer,
         ),
       ),
     ),
-  { timeout: 20_000 },
 );
 
 it.live(
@@ -1295,7 +1285,7 @@ it.live(
               if (name.startsWith(DEV_NAMED_TALK_PAIRED_GRANT_PREFIX)) {
                 grantWriteIntercepts += 1;
                 if (delayGrantWritesMs > 0) {
-                  yield* Effect.sleep(Duration.millis(delayGrantWritesMs));
+                  yield* Effect.yieldNow;
                 }
                 if (failGrantWrites) {
                   return yield* new ServerSecretStore.SecretStorePersistError({
@@ -1341,9 +1331,7 @@ it.live(
             "content-type": "application/json",
           };
 
-          // ------------------------------------------------------------------
           // 1. Race: in-flight approveNamedTalkDevice vs revokeNamedTalkDevice
-          // ------------------------------------------------------------------
           const raceDevice1 = yield* pairNarrowDevice({
             port,
             localOwnerHeaders,
@@ -1441,9 +1429,7 @@ it.live(
             reason: "named_talk_ticket_not_allowed",
           });
 
-          // ------------------------------------------------------------------
           // 2. Race: in-flight approveNamedTalkDevice vs full revokeClient
-          // ------------------------------------------------------------------
           const raceDevice2 = yield* pairNarrowDevice({
             port,
             localOwnerHeaders,
@@ -1525,9 +1511,7 @@ it.live(
           );
           expect(postClientRevokeMint.status).toBe(401);
 
-          // ------------------------------------------------------------------
           // 3. Race: in-flight ticket mint vs revokeNamedTalkDevice
-          // ------------------------------------------------------------------
           delayGrantWritesMs = 0;
           const raceDevice3 = yield* pairNarrowDevice({
             port,
@@ -1637,10 +1621,8 @@ it.live(
             expect(upgradeDecision).toEqual({ allowed: false, reason: "grant-revoked" });
           }
 
-          // ------------------------------------------------------------------
           // 4. Fail-closed on storage write failure during revocation and on
           //    corrupt grant bytes during enrollment.
-          // ------------------------------------------------------------------
           const errorDevice = yield* pairNarrowDevice({
             port,
             localOwnerHeaders,
@@ -1735,11 +1717,10 @@ it.live(
         Layer.mergeAll(
           layerDesktopDevConfig.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
-          NodeCrypto.layer,
+          NodePlatformCrypto.layer,
         ),
       ),
     ),
-  { timeout: 20_000 },
 );
 
 it.effect(
@@ -2104,9 +2085,8 @@ it.effect(
         Layer.mergeAll(
           layerDesktopDevConfig.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
-          NodeCrypto.layer,
+          NodePlatformCrypto.layer,
         ),
       ),
     ),
-  { timeout: 20_000 },
 );

@@ -64,10 +64,7 @@ const pairingOptInGatesByStore = new WeakMap<
 >();
 
 const withKeyedStoreLock = <K, A, E, R>(
-  gatesByStore: WeakMap<
-    ServerSecretStore.ServerSecretStore["Service"],
-    Map<K, RefCountedGate>
-  >,
+  gatesByStore: WeakMap<ServerSecretStore.ServerSecretStore["Service"], Map<K, RefCountedGate>>,
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   key: K,
   effect: Effect.Effect<A, E, R>,
@@ -85,16 +82,18 @@ const withKeyedStoreLock = <K, A, E, R>(
       storeGates.set(key, entry);
     }
     entry.pending += 1;
-    return entry.gate.withPermits(1)(effect).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          entry.pending -= 1;
-          if (entry.pending === 0) {
-            storeGates.delete(key);
-          }
-        }),
-      ),
-    );
+    return entry.gate
+      .withPermits(1)(effect)
+      .pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            entry.pending -= 1;
+            if (entry.pending === 0) {
+              storeGates.delete(key);
+            }
+          }),
+        ),
+      );
   });
 
 /**
@@ -112,7 +111,7 @@ export const withNamedTalkSessionLock = <A, E, R>(
 /**
  * Serializes pairing opt-in read/consume/remove operations for a given `(secretStore, pairingLinkId)`.
  */
-export const withNamedTalkPairingOptInLock = <A, E, R>(
+const withNamedTalkPairingOptInLock = <A, E, R>(
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   pairingLinkId: string,
   effect: Effect.Effect<A, E, R>,
@@ -139,101 +138,103 @@ const readStrictSecretState = <A>(
     }),
   );
 
-export const readCloudConnectNamedTalkIngressEvidence = (
+export const readCloudConnectNamedTalkIngressEvidence = Effect.fn(
+  "namedTalkIngress.readCloudConnectNamedTalkIngressEvidence",
+)(function* (
   secretStore: Option.Option<ServerSecretStore.ServerSecretStore["Service"]>,
   managedEndpointRuntime: Option.Option<
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]
   >,
-): Effect.Effect<CloudConnectNamedTalkIngressEvidence> =>
-  Effect.gen(function* () {
-    if (Option.isNone(secretStore) || Option.isNone(managedEndpointRuntime)) {
-      return INACTIVE_CLOUD_INGRESS;
-    }
-    const [linkedUserId, linkRevoked, runtimeBytes, confirmedBytes, connector] = yield* Effect.all([
-      secretStore.value.get(CLOUD_LINKED_USER_ID).pipe(Effect.orElseSucceed(() => Option.none())),
-      secretStore.value.get(CLOUD_LINK_REVOKED).pipe(Effect.orElseSucceed(() => Option.none())),
-      secretStore.value
-        .get(CLOUD_ENDPOINT_RUNTIME_CONFIG)
-        .pipe(Effect.orElseSucceed(() => Option.none())),
-      secretStore.value
-        .get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)
-        .pipe(Effect.orElseSucceed(() => Option.none())),
-      managedEndpointRuntime.value.inspectConnector.pipe(Effect.orElseSucceed(() => null)),
-    ]);
-    const decodeText = (bytes: Uint8Array) => TEXT_DECODER.decode(bytes).trim();
-    const hasLinkedUser = Option.isSome(linkedUserId) && decodeText(linkedUserId.value).length > 0;
-    const isRevoked = Option.isSome(linkRevoked) && decodeText(linkRevoked.value) === "true";
-    const runtimeConfig = Option.isSome(runtimeBytes)
-      ? Option.getOrNull(decodeRuntimeConfig(decodeText(runtimeBytes.value)))
-      : null;
-    const confirmedMarker = Option.isSome(confirmedBytes)
-      ? Option.getOrNull(decodeConfirmedOrigin(decodeText(confirmedBytes.value)))
-      : null;
-    const linkActive =
-      hasLinkedUser &&
-      !isRevoked &&
-      runtimeConfig !== null &&
-      runtimeConfig.providerKind === "cloudflare_tunnel";
-    const confirmedOriginMatches =
-      linkActive &&
-      runtimeConfig !== null &&
-      confirmedMarker !== null &&
-      managedEndpointRuntimeConfigsMatch(confirmedMarker.config, runtimeConfig) &&
-      isLoopbackHostname(confirmedMarker.origin.localHttpHost);
-    return {
-      linkActive,
-      confirmedOriginMatches,
-      connectorRunning: connector !== null,
-      connectorReadyConnections: connector?.readyConnections ?? null,
-      connectorHostname: connector?.hostname ?? null,
-    } satisfies CloudConnectNamedTalkIngressEvidence;
-  });
+) {
+  if (Option.isNone(secretStore) || Option.isNone(managedEndpointRuntime)) {
+    return INACTIVE_CLOUD_INGRESS;
+  }
+  const [linkedUserId, linkRevoked, runtimeBytes, confirmedBytes, connector] = yield* Effect.all([
+    secretStore.value.get(CLOUD_LINKED_USER_ID).pipe(Effect.orElseSucceed(() => Option.none())),
+    secretStore.value.get(CLOUD_LINK_REVOKED).pipe(Effect.orElseSucceed(() => Option.none())),
+    secretStore.value
+      .get(CLOUD_ENDPOINT_RUNTIME_CONFIG)
+      .pipe(Effect.orElseSucceed(() => Option.none())),
+    secretStore.value
+      .get(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)
+      .pipe(Effect.orElseSucceed(() => Option.none())),
+    managedEndpointRuntime.value.inspectConnector.pipe(Effect.orElseSucceed(() => null)),
+  ]);
+  const decodeText = (bytes: Uint8Array) => TEXT_DECODER.decode(bytes).trim();
+  const hasLinkedUser = Option.isSome(linkedUserId) && decodeText(linkedUserId.value).length > 0;
+  const isRevoked = Option.isSome(linkRevoked) && decodeText(linkRevoked.value) === "true";
+  const runtimeConfig = Option.isSome(runtimeBytes)
+    ? Option.getOrNull(decodeRuntimeConfig(decodeText(runtimeBytes.value)))
+    : null;
+  const confirmedMarker = Option.isSome(confirmedBytes)
+    ? Option.getOrNull(decodeConfirmedOrigin(decodeText(confirmedBytes.value)))
+    : null;
+  const linkActive =
+    hasLinkedUser &&
+    !isRevoked &&
+    runtimeConfig !== null &&
+    runtimeConfig.providerKind === "cloudflare_tunnel";
+  const confirmedOriginMatches =
+    linkActive &&
+    runtimeConfig !== null &&
+    confirmedMarker !== null &&
+    managedEndpointRuntimeConfigsMatch(confirmedMarker.config, runtimeConfig) &&
+    isLoopbackHostname(confirmedMarker.origin.localHttpHost);
+  return {
+    linkActive,
+    confirmedOriginMatches,
+    connectorRunning: connector !== null,
+    connectorReadyConnections: connector?.readyConnections ?? null,
+    connectorHostname: connector?.hostname ?? null,
+  } satisfies CloudConnectNamedTalkIngressEvidence;
+});
 
-export const readDevNamedTalkProxyIngressConfig = (
+export const readDevNamedTalkProxyIngressConfig = Effect.fn(
+  "namedTalkIngress.readDevNamedTalkProxyIngressConfig",
+)(function* (
   secretStore: Option.Option<ServerSecretStore.ServerSecretStore["Service"]>,
   configProvider?: ConfigProvider.ConfigProvider,
-): Effect.Effect<DevNamedTalkProxyIngressConfig | null> =>
-  Effect.gen(function* () {
-    const temporaryIngress = temporaryTalkRoutes.activeIngress();
-    if (temporaryIngress !== null) return temporaryIngress;
-    if (Option.isSome(secretStore)) {
-      const rawBytes = yield* secretStore.value
-        .get(DEV_NAMED_TALK_PROXY_INGRESS_SECRET_KEY)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isSome(rawBytes)) {
-        const parsed = decodeDevNamedTalkProxyIngressConfig(TEXT_DECODER.decode(rawBytes.value));
-        if (parsed !== null) {
-          return parsed;
-        }
+) {
+  const temporaryIngress = temporaryTalkRoutes.activeIngress();
+  if (temporaryIngress !== null) return temporaryIngress;
+  if (Option.isSome(secretStore)) {
+    const rawBytes = yield* secretStore.value
+      .get(DEV_NAMED_TALK_PROXY_INGRESS_SECRET_KEY)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(rawBytes)) {
+      const parsed = decodeDevNamedTalkProxyIngressConfig(TEXT_DECODER.decode(rawBytes.value));
+      if (parsed !== null) {
+        return parsed;
       }
     }
-    const provider = configProvider ?? ConfigProvider.fromEnv();
-    const [allowedHostRaw, sha256Raw] = yield* Effect.all([
-      Config.String("T3_DEV_NAMED_TALK_INGRESS_ALLOWED_HOST").pipe(
-        Config.withDefault(""),
-        Effect.provideService(ConfigProvider.ConfigProvider, provider),
-        Effect.orElseSucceed(() => ""),
-      ),
-      Config.String("T3_DEV_NAMED_TALK_INGRESS_ATTESTATION_SHA256").pipe(
-        Config.withDefault(""),
-        Effect.provideService(ConfigProvider.ConfigProvider, provider),
-        Effect.orElseSucceed(() => ""),
-      ),
-    ]);
-    const allowedHosts = allowedHostRaw
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0);
-    const sha256 = sha256Raw.trim();
-    if (allowedHosts.length === 0 || sha256 === "") {
-      return null;
-    }
-    return {
-      version: 1,
-      allowedHosts: allowedHosts as [string, ...Array<string>],
-      ingressAttestationSha256: sha256,
-    } satisfies DevNamedTalkProxyIngressConfig;
-  });
+  }
+  const provider = configProvider ?? ConfigProvider.fromEnv();
+  const [allowedHostRaw, sha256Raw] = yield* Effect.all([
+    Config.String("T3_DEV_NAMED_TALK_INGRESS_ALLOWED_HOST").pipe(
+      Config.withDefault(""),
+      Effect.provideService(ConfigProvider.ConfigProvider, provider),
+      Effect.orElseSucceed(() => ""),
+    ),
+    Config.String("T3_DEV_NAMED_TALK_INGRESS_ATTESTATION_SHA256").pipe(
+      Config.withDefault(""),
+      Effect.provideService(ConfigProvider.ConfigProvider, provider),
+      Effect.orElseSucceed(() => ""),
+    ),
+  ]);
+  const allowedHosts = allowedHostRaw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  const sha256 = sha256Raw.trim();
+  if (allowedHosts.length === 0 || sha256 === "") {
+    return null;
+  }
+  return {
+    version: 1,
+    allowedHosts: allowedHosts as [string, ...Array<string>],
+    ingressAttestationSha256: sha256,
+  } satisfies DevNamedTalkProxyIngressConfig;
+});
 
 export const readDevNamedTalkPairedGrantState = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
@@ -248,22 +249,23 @@ export const readDevNamedTalkPairedGrantState = (
     decodeDevNamedTalkPairedGrant,
   );
 
-export const readDevNamedTalkPairedGrant = (
+export const readDevNamedTalkPairedGrant = Effect.fn(
+  "namedTalkIngress.readDevNamedTalkPairedGrant",
+)(function* (
   secretStore: Option.Option<ServerSecretStore.ServerSecretStore["Service"]>,
   sessionId: AuthSessionId,
-): Effect.Effect<DevNamedTalkPairedGrant | null> =>
-  Effect.gen(function* () {
-    if (Option.isNone(secretStore)) {
-      return null;
-    }
-    const rawBytes = yield* secretStore.value
-      .get(devNamedTalkPairedGrantSecretKey(sessionId))
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(rawBytes)) {
-      return null;
-    }
-    return decodeDevNamedTalkPairedGrant(TEXT_DECODER.decode(rawBytes.value));
-  });
+) {
+  if (Option.isNone(secretStore)) {
+    return null;
+  }
+  const rawBytes = yield* secretStore.value
+    .get(devNamedTalkPairedGrantSecretKey(sessionId))
+    .pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isNone(rawBytes)) {
+    return null;
+  }
+  return decodeDevNamedTalkPairedGrant(TEXT_DECODER.decode(rawBytes.value));
+});
 
 export const writeDevNamedTalkPairedGrant = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
@@ -274,23 +276,10 @@ export const writeDevNamedTalkPairedGrant = (
     TEXT_ENCODER.encode(JSON.stringify(grant)),
   );
 
-export const removeDevNamedTalkPairedGrantStrict = (
+const removeDevNamedTalkPairedGrantStrict = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   sessionId: AuthSessionId,
 ) => secretStore.remove(devNamedTalkPairedGrantSecretKey(sessionId));
-
-export const readDevNamedTalkPairingOptIn = (
-  secretStore: ServerSecretStore.ServerSecretStore["Service"],
-  pairingLinkId: string,
-): Effect.Effect<DevNamedTalkPairingOptIn | null> =>
-  secretStore.get(devNamedTalkPairingOptInSecretKey(pairingLinkId)).pipe(
-    Effect.orElseSucceed(() => Option.none()),
-    Effect.map((rawBytes) =>
-      Option.isSome(rawBytes)
-        ? decodeDevNamedTalkPairingOptIn(TEXT_DECODER.decode(rawBytes.value))
-        : null,
-    ),
-  );
 
 export const writeDevNamedTalkPairingOptIn = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
@@ -351,19 +340,6 @@ export const readDevNamedTalkPreApprovalState = (
     decodeDevNamedTalkPreApproval,
   );
 
-export const readDevNamedTalkPreApproval = (
-  secretStore: ServerSecretStore.ServerSecretStore["Service"],
-  sessionId: AuthSessionId,
-): Effect.Effect<DevNamedTalkPreApproval | null> =>
-  secretStore.get(devNamedTalkPreApprovalSecretKey(sessionId)).pipe(
-    Effect.orElseSucceed(() => Option.none()),
-    Effect.map((rawBytes) =>
-      Option.isSome(rawBytes)
-        ? decodeDevNamedTalkPreApproval(TEXT_DECODER.decode(rawBytes.value))
-        : null,
-    ),
-  );
-
 export const writeDevNamedTalkPreApproval = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   preApproval: DevNamedTalkPreApproval,
@@ -377,11 +353,6 @@ export const removeDevNamedTalkPreApprovalStrict = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   sessionId: AuthSessionId,
 ) => secretStore.remove(devNamedTalkPreApprovalSecretKey(sessionId));
-
-export const removeDevNamedTalkPreApproval = (
-  secretStore: ServerSecretStore.ServerSecretStore["Service"],
-  sessionId: AuthSessionId,
-) => removeDevNamedTalkPreApprovalStrict(secretStore, sessionId).pipe(Effect.ignore);
 
 export const readDevNamedTalkPendingEnrollmentState = (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
@@ -423,50 +394,46 @@ export const removeDevNamedTalkPendingEnrollmentStrict = (
   sessionId: AuthSessionId,
 ) => secretStore.remove(devNamedTalkPendingEnrollmentSecretKey(sessionId));
 
-export const removeDevNamedTalkPendingEnrollment = (
-  secretStore: ServerSecretStore.ServerSecretStore["Service"],
-  sessionId: AuthSessionId,
-) => removeDevNamedTalkPendingEnrollmentStrict(secretStore, sessionId).pipe(Effect.ignore);
-
 /**
  * Revokes any active Named Talk paired grant and removes pending/pre-approved enrollment records
  * for the given session. Caller MUST already hold `withNamedTalkSessionLock(secretStore, sessionId)`.
  * Propagates `SecretStoreError` so revocation never fails open or silently reports success.
  */
-export const revokeDevNamedTalkStateForSessionUnlocked = (
+export const revokeDevNamedTalkStateForSessionUnlocked = Effect.fn(
+  "namedTalkIngress.revokeDevNamedTalkStateForSessionUnlocked",
+)(function* (
   secretStore: ServerSecretStore.ServerSecretStore["Service"],
   sessionId: AuthSessionId,
   revokedAt: IsoDateTime,
-): Effect.Effect<boolean, ServerSecretStore.SecretStoreError> =>
-  Effect.gen(function* () {
-    const [grantState, pendingState, preApprovalState] = yield* Effect.all([
-      readDevNamedTalkPairedGrantState(secretStore, sessionId),
-      readDevNamedTalkPendingEnrollmentState(secretStore, sessionId),
-      readDevNamedTalkPreApprovalState(secretStore, sessionId),
-    ]);
-    let changed = false;
-    if (grantState.status === "present") {
-      if (grantState.value.revokedAt === undefined || grantState.value.revokedAt === null) {
-        yield* writeDevNamedTalkPairedGrant(secretStore, {
-          ...grantState.value,
-          revokedAt,
-        });
-        changed = true;
-      }
-    } else if (grantState.status === "corrupt") {
-      yield* removeDevNamedTalkPairedGrantStrict(secretStore, sessionId);
+) {
+  const [grantState, pendingState, preApprovalState] = yield* Effect.all([
+    readDevNamedTalkPairedGrantState(secretStore, sessionId),
+    readDevNamedTalkPendingEnrollmentState(secretStore, sessionId),
+    readDevNamedTalkPreApprovalState(secretStore, sessionId),
+  ]);
+  let changed = false;
+  if (grantState.status === "present") {
+    if (grantState.value.revokedAt === undefined || grantState.value.revokedAt === null) {
+      yield* writeDevNamedTalkPairedGrant(secretStore, {
+        ...grantState.value,
+        revokedAt,
+      });
       changed = true;
     }
-    if (pendingState.status !== "missing") {
-      yield* removeDevNamedTalkPendingEnrollmentStrict(secretStore, sessionId);
-      changed = true;
-    }
-    if (preApprovalState.status !== "missing") {
-      yield* removeDevNamedTalkPreApprovalStrict(secretStore, sessionId);
-      changed = true;
-    }
-    return changed;
-  });
+  } else if (grantState.status === "corrupt") {
+    yield* removeDevNamedTalkPairedGrantStrict(secretStore, sessionId);
+    changed = true;
+  }
+  if (pendingState.status !== "missing") {
+    yield* removeDevNamedTalkPendingEnrollmentStrict(secretStore, sessionId);
+    changed = true;
+  }
+  if (preApprovalState.status !== "missing") {
+    yield* removeDevNamedTalkPreApprovalStrict(secretStore, sessionId);
+    changed = true;
+  }
+  return changed;
+});
 
 /**
  * Serialized, fail-closed revocation of all Named Talk state for a session. Returns `true` if any

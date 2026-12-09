@@ -43,8 +43,6 @@ import {
   superbotThreadScopeKey,
 } from "./superbotTaskContext";
 
-export { readCachedSuperbotThreadId, SUPERBOT_THREAD_STORAGE_PREFIX };
-
 const provisioningByScope = new Map<string, Promise<ThreadId | null>>();
 let provisionedSnapshot: Readonly<Record<string, ThreadId>> = {};
 const provisionedListeners = new Set<() => void>();
@@ -73,7 +71,7 @@ export function resetProvisionedSuperbotThreadsForTests(): void {
   for (const listener of provisionedListeners) listener();
 }
 
-export function writeCachedSuperbotThreadId(
+function writeCachedSuperbotThreadId(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   projectId?: ProjectId | null | undefined,
@@ -256,76 +254,73 @@ export function useSuperbotThread(input: {
     const targetProjectId = scopedProjectId;
     const key = scopeKey;
     const promise = (async (): Promise<ThreadId | null> => {
-      try {
-        let hostProjectId = targetProjectId ?? shellSnapshot?.projects[0]?.id ?? null;
-        if (hostProjectId === null) {
-          const scratchResult = await openScratchProject({ environmentId: envId, input: {} });
-          if (AsyncResult.isSuccess(scratchResult)) {
-            hostProjectId = scratchResult.value.id;
-          }
+      let hostProjectId = targetProjectId ?? shellSnapshot?.projects[0]?.id ?? null;
+      if (hostProjectId === null) {
+        const scratchResult = await openScratchProject({ environmentId: envId, input: {} });
+        if (AsyncResult.isSuccess(scratchResult)) {
+          hostProjectId = scratchResult.value.id;
         }
-        if (hostProjectId === null) {
-          onError?.("Create or open a workspace before starting a Kilne conversation.");
-          return null;
-        }
-        const envProviders =
-          serverConfigsRaw instanceof Map ? (serverConfigsRaw.get(envId)?.providers ?? []) : [];
-        const modelSelection =
-          selectedModelOverride ??
-          serverSettings.defaultModelSelection ??
-          serverSettings.fallbackModelSelection ??
-          resolveProjectDefaultProviderModelSelection(envProviders, serverSettings, hostProjectId);
-        if (modelSelection === null) {
-          onError?.("Configure a default model before starting a Kilne conversation.");
-          return null;
-        }
-        const projectTitle =
-          targetProjectId !== null
-            ? (shellSnapshot?.projects.find((project) => project.id === targetProjectId)?.title ??
-              "")
-            : "";
-        const threadTitle =
-          targetProjectId !== null && projectTitle.trim().length > 0
-            ? `Superbot · ${projectTitle.trim()}`
-            : "Superbot";
-        const createdThreadId = ThreadId.make(randomUUID());
-        const createResult = await createThread({
-          environmentId: envId,
-          input: {
-            threadId: createdThreadId,
-            projectId: hostProjectId,
-            title: threadTitle,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          },
-        });
-        if (AsyncResult.isFailure(createResult)) {
-          const failure = squashAtomCommandFailure(createResult);
-          onError?.(
-            failure instanceof Error && failure.message.trim().length > 0
-              ? failure.message
-              : "Could not create the Kilne conversation thread.",
-          );
-          return null;
-        }
-        writeCachedSuperbotThreadId(envId, createdThreadId, targetProjectId);
-        if (canWriteSettings) {
-          await Promise.resolve(
-            targetProjectId !== null
-              ? updateEnvironmentSettings({
-                  superbotThreadIdsByProject: { [targetProjectId]: createdThreadId },
-                })
-              : updateEnvironmentSettings({ superbotThreadId: createdThreadId }),
-          );
-        }
-        return createdThreadId;
-      } finally {
-        provisioningByScope.delete(key);
       }
-    })();
+      if (hostProjectId === null) {
+        onError?.("Create or open a workspace before starting a Kilne conversation.");
+        return null;
+      }
+      const envProviders =
+        serverConfigsRaw instanceof Map ? (serverConfigsRaw.get(envId)?.providers ?? []) : [];
+      const modelSelection =
+        selectedModelOverride ??
+        serverSettings.defaultModelSelection ??
+        serverSettings.fallbackModelSelection ??
+        resolveProjectDefaultProviderModelSelection(envProviders, serverSettings, hostProjectId);
+      if (modelSelection === null) {
+        onError?.("Configure a default model before starting a Kilne conversation.");
+        return null;
+      }
+      const projectTitle =
+        targetProjectId !== null
+          ? (shellSnapshot?.projects.find((project) => project.id === targetProjectId)?.title ?? "")
+          : "";
+      const threadTitle =
+        targetProjectId !== null && projectTitle.trim().length > 0
+          ? `Superbot · ${projectTitle.trim()}`
+          : "Superbot";
+      const createdThreadId = ThreadId.make(randomUUID());
+      const createResult = await createThread({
+        environmentId: envId,
+        input: {
+          threadId: createdThreadId,
+          projectId: hostProjectId,
+          title: threadTitle,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        },
+      });
+      if (AsyncResult.isFailure(createResult)) {
+        const failure = squashAtomCommandFailure(createResult);
+        onError?.(
+          failure instanceof Error && failure.message.trim().length > 0
+            ? failure.message
+            : "Could not create the Kilne conversation thread.",
+        );
+        return null;
+      }
+      writeCachedSuperbotThreadId(envId, createdThreadId, targetProjectId);
+      if (canWriteSettings) {
+        await Promise.resolve(
+          targetProjectId !== null
+            ? updateEnvironmentSettings({
+                superbotThreadIdsByProject: { [targetProjectId]: createdThreadId },
+              })
+            : updateEnvironmentSettings({ superbotThreadId: createdThreadId }),
+        );
+      }
+      return createdThreadId;
+    })().finally(() => {
+      provisioningByScope.delete(key);
+    });
 
     provisioningByScope.set(key, promise);
     return promise;
