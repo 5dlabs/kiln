@@ -3,9 +3,15 @@ name: Agent Context Budget
 # Fails when a PR raises a value in agentContextBudget.json above main's. AgentContextBudget.test.ts
 # keeps that file equal to the measured context, so the context cannot grow by editing the file.
 # To accept growth on purpose, a maintainer adds the agent-context-increase label.
+# PR/push checks run on Dagger on the Ankra entire-agents-ci cluster (.ankra/pipeline.yaml),
+# not on GitHub-native Actions. The pull_request/push triggers are disabled here; run this
+# workflow manually via workflow_dispatch if needed. See docs/operations/ankra-ci.md.
+# Original trigger (restore to re-enable):
+# on:
+#   pull_request:
+#     types: [opened, synchronize, reopened, labeled, unlabeled]
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -12,11 +12,15 @@ name: Mobile Fingerprint Check
 # The check is advisory: it always passes, the label is the signal. Both
 # fingerprints are computed in this one job (same OS, same corepack-pinned
 # pnpm), so the comparison is self-consistent; no EXPO_TOKEN needed.
+# PR/push checks run on Dagger on the Ankra entire-agents-ci cluster (.ankra/pipeline.yaml),
+# not on GitHub-native Actions. The pull_request/push triggers are disabled here; run this
+# workflow manually via workflow_dispatch if needed. See docs/operations/ankra-ci.md.
+# Original trigger (restore to re-enable):
+# on:
+#   pull_request:
+#     types: [opened, synchronize, reopened, edited]
 on:
-  pull_request:
-    # Run even when a rebase or base change removes every native input from the
-    # diff, so the label can be cleared without installing Expo dependencies.
-    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
 
 concurrency:
   group: mobile-fingerprint-check-${{ github.event.pull_request.number }}
