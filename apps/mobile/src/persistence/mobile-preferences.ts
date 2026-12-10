@@ -38,9 +38,18 @@ export const PullRequestListControls = Schema.Struct({
 });
 export type PullRequestListControls = typeof PullRequestListControls.Type;
 
+export const ThreadListStatusFilter = Schema.Literals([
+  "running",
+  "completed",
+  "stopped",
+  "failed",
+]);
+export type ThreadListStatusFilter = typeof ThreadListStatusFilter.Type;
+
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   projectKey: Schema.NullOr(Schema.String),
+  status: Schema.optional(Schema.NullOr(ThreadListStatusFilter)),
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 

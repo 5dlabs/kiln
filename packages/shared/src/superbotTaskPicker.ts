@@ -476,6 +476,10 @@ export function isConfiguredSuperbotThreadId(
  * Resolves the stable, identifiable Super Thread ID for Superbot's durable conversation.
  * When `projectId` is provided, resolves strictly to that project's isolated Superbot thread
  * (never leaking another project's or the legacy global Superbot thread into the project).
+ * When `projectId` is omitted/null, resolves global Superbot IDs first and falls back to
+ * `superbotThreadIdsByProject` if global IDs are dead or absent.
+ * Any candidate present in `unavailableThreadIds`, absent from `liveThreadIds` (when provided),
+ * or failing `isLiveThread` (when provided) is skipped.
  */
 export function resolveSuperbotConversationThreadId(input: {
   readonly projectId?: ProjectId | null | undefined;
@@ -484,14 +488,23 @@ export function resolveSuperbotConversationThreadId(input: {
   readonly provisionedThreadId?: ThreadId | null | undefined;
   readonly voiceRouterThreadId?: ThreadId | null | undefined;
   readonly unavailableThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly liveThreadIds?: ReadonlySet<ThreadId> | undefined;
+  readonly isLiveThread?: ((threadId: ThreadId) => boolean) | undefined;
 }): ThreadId | null {
   const candidates =
     input.projectId != null
       ? [input.superbotThreadIdsByProject?.[input.projectId], input.provisionedThreadId]
-      : [input.superbotThreadId, input.provisionedThreadId, input.voiceRouterThreadId];
+      : [
+          input.superbotThreadId,
+          input.provisionedThreadId,
+          input.voiceRouterThreadId,
+          ...Object.values(input.superbotThreadIdsByProject ?? {}),
+        ];
   for (const candidate of candidates) {
     if (candidate == null) continue;
     if (input.unavailableThreadIds?.has(candidate)) continue;
+    if (input.liveThreadIds !== undefined && !input.liveThreadIds.has(candidate)) continue;
+    if (input.isLiveThread !== undefined && !input.isLiveThread(candidate)) continue;
     return candidate;
   }
   return null;

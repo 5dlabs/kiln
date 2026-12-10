@@ -79,7 +79,11 @@ import {
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
-import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import {
+  threadListStatusFilterLabel,
+  type HomeListFilterMenuEnvironment,
+} from "./home-list-filter-menu";
+import type { ThreadListStatusFilter } from "../../persistence/mobile-preferences";
 import {
   buildHomeProjectScopes,
   findHomeProjectScope,
@@ -103,11 +107,13 @@ interface HomeScreenProps {
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly selectedStatus: ThreadListStatusFilter | null;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onStatusChange: (status: ThreadListStatusFilter | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
@@ -424,7 +430,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.selectedStatus ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -468,6 +474,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
+    statusFilter: props.selectedStatus,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     settlementEnvironmentIds,
@@ -740,12 +747,19 @@ export function HomeScreen(props: HomeScreenProps) {
           }))}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
+          selectedStatus={props.selectedStatus}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}
+          onStatusChange={props.onStatusChange}
         />
       ) : null}
     </>
   );
+
+  const selectedStatusWord =
+    props.selectedStatus === null
+      ? null
+      : threadListStatusFilterLabel(props.selectedStatus).toLowerCase();
 
   const v2ListEmpty =
     hasSearchQuery && threadSearch.isPending ? (
@@ -758,6 +772,18 @@ export function HomeScreen(props: HomeScreenProps) {
       <EmptyState
         title="No results"
         detail={`No threads matching "${props.searchQuery}".`}
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
+    ) : selectedStatusWord !== null ? (
+      <EmptyState
+        title={
+          v2ScopedProjectGroup !== null
+            ? `No ${selectedStatusWord} threads in ${v2ScopedProjectGroup.title}`
+            : selectedEnvironmentLabel
+              ? `No ${selectedStatusWord} threads in ${selectedEnvironmentLabel}`
+              : `No ${selectedStatusWord} threads`
+        }
+        detail="Choose another status or clear filters to see more threads."
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     ) : v2ScopedProjectGroup !== null ? (

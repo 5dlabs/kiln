@@ -54,12 +54,20 @@ export function resolveSuperbotConversationThreadId(input: {
   readonly provisionedThreadId?: ThreadId | null;
   readonly voiceRouterThreadId?: ThreadId | null;
   readonly unavailableThreadIds?: ReadonlySet<ThreadId> | ReadonlyArray<ThreadId> | null;
+  readonly liveThreadIds?: ReadonlySet<ThreadId> | ReadonlyArray<ThreadId> | null;
+  readonly isLiveThread?: ((threadId: ThreadId) => boolean) | undefined;
 }): ThreadId | null {
   const unavailable =
     input.unavailableThreadIds instanceof Set
       ? input.unavailableThreadIds
       : input.unavailableThreadIds
         ? new Set(input.unavailableThreadIds)
+        : undefined;
+  const liveThreadIds =
+    input.liveThreadIds instanceof Set
+      ? input.liveThreadIds
+      : input.liveThreadIds
+        ? new Set(input.liveThreadIds)
         : undefined;
   return resolveSharedSuperbotConversationThreadId({
     projectId: input.projectId ?? null,
@@ -68,16 +76,21 @@ export function resolveSuperbotConversationThreadId(input: {
     provisionedThreadId: input.provisionedThreadId ?? null,
     voiceRouterThreadId: input.voiceRouterThreadId ?? null,
     unavailableThreadIds: unavailable,
+    liveThreadIds,
+    isLiveThread: input.isLiveThread,
   });
 }
 
 /**
  * Resolves the configured dedicated Superbot conversation id for an environment (or specific
- * project when `projectId` is given), falling back to legacy `voiceRouterThreadId` in global scope.
+ * project when `projectId` is given), falling back to legacy `voiceRouterThreadId` and live
+ * per-project Superbot entries in global scope.
  */
 export function resolveConfiguredSuperbotThreadId(
   settings: SuperbotSettingsLike | null | undefined,
   projectId?: ProjectId | null,
+  unavailableThreadIds?: ReadonlySet<ThreadId> | ReadonlyArray<ThreadId> | null,
+  liveThreadIds?: ReadonlySet<ThreadId> | ReadonlyArray<ThreadId> | null,
 ): ThreadId | null {
   if (!settings) return null;
   return resolveSuperbotConversationThreadId({
@@ -85,7 +98,95 @@ export function resolveConfiguredSuperbotThreadId(
     superbotThreadIdsByProject: settings.superbotThreadIdsByProject ?? null,
     superbotThreadId: settings.superbotThreadId ?? null,
     voiceRouterThreadId: settings.voiceRouterThreadId ?? null,
+    unavailableThreadIds: unavailableThreadIds ?? null,
+    liveThreadIds: liveThreadIds ?? null,
   });
+}
+
+function liveThreadIdsForEnvironment<
+  T extends Pick<SuperbotWorkspaceThread, "environmentId" | "id" | "archivedAt" | "deletedAt">,
+>(threads: ReadonlyArray<T>, environmentId: EnvironmentId): Set<ThreadId> {
+  const liveIds = new Set<ThreadId>();
+  for (const thread of threads) {
+    if (
+      thread.environmentId === environmentId &&
+      thread.deletedAt === null &&
+      thread.archivedAt === null
+    ) {
+      liveIds.add(thread.id);
+    }
+  }
+  return liveIds;
+}
+
+/**
+ * Resolves the effective `ProjectId` scope for Superbot thread lookup on an environment:
+ * - When `projectId` is provided and `settings.superbotThreadIdsByProject[projectId]` points to a
+ *   live (non-deleted, non-archived) thread in `threads`, returns `projectId` so per-project
+ *   Superbot isolation takes precedence.
+ * - Otherwise, if a live legacy global Superbot thread (`superbotThreadId` / `voiceRouterThreadId`)
+ *   exists in `threads`, returns `null` so legacy environments without a per-project entry continue
+ *   resolving their global Superbot thread.
+ * - When no `projectId` was provided (`projectId == null`) and no live global Superbot thread
+ *   exists, falls back to the first live per-project Superbot thread's `ProjectId`.
+ * - When a specific `projectId` was provided with neither a live per-project thread nor a live
+ *   global thread, returns `projectId` so per-project isolation is preserved.
+ */
+export function resolveScopedSuperbotProjectId<
+  T extends Pick<SuperbotWorkspaceThread, "environmentId" | "id" | "archivedAt" | "deletedAt">,
+>(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId | null;
+  readonly settings: SuperbotSettingsLike | null | undefined;
+  readonly threads: ReadonlyArray<T>;
+}): ProjectId | null {
+  const { environmentId, projectId = null, settings, threads } = input;
+  if (!settings) return projectId;
+
+  const liveIds = liveThreadIdsForEnvironment(threads, environmentId);
+  const byProject = settings.superbotThreadIdsByProject;
+
+  if (projectId !== null) {
+    const projectThreadId = byProject?.[projectId];
+    if (projectThreadId !== undefined && liveIds.has(projectThreadId)) {
+      return projectId;
+    }
+  }
+
+  if (
+    (settings.superbotThreadId != null && liveIds.has(settings.superbotThreadId)) ||
+    (settings.voiceRouterThreadId != null && liveIds.has(settings.voiceRouterThreadId))
+  ) {
+    return null;
+  }
+
+  if (projectId === null && byProject) {
+    for (const [configuredProjectId, configuredThreadId] of Object.entries(byProject)) {
+      if (liveIds.has(configuredThreadId)) {
+        return configuredProjectId as ProjectId;
+      }
+    }
+  }
+
+  return projectId;
+}
+
+/**
+ * Returns the `ProjectId` that owns `threadId` in `settings.superbotThreadIdsByProject`, or `null`
+ * if `threadId` is not mapped to a specific project.
+ */
+export function resolveProjectIdForSuperbotThread(input: {
+  readonly settings: SuperbotSettingsLike | null | undefined;
+  readonly threadId: ThreadId;
+}): ProjectId | null {
+  const byProject = input.settings?.superbotThreadIdsByProject;
+  if (!byProject) return null;
+  for (const [configuredProjectId, configuredThreadId] of Object.entries(byProject)) {
+    if (configuredThreadId === input.threadId) {
+      return configuredProjectId as ProjectId;
+    }
+  }
+  return null;
 }
 
 /**
@@ -100,11 +201,22 @@ export function resolveDedicatedSuperbotOwner<T extends SuperbotWorkspaceThread>
   const voiceRouterThreadIdsByEnv = new Map<EnvironmentId, ThreadId | null>();
   const allConfiguredSuperbotByEnv = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
   for (const [envId, config] of input.serverConfigs) {
+    const configured = collectConfiguredSuperbotThreadIds(config.settings);
+    const liveIds = liveThreadIdsForEnvironment(input.threads, envId);
+    const unavailableThreadIds = new Set<ThreadId>();
+    for (const candidateId of configured) {
+      if (!liveIds.has(candidateId)) unavailableThreadIds.add(candidateId);
+    }
     voiceRouterThreadIdsByEnv.set(
       envId,
-      resolveConfiguredSuperbotThreadId(config.settings, input.projectId ?? null),
+      resolveConfiguredSuperbotThreadId(
+        config.settings,
+        input.projectId ?? null,
+        unavailableThreadIds,
+        liveIds,
+      ),
     );
-    allConfiguredSuperbotByEnv.set(envId, collectConfiguredSuperbotThreadIds(config.settings));
+    allConfiguredSuperbotByEnv.set(envId, configured);
   }
   const resolved = resolveSuperbotThreads({
     threads: input.threads,

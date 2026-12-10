@@ -155,8 +155,9 @@ export function useSuperbotThread(input: {
     (shellSnapshot?.archivedThreads ?? []).map((thread) => thread.id),
   );
   const unavailableThreadIds = new Set<ThreadId>(archivedThreadIds);
+  let liveThreadIds: Set<ThreadId> | undefined;
   if (shellSnapshot !== null && Array.isArray(shellSnapshot.threads)) {
-    const liveThreadIds = new Set<ThreadId>(shellSnapshot.threads.map((thread) => thread.id));
+    liveThreadIds = new Set<ThreadId>(shellSnapshot.threads.map((thread) => thread.id));
     for (const threadId of Object.values(provisionedByEnv)) {
       liveThreadIds.add(threadId);
     }
@@ -208,6 +209,7 @@ export function useSuperbotThread(input: {
     provisionedThreadId: cachedSuperbotThreadId,
     voiceRouterThreadId: serverSettings?.voiceRouterThreadId,
     unavailableThreadIds,
+    ...(liveThreadIds !== undefined ? { liveThreadIds } : {}),
   });
   const configuredSuperbotThreadIds = new Set<ThreadId>(
     collectConfiguredSuperbotThreadIds(serverSettings),

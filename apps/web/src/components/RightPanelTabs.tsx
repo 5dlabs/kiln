@@ -47,6 +47,7 @@ import {
   Files,
   Globe2,
   MessagesSquare,
+  Monitor,
   Plus,
   TerminalSquare,
   Volume2Icon,
@@ -163,6 +164,7 @@ export interface RightPanelTabsProps {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddComputer?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -172,6 +174,7 @@ export interface RightPanelTabsProps {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  computerAvailable?: boolean;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -199,6 +202,7 @@ const SURFACE_DISABLED_REASONS = {
   files: "Files are only available when a project is open.",
   diff: "Diff is only available for server threads in Git repositories.",
   device: "Devices are only available from a thread.",
+  computer: "Computer is only available from a thread.",
   sideChat: "Side chats start after the first message.",
 } as const;
 
@@ -222,6 +226,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   files: "Available when a project is open.",
   diff: "Available for Git repositories.",
   device: "Available from a thread.",
+  computer: "Available from a thread.",
   sideChat: "Available after the first message.",
 } as const;
 
@@ -340,6 +345,7 @@ function RightPanelEmptyState(props: {
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
+  onAddComputer?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -349,6 +355,7 @@ function RightPanelEmptyState(props: {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  computerAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
   changeRequestTerms: ChangeRequestTerminology | undefined;
@@ -413,6 +420,15 @@ function RightPanelEmptyState(props: {
       available: props.deviceAvailable,
       disabledReason: SURFACE_UNAVAILABLE_HINTS.device,
       onClick: props.onAddDevice,
+    },
+    {
+      label: "Computer",
+      description: "View and drive the live Omarchy Space desktop.",
+      icon: Monitor,
+      shortcut: "C",
+      available: props.computerAvailable && props.onAddComputer !== undefined,
+      disabledReason: SURFACE_UNAVAILABLE_HINTS.computer,
+      onClick: () => props.onAddComputer?.(),
     },
     ...(props.onAddSideChat
       ? [
@@ -613,6 +629,8 @@ function surfaceTitle(
       return changeRequestLabels(changeRequestTerms).many;
     case "device":
       return surface.title ?? surface.target?.name ?? "Device";
+    case "computer":
+      return surface.title ?? "Computer";
     case "side-chat":
       return "Side chat";
     case "preview": {
@@ -713,6 +731,8 @@ function SurfaceIcon({
       ) : (
         <Smartphone className="size-3 shrink-0" />
       );
+    case "computer":
+      return <Monitor className="size-3 shrink-0" />;
   }
 }
 
@@ -1173,6 +1193,15 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       disabledReason: SURFACE_DISABLED_REASONS.device,
       onClick: props.onAddDevice,
     },
+    {
+      label: "Computer",
+      description: "View and drive the live Omarchy Space desktop.",
+      icon: Monitor,
+      shortcut: "C",
+      available: props.computerAvailable === true && props.onAddComputer !== undefined,
+      disabledReason: SURFACE_DISABLED_REASONS.computer,
+      onClick: () => props.onAddComputer?.(),
+    },
     ...(props.onAddSideChat
       ? [
           {
@@ -1573,6 +1602,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
+            onAddComputer={props.onAddComputer}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -1581,6 +1611,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
+            computerAvailable={props.computerAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

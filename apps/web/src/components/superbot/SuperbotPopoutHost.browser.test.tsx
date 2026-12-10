@@ -1130,6 +1130,12 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
         requireNamedAgent: true,
       }),
     );
+
+    // Clicking Open Superbot again with autoStartTalk automatically resumes listening once.
+    popOutSuperbot({ autoStartTalk: true });
+    await vi.waitFor(() => {
+      expect(harnessState.startVoiceConversation).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("hides realtime transcript while docked, shows lossless deduped transcript on undock, auto-scrolls conversation to latest, hides scrollbar tracks, and avoids layout overlaps", async () => {
@@ -1914,6 +1920,8 @@ describe("SuperbotPopoutHost durable Super Thread identity", () => {
 
     const speakerButton = screen.getByRole("button", { name: "Mute speaker" });
     const micButton = screen.getByRole("button", { name: "Mute microphone" });
+    await expect.element(speakerButton).toHaveTextContent("Mute speaker");
+    await expect.element(micButton).toHaveTextContent("Mute mic");
     await userEvent.click(speakerButton);
     expect(harnessState.setVoiceConversationSpeakerMuted).toHaveBeenCalledWith(true);
     expect(harnessState.setVoiceConversationMicMuted).not.toHaveBeenCalled();

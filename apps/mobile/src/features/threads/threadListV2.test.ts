@@ -37,6 +37,7 @@ import {
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
+  matchesThreadListV2StatusFilter,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SwipeActions,
   resolveThreadListV2SnoozePresets,
@@ -1812,5 +1813,170 @@ describe("queued messages keep a settled thread active", () => {
       ["settled", "slim"],
     ]);
     expect(layout.settledCount).toBe(1);
+  });
+});
+
+describe("status filtering", () => {
+  const makeRuntime = (status: NonNullable<EnvironmentThreadShell["runtime"]>["status"]) => ({
+    status,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: status === "failed" ? "boom" : null,
+    updatedAt: NOW,
+  });
+
+  const makeRun = (status: NonNullable<EnvironmentThreadShell["latestRun"]>["status"]) => ({
+    runId: RunId.make(`run-${status}`),
+    status,
+    requestedAt: NOW,
+    startedAt: NOW,
+    completedAt: status === "running" ? null : NOW,
+    assistantMessageId: null,
+  });
+
+  it("matches running, completed, stopped, and failed thread states", () => {
+    const running = makeThread({
+      id: ThreadId.make("running"),
+      title: "Running",
+      runtime: makeRuntime("running"),
+      latestRun: makeRun("running"),
+    });
+    const waiting = makeThread({
+      id: ThreadId.make("waiting"),
+      title: "Waiting",
+      runtime: makeRuntime("idle"),
+      latestRun: makeRun("completed"),
+    });
+    const completed = makeThread({
+      id: ThreadId.make("completed"),
+      title: "Completed",
+      runtime: makeRuntime("completed"),
+      latestRun: makeRun("completed"),
+    });
+    const interrupted = makeThread({
+      id: ThreadId.make("interrupted"),
+      title: "Interrupted",
+      runtime: makeRuntime("interrupted"),
+      latestRun: makeRun("interrupted"),
+    });
+    const cancelled = makeThread({
+      id: ThreadId.make("cancelled"),
+      title: "Cancelled",
+      runtime: null,
+      latestRun: makeRun("cancelled"),
+    });
+    const failed = makeThread({
+      id: ThreadId.make("failed"),
+      title: "Failed",
+      runtime: makeRuntime("failed"),
+      latestRun: makeRun("failed"),
+    });
+    const fresh = makeThread({
+      id: ThreadId.make("fresh"),
+      title: "Fresh",
+      runtime: null,
+      latestRun: null,
+    });
+
+    expect(matchesThreadListV2StatusFilter(running, "running")).toBe(true);
+    expect(matchesThreadListV2StatusFilter(waiting, "running")).toBe(true);
+    expect(matchesThreadListV2StatusFilter(completed, "running")).toBe(false);
+
+    expect(matchesThreadListV2StatusFilter(completed, "completed")).toBe(true);
+    expect(matchesThreadListV2StatusFilter(waiting, "completed")).toBe(false);
+
+    expect(matchesThreadListV2StatusFilter(interrupted, "stopped")).toBe(true);
+    expect(matchesThreadListV2StatusFilter(cancelled, "stopped")).toBe(true);
+    expect(matchesThreadListV2StatusFilter(failed, "stopped")).toBe(false);
+
+    expect(matchesThreadListV2StatusFilter(failed, "failed")).toBe(true);
+    expect(matchesThreadListV2StatusFilter(interrupted, "failed")).toBe(false);
+
+    expect(matchesThreadListV2StatusFilter(fresh, null)).toBe(true);
+    expect(matchesThreadListV2StatusFilter(fresh, "running")).toBe(false);
+    expect(matchesThreadListV2StatusFilter(fresh, "completed")).toBe(false);
+    expect(matchesThreadListV2StatusFilter(fresh, "stopped")).toBe(false);
+    expect(matchesThreadListV2StatusFilter(fresh, "failed")).toBe(false);
+  });
+
+  it("shows matching threads directly even when shelves are collapsed and combines with search", () => {
+    const runningThread = makeThread({
+      id: ThreadId.make("working-1"),
+      title: "Deploy pipeline",
+      runtime: makeRuntime("running"),
+      latestRun: makeRun("running"),
+    });
+    const completedActive = makeThread({
+      id: ThreadId.make("completed-active"),
+      title: "Deploy checklist",
+      runtime: makeRuntime("completed"),
+      latestRun: makeRun("completed"),
+    });
+    const completedSettled = makeThread({
+      id: ThreadId.make("completed-settled"),
+      title: "Older deploy",
+      settledOverride: "settled",
+      settledAt: NOW,
+      runtime: makeRuntime("completed"),
+      latestRun: makeRun("completed"),
+    });
+    const stoppedThread = makeThread({
+      id: ThreadId.make("stopped-1"),
+      title: "Aborted migration",
+      runtime: makeRuntime("interrupted"),
+      latestRun: makeRun("interrupted"),
+    });
+    const threads = [runningThread, completedActive, completedSettled, stoppedThread];
+
+    const runningLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      statusFilter: "running",
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: false,
+      settledShelfExpanded: false,
+    });
+    expect(runningLayout.items.map((item) => item.thread.id)).toEqual(["working-1"]);
+    expect(runningLayout.workingShelfHeaderIndex).toBeNull();
+
+    const completedLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      statusFilter: "completed",
+      searchQuery: "",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: false,
+      settledShelfExpanded: false,
+    });
+    expect(completedLayout.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      ["completed-active", "card"],
+      ["completed-settled", "slim"],
+    ]);
+    expect(completedLayout.settledShelfHeaderIndex).toBeNull();
+
+    const stoppedLayout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      statusFilter: "stopped",
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(stoppedLayout.items.map((item) => item.thread.id)).toEqual(["stopped-1"]);
+
+    const searchedCompleted = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      statusFilter: "completed",
+      searchQuery: "deploy",
+      now: NOW,
+    });
+    expect(searchedCompleted.items.map((item) => item.thread.id)).toEqual([
+      "completed-active",
+      "completed-settled",
+    ]);
   });
 });

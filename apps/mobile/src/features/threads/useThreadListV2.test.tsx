@@ -241,4 +241,29 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(loaded.layout.items).toHaveLength(160);
   expect(loaded.olderSettledShelf.isListed(threads[150]!)).toBe(true);
   expect(loaded.items).not.toBe(loading.items);
+
+  const runningThreads = threads.map((thread) =>
+    thread.id === "thread-0"
+      ? {
+          ...thread,
+          runtime: {
+            status: "running" as const,
+            activeRunId: null,
+            providerInstanceId: thread.providerInstanceId,
+            providerName: null,
+            lastError: null,
+            updatedAt: thread.updatedAt,
+          },
+        }
+      : thread,
+  );
+  await act(async () =>
+    root.render(
+      <Probe input={{ ...input, threads: runningThreads, statusFilter: "running" }} tab="chats" />,
+    ),
+  );
+  const filtered = seen.at(-1)!;
+  expect(filtered.layout.items.map((item) => item.thread.id)).toEqual(["thread-0"]);
+  expect(filtered.layout.settledCount).toBe(0);
+  expect(filtered.layout.hiddenSettledCount).toBe(0);
 });

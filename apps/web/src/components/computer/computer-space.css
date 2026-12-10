@@ -1,0 +1,67 @@
+/*
+ * Scoped Superbot tone overrides for ComputerSpaceViewer and ComputerSpaceCanvas.
+ * Clones cleanly into standalone about:blank popout windows without off-token
+ * arbitrary utility classes.
+ */
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"] {
+  background: var(--sb-bg, var(--background));
+  color: var(--sb-ink, var(--foreground));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-toolbar"] {
+  border-color: var(--sb-border, var(--border));
+  background: var(--sb-bg-elevated, var(--card));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-muted"] {
+  color: var(--sb-ink-muted, var(--muted-foreground));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-status-pill"] {
+  border-color: var(--sb-border, var(--border));
+  background: var(--sb-surface, var(--muted));
+  color: var(--sb-ink-secondary, var(--foreground));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-keyboard-pill"][data-captured="true"] {
+  border-color: var(--sb-amber-border, var(--ring));
+  background: var(--sb-amber-soft, var(--accent));
+  color: var(--sb-amber-bright, var(--foreground));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-keyboard-pill"][data-captured="false"] {
+  border-color: var(--sb-border, var(--border));
+  color: var(--sb-ink-muted, var(--muted-foreground));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-keyboard-pill"][data-captured="false"]:hover {
+  color: var(--sb-ink, var(--foreground));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-card"] {
+  border-color: var(--sb-border, var(--border));
+  background: var(--sb-bg-elevated, var(--card));
+}
+
+[data-slot="computer-space-viewer"][data-surface-tone="superbot"]
+  [data-slot="computer-space-error-card"] {
+  border-color: var(--sb-coral-border, var(--destructive));
+  background: var(--sb-bg-elevated, var(--card));
+}
+
+[data-slot="computer-space-stage"][data-surface-tone="superbot"] {
+  background: var(--sb-well, var(--background));
+}
+
+[data-slot="computer-space-stage"][data-surface-tone="superbot"]
+  [data-slot="computer-space-canvas"][data-focused="true"] {
+  box-shadow: inset 0 0 0 2px var(--sb-amber, var(--ring));
+}

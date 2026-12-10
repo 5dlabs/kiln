@@ -1,10 +1,12 @@
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import type { ThreadListStatusFilter } from "../../persistence/mobile-preferences";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@t3tools/contracts";
-import type {
-  HomeListFilterMenuEnvironment,
-  HomeListFilterMenuProject,
+import {
+  THREAD_LIST_STATUS_FILTER_OPTIONS,
+  type HomeListFilterMenuEnvironment,
+  type HomeListFilterMenuProject,
 } from "./home-list-filter-menu";
 
 export function ThreadListFilters(props: {
@@ -12,8 +14,10 @@ export function ThreadListFilters(props: {
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly selectedStatus: ThreadListStatusFilter | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onStatusChange: (status: ThreadListStatusFilter | null) => void;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
 }) {
@@ -22,6 +26,9 @@ export function ThreadListFilters(props: {
   );
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
+  );
+  const selectedStatus = THREAD_LIST_STATUS_FILTER_OPTIONS.find(
+    (status) => status.value === props.selectedStatus,
   );
   return (
     <ScrollView
@@ -85,7 +92,35 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      <ListFilterMenu
+        label={selectedStatus?.label ?? "All statuses"}
+        accessibilityLabel="Filter threads by status"
+        active={selectedStatus !== undefined}
+        actions={[
+          {
+            id: "all",
+            title: "All statuses",
+            state: props.selectedStatus === null ? "on" : "off",
+          },
+          ...THREAD_LIST_STATUS_FILTER_OPTIONS.map((status) => ({
+            id: status.value,
+            title: status.label,
+            state: status.value === props.selectedStatus ? ("on" as const) : ("off" as const),
+          })),
+        ]}
+        onSelect={(id) => {
+          if (id === "all") props.onStatusChange(null);
+          else {
+            const status = THREAD_LIST_STATUS_FILTER_OPTIONS.find(
+              (candidate) => candidate.value === id,
+            );
+            if (status) props.onStatusChange(status.value);
+          }
+        }}
+      />
+      {props.selectedEnvironmentId !== null ||
+      props.selectedProjectKey !== null ||
+      props.selectedStatus !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Reset thread filters"
@@ -93,6 +128,7 @@ export function ThreadListFilters(props: {
           onPress={() => {
             props.onEnvironmentChange(null);
             props.onProjectChange(null);
+            props.onStatusChange(null);
           }}
         >
           <SymbolView name="xmark.circle.fill" size={18} tintColorClassName="accent-icon-muted" />

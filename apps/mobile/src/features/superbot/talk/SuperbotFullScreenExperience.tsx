@@ -244,6 +244,7 @@ export interface SuperbotFullScreenExperienceProps {
   readonly unavailableError: string | null;
   readonly onCollapse: () => void;
   readonly onStartOrRetryTalk: (() => void) | null;
+  readonly onOpenComputer?: () => void;
 }
 
 /**
@@ -259,6 +260,7 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
     unavailableError,
     onCollapse,
     onStartOrRetryTalk,
+    onOpenComputer,
   } = props;
 
   const nowMs = useNowMinuteMs();
@@ -610,20 +612,49 @@ export function SuperbotFullScreenExperience(props: SuperbotFullScreenExperience
             </Text>
           </Pressable>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Kilne voice options"
-            accessibilityState={{ expanded: openPopover === "voice" }}
-            onPress={() => setOpenPopover((cur) => (cur === "voice" ? null : "voice"))}
-            className="size-[44px] items-center justify-center rounded-full active:opacity-75"
-          >
-            <SymbolView
-              name="ellipsis"
-              size={19}
-              tintColor={SUPERBOT_PALETTE.ivory}
-              type="monochrome"
-            />
-          </Pressable>
+          <View className="flex-row items-center gap-1">
+            {onOpenComputer ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Open computer"
+                accessibilityHint="Opens the environment's Computer Space full screen"
+                onPress={onOpenComputer}
+                className="min-h-[36px] flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-75"
+                style={{
+                  backgroundColor: SUPERBOT_PALETTE.surface,
+                  borderColor: SUPERBOT_PALETTE.border,
+                }}
+              >
+                <SymbolView
+                  name="desktopcomputer"
+                  size={15}
+                  tintColor={SUPERBOT_PALETTE.ivory}
+                  type="monochrome"
+                />
+                <Text
+                  textRole="caption"
+                  style={{ color: SUPERBOT_PALETTE.ivory }}
+                  className="font-t3-medium"
+                >
+                  Computer
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Kilne voice options"
+              accessibilityState={{ expanded: openPopover === "voice" }}
+              onPress={() => setOpenPopover((cur) => (cur === "voice" ? null : "voice"))}
+              className="size-[44px] items-center justify-center rounded-full active:opacity-75"
+            >
+              <SymbolView
+                name="ellipsis"
+                size={19}
+                tintColor={SUPERBOT_PALETTE.ivory}
+                type="monochrome"
+              />
+            </Pressable>
+          </View>
         </View>
 
         {/* Scope Bar: Harness + Work Thread + Project + Running Count */}

@@ -37,6 +37,7 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
+import type { ThreadListStatusFilter } from "../../persistence/mobile-preferences";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 
 import {
@@ -294,6 +295,35 @@ export function resolveThreadListV2Status(
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
   return "ready";
+}
+
+export function matchesThreadListV2StatusFilter(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "latestRun">,
+  statusFilter: ThreadListStatusFilter | null | undefined,
+): boolean {
+  if (statusFilter == null) return true;
+  const effectiveStatus = thread.runtime?.status ?? thread.latestRun?.status ?? null;
+  switch (statusFilter) {
+    case "running":
+      return (
+        effectiveStatus === "preparing" ||
+        effectiveStatus === "queued" ||
+        effectiveStatus === "starting" ||
+        effectiveStatus === "running" ||
+        effectiveStatus === "waiting" ||
+        effectiveStatus === "idle"
+      );
+    case "completed":
+      return effectiveStatus === "completed";
+    case "stopped":
+      return (
+        effectiveStatus === "interrupted" ||
+        effectiveStatus === "cancelled" ||
+        effectiveStatus === "rolled_back"
+      );
+    case "failed":
+      return effectiveStatus === "failed";
+  }
 }
 
 function parseTimestampMs(isoDate: string): number {
@@ -657,6 +687,7 @@ export function buildThreadListV2Items(input: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
   }> | null;
+  readonly statusFilter?: ThreadListStatusFilter | null;
   readonly searchQuery: string;
   readonly matchedThreadKeys?: ReadonlySet<string>;
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
@@ -707,7 +738,8 @@ export function buildThreadListV2Items(input: {
       thread.archivedAt === null &&
       isListedThreadLineage(thread.lineage) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
-      (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+      (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)) &&
+      matchesThreadListV2StatusFilter(thread, input.statusFilter),
   );
   // The same matches as the command palette, typo fallback included. Only
   // listed threads are ranked: a hidden exact match must not turn typos off.
@@ -799,6 +831,11 @@ export function buildThreadListV2Items(input: {
     };
   }
 
+  const orderedPinned = applyPendingThreadOrder(
+    sortPinnedThreadsByOrderKey(pinned),
+    "pinned",
+    pending,
+  );
   const orderedActive = workingShelfEnabled
     ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
     : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
@@ -807,6 +844,81 @@ export function buildThreadListV2Items(input: {
     (left, right) =>
       parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
   );
+  const orderedSettled = sortSettledThreadsReusingLast(settled);
+
+  if (input.statusFilter != null) {
+    // Filtering by status lists every match directly across shelves so collapsed
+    // Working/Snoozed/Settled shelves do not hide matching threads.
+    const items: ThreadListV2Item[] = [];
+    for (const thread of orderedPinned) {
+      items.push({
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned: true,
+        wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+        isLast: false,
+      });
+    }
+    for (const thread of orderedActive) {
+      items.push({
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned: false,
+        wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+        isLast: false,
+      });
+    }
+    for (const thread of orderedWorking) {
+      items.push({
+        thread,
+        variant: "card",
+        snoozed: false,
+        pinned: false,
+        wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+        isLast: false,
+      });
+    }
+    for (const thread of orderedSnoozed) {
+      items.push({
+        thread,
+        variant: "slim",
+        snoozed: true,
+        pinned: false,
+        wokeAt: null,
+        isLast: false,
+      });
+    }
+    for (const thread of orderedSettled) {
+      items.push({
+        thread,
+        variant: "slim",
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast: false,
+      });
+    }
+    const last = items.at(-1);
+    if (last) {
+      items[items.length - 1] = { ...last, isLast: true };
+    }
+    return {
+      items,
+      hiddenSettledCount: 0,
+      listedSettledThreads: [],
+      workingCount: 0,
+      workingShelfHeaderIndex: null,
+      snoozedCount: 0,
+      snoozedShelfHeaderIndex: null,
+      settledCount: 0,
+      settledShelfHeaderIndex: null,
+      nextSnoozeWakeAt,
+      contentOnlyThreadKeys,
+    };
+  }
+
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const visibleWorking =
     input.workingShelfExpanded === true
@@ -820,7 +932,6 @@ export function buildThreadListV2Items(input: {
       : orderedSnoozed.filter(
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
         );
-  const orderedSettled = sortSettledThreadsReusingLast(settled);
   const listedSettled =
     input.isListedSettled === undefined
       ? orderedSettled
@@ -846,11 +957,7 @@ export function buildThreadListV2Items(input: {
         );
 
   const items: ThreadListV2Item[] = [];
-  for (const thread of applyPendingThreadOrder(
-    sortPinnedThreadsByOrderKey(pinned),
-    "pinned",
-    pending,
-  )) {
+  for (const thread of orderedPinned) {
     items.push({
       thread,
       variant: "card",

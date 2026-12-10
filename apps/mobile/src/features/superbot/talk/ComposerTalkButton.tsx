@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useEffect, useMemo } from "react";
-import { Modal, Platform, Pressable, View } from "react-native";
+import { Modal, Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -22,6 +22,7 @@ import { useEnvironmentScope, usePreparedConnection } from "../../../state/sessi
 import { LIVE_TALK_VERIFIED } from "../SuperbotRouteScreen";
 import {
   resolveDedicatedSuperbotOwner,
+  resolveScopedSuperbotProjectId,
   resolveSuperbotModelSelection,
 } from "../superbotSession.logic";
 import { liveKitTalkAvailable } from "./liveKitTalkRoom";
@@ -37,6 +38,7 @@ import {
   stopMobileTalk,
   useMobileTalk,
   useMobileTalkPresentation,
+  type MobileTalkRetryOverride,
 } from "./mobileTalkSession";
 import { SuperbotFullScreenExperience } from "./SuperbotFullScreenExperience";
 import { SuperbotOpenGlyph } from "./SuperbotOpenGlyph";
@@ -49,8 +51,8 @@ import {
 import { ComposerTalkVoiceMode, type CombinedVoiceComposer } from "./ComposerTalkVoiceMode";
 import { createSuperbotTalkPorts } from "./superbotTalkPorts";
 
-function isIosDraftOneTapEntry(isDraft: boolean | undefined): boolean {
-  return Platform.OS === "ios" && isDraft === true;
+function isOneTapSuperbotEntry(isDraft: boolean | undefined): boolean {
+  return isDraft === true;
 }
 
 export function ComposerTalkBanner(props: {
@@ -68,7 +70,7 @@ export function ComposerTalkBanner(props: {
   const ownsTarget =
     target?.environmentId === props.environmentId && target.threadId === props.threadId;
   const committedModel = useThreadShell(ownsTarget ? target : null)?.modelSelection;
-  const oneTapEntry = isIosDraftOneTapEntry(props.isDraft);
+  const oneTapEntry = isOneTapSuperbotEntry(props.isDraft);
   const controlledOpen = oneTapEntry && modalState.openEnvironmentId === props.environmentId;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the dedicated Talk session on the main chat's real model selection
@@ -120,6 +122,13 @@ export function ComposerTalkBanner(props: {
               unavailableError={modalState.unavailableError}
               onCollapse={collapseOneTapModal}
               onStartOrRetryTalk={modalState.onRetry}
+              onOpenComputer={() => {
+                closeMobileTalkView();
+                navigation.navigate("ComputerSpace", {
+                  environmentId: props.environmentId,
+                  returnToSuperbot: true,
+                });
+              }}
             />
           ) : null}
         </Modal>
@@ -281,6 +290,7 @@ export function ComposerTalkBanner(props: {
 
 export function ComposerTalkButton(props: {
   readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId | null;
   readonly serverConfig: T3ServerConfig | null;
   readonly connected: boolean;
   readonly isDraft?: boolean;
@@ -296,15 +306,23 @@ export function ComposerTalkButton(props: {
   const capabilities = props.serverConfig?.environment.capabilities;
   const threads = useThreadShells();
   const serverConfigs = useServerConfigs();
-  const { environmentId } = props;
+  const { environmentId, projectId = null } = props;
   const superbotThread = useMemo(() => {
-    const config = serverConfigs.get(environmentId);
+    const config = serverConfigs.get(environmentId) ?? props.serverConfig;
     if (!config) return null;
+    const envThreads = threads.filter((thread) => thread.environmentId === environmentId);
+    const scopedProjectId = resolveScopedSuperbotProjectId({
+      environmentId,
+      projectId,
+      settings: config.settings,
+      threads: envThreads,
+    });
     return resolveDedicatedSuperbotOwner({
-      threads: threads.filter((thread) => thread.environmentId === environmentId),
+      threads: envThreads,
       serverConfigs: new Map([[environmentId, config]]),
+      projectId: scopedProjectId,
     }).superbotThread;
-  }, [environmentId, serverConfigs, threads]);
+  }, [environmentId, projectId, props.serverConfig, serverConfigs, threads]);
   const superbotModelSelection =
     superbotThread === null ? null : resolveSuperbotModelSelection({ superbotThread });
   const provider = props.serverConfig?.providers.find(
@@ -312,7 +330,7 @@ export function ComposerTalkButton(props: {
   );
   const active = isMobileTalkActive(talk.state);
   const isConnecting = talk.state.phase === "connecting" || talk.state.phase === "reconnecting";
-  const oneTapEntry = isIosDraftOneTapEntry(props.isDraft);
+  const oneTapEntry = isOneTapSuperbotEntry(props.isDraft);
 
   const block = superbotTalkBlock({
     connected: props.connected && prepared !== null,
@@ -355,18 +373,18 @@ export function ComposerTalkButton(props: {
       superbotModelSelection !== null;
 
     const launch = canStartTalk
-      ? () => {
-          const talkTarget = {
+      ? (override?: MobileTalkRetryOverride) => {
+          const talkTarget = override?.target ?? {
             environmentId: superbotThread.environmentId,
             threadId: superbotThread.id,
             modelSelection: superbotModelSelection,
           };
-          const resolvedTitle = superbotThread.title || "Kilne";
+          const resolvedTitle = override?.targetTitle ?? (superbotThread.title || "Kilne");
           ensureMobileTalkSession({
             target: talkTarget,
             targetTitle: resolvedTitle,
             createPorts: () =>
-              createSuperbotTalkPorts(superbotThread.environmentId, superbotThread.id, prepared),
+              createSuperbotTalkPorts(talkTarget.environmentId, talkTarget.threadId, prepared),
           });
           openMobileTalkView({
             environmentId: props.environmentId,

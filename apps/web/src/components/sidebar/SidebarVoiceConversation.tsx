@@ -26,7 +26,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 function openSuperbot() {
-  popOutSuperbot();
+  popOutSuperbot({ autoStartTalk: true });
 }
 
 /**

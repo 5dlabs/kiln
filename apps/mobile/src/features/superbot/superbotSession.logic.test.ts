@@ -19,6 +19,8 @@ import {
   isSameSuperbotModelSelection,
   resolveConfiguredSuperbotThreadId,
   resolveDedicatedSuperbotOwner,
+  resolveProjectIdForSuperbotThread,
+  resolveScopedSuperbotProjectId,
   resolveSuperbotConversationThreadId,
   resolveSuperbotModelSelection,
 } from "./superbotSession.logic";
@@ -373,4 +375,176 @@ describe("Superbot independent T3 harness/model selection", () => {
     expect(betaOwner.superbotThread?.id).toBe(superBeta);
     expect(betaOwner.watchableThreads.map((t) => t.id)).toEqual([THREAD_TASK_1]);
   });
+
+  it("ignores deleted legacy global Superbot IDs and falls back to a live candidate", () => {
+    const projectAlpha = ProjectId.make("project-alpha");
+    const superAlpha = ThreadId.make("thread-super-alpha");
+    const threads = [
+      { ...threadFixture({ id: THREAD_SUPER, title: "Deleted Global" }), deletedAt: "2026-12-01T00:00:00.000Z" },
+      threadFixture({ id: THREAD_LEGACY, title: "Legacy Router" }),
+      threadFixture({ id: superAlpha, title: "Superbot · Alpha" }),
+      threadFixture({ id: THREAD_TASK_1, title: "Build API" }),
+    ];
+    const serverConfigs = new Map([
+      [
+        ENV_A,
+        {
+          settings: {
+            superbotThreadId: THREAD_SUPER,
+            voiceRouterThreadId: THREAD_LEGACY,
+            superbotThreadIdsByProject: {
+              [projectAlpha]: superAlpha,
+            },
+          },
+        },
+      ],
+    ]);
+
+    const globalOwner = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs,
+      projectId: null,
+    });
+    expect(globalOwner.superbotThread?.id).toBe(THREAD_LEGACY);
+    expect(globalOwner.watchableThreads.map((t) => t.id)).toEqual([THREAD_TASK_1]);
+
+    const projectOwner = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs,
+      projectId: projectAlpha,
+    });
+    expect(projectOwner.superbotThread?.id).toBe(superAlpha);
+  });
+
+  it("falls back to a live per-project Superbot thread when global Superbot IDs are dead and projectId is null", () => {
+    const projectAlpha = ProjectId.make("project-alpha");
+    const projectBeta = ProjectId.make("project-beta");
+    const deadAlpha = ThreadId.make("superbot:project:dead-alpha");
+    const liveBeta = ThreadId.make("superbot:project:live-beta");
+    const threads = [
+      { ...threadFixture({ id: THREAD_SUPER, title: "Deleted Global" }), deletedAt: "2026-12-01T00:00:00.000Z" },
+      threadFixture({ id: liveBeta, title: "Superbot · Beta" }),
+      threadFixture({ id: THREAD_TASK_1, title: "Build API" }),
+    ];
+    const serverConfigs = new Map([
+      [
+        ENV_A,
+        {
+          settings: {
+            superbotThreadId: THREAD_SUPER,
+            voiceRouterThreadId: THREAD_LEGACY,
+            superbotThreadIdsByProject: {
+              [projectAlpha]: deadAlpha,
+              [projectBeta]: liveBeta,
+            },
+          },
+        },
+      ],
+    ]);
+
+    const owner = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs,
+      projectId: null,
+    });
+    expect(owner.isDedicatedSuperThread).toBe(true);
+    expect(owner.superbotThread?.id).toBe(liveBeta);
+    expect(owner.watchableThreads.map((t) => t.id)).toEqual([THREAD_TASK_1]);
+  });
 });
+
+describe("resolveScopedSuperbotProjectId", () => {
+  const PROJ_A = ProjectId.make("project-a");
+  const PROJ_B = ProjectId.make("project-b");
+  const SUPER_A = ThreadId.make("thread-super-a");
+  const SUPER_B = ThreadId.make("thread-super-b");
+
+  it("prefers a live per-project Superbot thread over a legacy global thread", () => {
+    const threads = [
+      threadFixture({ id: THREAD_SUPER, title: "Global Superbot" }),
+      threadFixture({ id: SUPER_A, title: "Superbot · A" }),
+    ];
+    expect(
+      resolveScopedSuperbotProjectId({
+        environmentId: ENV_A,
+        projectId: PROJ_A,
+        settings: {
+          superbotThreadId: THREAD_SUPER,
+          voiceRouterThreadId: null,
+          superbotThreadIdsByProject: { [PROJ_A]: SUPER_A },
+        },
+        threads,
+      }),
+    ).toBe(PROJ_A);
+  });
+
+  it("falls back to null when the requested project has no per-project thread but a live legacy global exists", () => {
+    const threads = [
+      threadFixture({ id: THREAD_SUPER, title: "Global Superbot" }),
+      threadFixture({ id: SUPER_A, title: "Superbot · A" }),
+    ];
+    expect(
+      resolveScopedSuperbotProjectId({
+        environmentId: ENV_A,
+        projectId: PROJ_B,
+        settings: {
+          superbotThreadId: THREAD_SUPER,
+          voiceRouterThreadId: null,
+          superbotThreadIdsByProject: { [PROJ_A]: SUPER_A },
+        },
+        threads,
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to the first live per-project Superbot when projectId is null and no live global exists", () => {
+    const threads = [
+      { ...threadFixture({ id: THREAD_SUPER, title: "Deleted Global" }), deletedAt: "2026-12-01T00:00:00.000Z" },
+      threadFixture({ id: SUPER_B, title: "Superbot · B" }),
+    ];
+    expect(
+      resolveScopedSuperbotProjectId({
+        environmentId: ENV_A,
+        projectId: null,
+        settings: {
+          superbotThreadId: THREAD_SUPER,
+          voiceRouterThreadId: null,
+          superbotThreadIdsByProject: { [PROJ_A]: SUPER_A, [PROJ_B]: SUPER_B },
+        },
+        threads,
+      }),
+    ).toBe(PROJ_B);
+  });
+
+  it("preserves per-project isolation when a specific project has neither a per-project nor global Superbot thread", () => {
+    const threads = [threadFixture({ id: SUPER_A, title: "Superbot · A" })];
+    expect(
+      resolveScopedSuperbotProjectId({
+        environmentId: ENV_A,
+        projectId: PROJ_B,
+        settings: {
+          superbotThreadId: null,
+          voiceRouterThreadId: null,
+          superbotThreadIdsByProject: { [PROJ_A]: SUPER_A },
+        },
+        threads,
+      }),
+    ).toBe(PROJ_B);
+  });
+});
+
+describe("resolveProjectIdForSuperbotThread", () => {
+  it("resolves the owning projectId for a per-project Superbot thread and null otherwise", () => {
+    const PROJ_A = ProjectId.make("project-a");
+    const SUPER_A = ThreadId.make("thread-super-a");
+    const settings = {
+      superbotThreadId: null,
+      voiceRouterThreadId: null,
+      superbotThreadIdsByProject: { [PROJ_A]: SUPER_A },
+    };
+    expect(resolveProjectIdForSuperbotThread({ settings, threadId: SUPER_A })).toBe(PROJ_A);
+    expect(resolveProjectIdForSuperbotThread({ settings, threadId: THREAD_SUPER })).toBeNull();
+    expect(resolveProjectIdForSuperbotThread({ settings: null, threadId: SUPER_A })).toBeNull();
+  });
+});
+

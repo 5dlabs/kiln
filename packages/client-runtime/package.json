@@ -7,6 +7,10 @@
       "types": "./src/superbot/status.ts",
       "default": "./src/superbot/status.ts"
     },
+    "./virtual-machine-provisioning": {
+      "types": "./src/virtualMachineProvisioning.ts",
+      "default": "./src/virtualMachineProvisioning.ts"
+    },
     "./assembly-highlighting": {
       "types": "./src/assemblyHighlighting.ts",
       "default": "./src/assemblyHighlighting.ts"

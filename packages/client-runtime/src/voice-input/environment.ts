@@ -325,6 +325,9 @@ export const enrollEnvironmentNamedTalkDevice = Effect.fn(
   });
 });
 
+const INSECURE_NAMED_TALK_MESSAGE =
+  "Talk from another device needs an encrypted (https) connection, and this environment is connected over plain http. Connect this device through T3 Connect, or use Talk on the host computer.";
+
 /**
  * Resolves the Named Talk WebSocket URL: HTTPS/WSS remote connections mint a proof-bound
  * `voice-named-talk` ticket with DPoP (enrolling or requesting owner approval on missing/rotated
@@ -340,7 +343,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
   }
   if (preparedUrl.protocol !== "https:") {
     return yield* new RemoteEnvironmentAuthFetchError({
-      message: "Remote Named Talk requires an encrypted https/wss endpoint.",
+      message: INSECURE_NAMED_TALK_MESSAGE,
       cause: `insecure-protocol:${preparedUrl.protocol}`,
     });
   }
@@ -434,7 +437,7 @@ export const getEnvironmentNamedTalkSocketUrl = Effect.fn(
   const url = new URL(path, endpoint);
   if (url.protocol !== "https:") {
     return yield* new RemoteEnvironmentAuthFetchError({
-      message: "Remote Named Talk requires an encrypted https/wss endpoint.",
+      message: INSECURE_NAMED_TALK_MESSAGE,
       cause: `insecure-protocol:${url.protocol}`,
     });
   }

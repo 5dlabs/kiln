@@ -18,8 +18,8 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { ArrowRightLeftIcon } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { ArrowRightLeftIcon, MonitorIcon } from "lucide-react";
+import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 
 import { isElectron } from "../../env";
 import {
@@ -64,6 +64,12 @@ import {
   useSuperbotActivityValue,
 } from "./superbotSurfaceStore";
 
+const ComputerSpaceViewer = lazy(() =>
+  import("../computer/ComputerSpaceViewer").then((module) => ({
+    default: module.ComputerSpaceViewer,
+  })),
+);
+
 const pendingSends = new Set<string>();
 const sendListeners = new Set<() => void>();
 const sendErrors = new Map<string, string>();
@@ -101,6 +107,7 @@ export function SuperBotWindow() {
   const [selectedKey, setSelectedKey] = useState<string | null>(() =>
     localStorage.getItem("t3.superbot.selected"),
   );
+  const [computerOpen, setComputerOpen] = useState(false);
   const selected = threads.find((thread) => keyFor(thread) === selectedKey);
 
   function select(key: string) {
@@ -118,7 +125,21 @@ export function SuperBotWindow() {
   return (
     <main className="flex h-dvh flex-col gap-4 overflow-auto bg-background p-4 text-foreground">
       <header className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-semibold">Super Bot</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-lg font-semibold">Super Bot</h1>
+          <Button
+            type="button"
+            size="sm"
+            variant={computerOpen ? "secondary" : "outline"}
+            data-slot="superbot-window-computer-toggle"
+            aria-pressed={computerOpen}
+            aria-label={computerOpen ? "Hide Computer viewer" : "Show Computer viewer"}
+            onClick={() => setComputerOpen((prev) => !prev)}
+          >
+            <MonitorIcon className="size-3.5" aria-hidden="true" />
+            <span>Computer</span>
+          </Button>
+        </div>
         <select
           aria-label="Target chat"
           className="max-w-64 rounded-lg border bg-background p-2 text-sm"
@@ -134,6 +155,21 @@ export function SuperBotWindow() {
         </select>
       </header>
       <VoiceConversationPanel snapshot={voice} onStop={stopVoiceConversation} />
+      {computerOpen ? (
+        <section
+          data-slot="superbot-window-computer-pane"
+          aria-label="Computer viewer"
+          className="min-h-[380px] overflow-hidden rounded-xl border border-border/70"
+        >
+          <Suspense fallback={null}>
+            <ComputerSpaceViewer
+              environmentId={selected?.environmentId ?? null}
+              visible={computerOpen}
+              surfaceTone="t3"
+            />
+          </Suspense>
+        </section>
+      ) : null}
       {selected ? <RuntimeStatus thread={selected} /> : null}
       <section
         aria-label="Live thread streams"

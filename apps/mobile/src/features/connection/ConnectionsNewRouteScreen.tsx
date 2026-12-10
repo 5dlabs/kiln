@@ -12,7 +12,15 @@ import {
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useState } from "react";
+import {
+  formatVirtualMachinePhaseLabel,
+  parseVirtualMachineProvisioningInput,
+  provisionVirtualMachine,
+  VIRTUAL_MACHINE_PRESETS,
+  type VirtualMachinePresetId,
+  type VirtualMachineProvisioningPhase,
+} from "@t3tools/client-runtime/virtual-machine-provisioning";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,7 +29,9 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
+import { NativeSwitch } from "../../components/ui/NativeSwitch";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -251,6 +261,17 @@ function PairingForm({
             </Text>
           </View>
 
+          <VirtualMachineProvisionSection
+            routeFor={routeFor}
+            onPaired={() => {
+              if (!navigation.canGoBack()) {
+                navigation.dispatch(StackActions.replace("Home"));
+              } else {
+                leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+              }
+            }}
+          />
+
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
         </View>
       </ScrollView>
@@ -384,6 +405,259 @@ function T3ConnectSection() {
   );
 }
 
+function VirtualMachineProvisionSection({
+  routeFor,
+  onPaired,
+}: {
+  readonly routeFor: EnvironmentId | undefined;
+  readonly onPaired: () => void;
+}) {
+  const { onChangeConnectionPairingUrl, onConnectPress } = useRemoteConnections();
+  const [expanded, setExpanded] = useState(false);
+  const [controllerUrl, setControllerUrl] = useState("");
+  const [controllerToken, setControllerToken] = useState("");
+  const [vmName, setVmName] = useState("");
+  const [preset, setPreset] = useState<VirtualMachinePresetId>("standard");
+  const [persistentWorkspace, setPersistentWorkspace] = useState(true);
+  const [phase, setPhase] = useState<VirtualMachineProvisioningPhase | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isProvisioning, setIsProvisioning] = useState(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts any in-flight VM provisioning request if the screen unmounts
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    },
+    [],
+  );
+
+  const handleProvision = async () => {
+    setError(null);
+    let parsed: ReturnType<typeof parseVirtualMachineProvisioningInput>;
+    try {
+      parsed = parseVirtualMachineProvisioningInput({
+        controllerUrl,
+        controllerToken,
+        name: vmName,
+        preset,
+        persistentWorkspace,
+      });
+    } catch (validationError) {
+      setError(
+        validationError instanceof Error
+          ? validationError.message
+          : "Enter a valid provisioning configuration.",
+      );
+      return;
+    }
+
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setIsProvisioning(true);
+    setPhase("pending");
+    setStatusMessage(formatVirtualMachinePhaseLabel("pending"));
+
+    try {
+      const provisioned = await provisionVirtualMachine(parsed, {
+        signal: controller.signal,
+        onStatusChange: (status) => {
+          setPhase(status.phase);
+          setStatusMessage(status.message ?? formatVirtualMachinePhaseLabel(status.phase));
+        },
+      });
+      setPhase("pairing");
+      setStatusMessage(formatVirtualMachinePhaseLabel("pairing"));
+      const pairingUrl = buildPairingUrl(provisioned.hostUrl, provisioned.pairingCode);
+      onChangeConnectionPairingUrl(pairingUrl);
+      const outcome = await onConnectPress(pairingUrl, routeFor);
+      if (!outcome.ok) {
+        setError(outcome.error ?? "Failed to pair with the provisioned virtual machine.");
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        return;
+      }
+      setPhase("ready");
+      setStatusMessage(formatVirtualMachinePhaseLabel("ready"));
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onPaired();
+    } catch (provisionError) {
+      if (controller.signal.aborted) return;
+      setPhase("failed");
+      setError(
+        provisionError instanceof Error
+          ? provisionError.message
+          : "Failed to provision virtual machine.",
+      );
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setIsProvisioning(false);
+    }
+  };
+
+  return (
+    <View collapsable={false} className="gap-2">
+      <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+        Or provision a virtual machine
+      </Text>
+      {!expanded ? (
+        <ListRow
+          label="Virtual machine"
+          description="Boot a dedicated Omarchy KubeVirt VM with T3 Server and Computer Space."
+          onPress={() => setExpanded(true)}
+        />
+      ) : (
+        <View
+          collapsable={false}
+          className="gap-3 rounded-[26px] border-continuous border border-transparent bg-grouped-card p-4"
+        >
+          <View className="flex-row items-center justify-between gap-2">
+            <Text className="text-base font-t3-semibold text-foreground">
+              Omarchy Virtual Machine
+            </Text>
+            {!isProvisioning ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Collapse virtual machine form"
+                onPress={() => setExpanded(false)}
+                className="px-2 py-1 active:opacity-70"
+              >
+                <Text className="text-sm text-foreground-muted">Hide</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View className="gap-1.5">
+            <Text className="text-xs font-t3-medium text-foreground-muted">Size preset</Text>
+            <View className="flex-row gap-2">
+              {VIRTUAL_MACHINE_PRESETS.map((option) => {
+                const selected = preset === option.id;
+                return (
+                  <Pressable
+                    key={option.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected, disabled: isProvisioning }}
+                    disabled={isProvisioning}
+                    onPress={() => setPreset(option.id)}
+                    className={cn(
+                      "flex-1 rounded-2xl border px-3 py-2",
+                      selected
+                        ? "border-primary bg-primary/10"
+                        : "border-border-subtle bg-screen/60",
+                    )}
+                  >
+                    <Text className="text-sm font-t3-semibold text-foreground">{option.label}</Text>
+                    <Text className="text-xs text-foreground-muted">{option.specSummary}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View className="overflow-hidden rounded-2xl border border-border-subtle bg-screen/40">
+            <PairingInputRow
+              label="Controller"
+              keyboardType="url"
+              placeholder="https://spaces.example.com"
+              value={controllerUrl}
+              editable={!isProvisioning}
+              onChangeText={(value) => {
+                setControllerUrl(value);
+                setError(null);
+              }}
+            />
+            <View className="ml-4 border-t border-border-subtle" />
+            <PairingInputRow
+              label="Token"
+              placeholder="Optional bearer token"
+              secureTextEntry
+              value={controllerToken}
+              editable={!isProvisioning}
+              onChangeText={(value) => {
+                setControllerToken(value);
+                setError(null);
+              }}
+            />
+            <View className="ml-4 border-t border-border-subtle" />
+            <PairingInputRow
+              label="Name"
+              placeholder="omarchy-work (optional)"
+              value={vmName}
+              editable={!isProvisioning}
+              onChangeText={(value) => {
+                setVmName(value);
+                setError(null);
+              }}
+            />
+          </View>
+
+          <View className="flex-row items-center justify-between gap-3 px-1">
+            <View className="min-w-0 flex-1">
+              <Text className="text-sm font-t3-medium text-foreground">Persistent /workspace</Text>
+              <Text className="text-xs text-foreground-muted">
+                Keep repositories and files across VM restarts
+              </Text>
+            </View>
+            <NativeSwitch
+              accessibilityLabel="Persistent workspace volume"
+              value={persistentWorkspace}
+              disabled={isProvisioning}
+              onValueChange={setPersistentWorkspace}
+            />
+          </View>
+
+          {statusMessage && isProvisioning ? (
+            <Text accessibilityLiveRegion="polite" className="text-xs text-foreground-muted">
+              {phase ? `${statusMessage}` : statusMessage}
+            </Text>
+          ) : null}
+
+          {error ? (
+            <Text accessibilityLiveRegion="polite" className="text-xs text-danger-foreground">
+              {error}
+            </Text>
+          ) : null}
+
+          <View className="flex-row items-center gap-2 pt-1">
+            <View className="flex-1">
+              <Button
+                label={isProvisioning ? "Provisioning…" : "Provision & Connect"}
+                tone="primary"
+                fullWidth
+                size="compact"
+                loading={isProvisioning}
+                disabled={isProvisioning || controllerUrl.trim().length === 0}
+                onPress={() => {
+                  void handleProvision();
+                }}
+              />
+            </View>
+            {isProvisioning ? (
+              <Button
+                label="Cancel"
+                tone="secondary"
+                size="compact"
+                onPress={() => {
+                  abortControllerRef.current?.abort();
+                  abortControllerRef.current = null;
+                  setIsProvisioning(false);
+                  setPhase(null);
+                  setStatusMessage(null);
+                }}
+              />
+            ) : null}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 function PairingInputRow({
   label,
   ...inputProps
@@ -395,7 +669,7 @@ function PairingInputRow({
       <Text
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        className="w-20 text-base leading-[23px] text-foreground-muted"
+        className="w-24 text-base leading-[23px] text-foreground-muted"
       >
         {label}
       </Text>

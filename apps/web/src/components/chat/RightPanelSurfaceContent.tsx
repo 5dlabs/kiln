@@ -32,6 +32,9 @@ const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
+const ComputerPanel = lazy(() =>
+  import("../computer/ComputerPanel").then((module) => ({ default: module.ComputerPanel })),
+);
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 type RightPanelTerminalProps = Omit<
@@ -65,6 +68,8 @@ export function RightPanelSurfaceContent(props: {
   readonly threadRef: ScopedThreadRef;
   readonly environmentId: EnvironmentId;
   readonly visible: boolean;
+  readonly maximized?: boolean;
+  readonly onToggleMaximized?: () => void;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly configuredPreviewUrls: ReadonlyArray<string>;
@@ -197,6 +202,18 @@ export function RightPanelSurfaceContent(props: {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "computer":
+      return (
+        <Suspense fallback={null}>
+          <ComputerPanel
+            key={surface.id}
+            threadRef={threadRef}
+            visible={visible}
+            {...(props.maximized !== undefined ? { maximized: props.maximized } : {})}
+            {...(props.onToggleMaximized ? { onToggleMaximized: props.onToggleMaximized } : {})}
           />
         </Suspense>
       );

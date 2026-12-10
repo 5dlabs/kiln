@@ -1,4 +1,10 @@
-import { Room, RoomEvent, Track, type RemoteAudioTrack } from "livekit-client";
+import {
+  Room,
+  RoomEvent,
+  Track,
+  type LocalTrackPublication,
+  type RemoteAudioTrack,
+} from "livekit-client";
 
 export interface LiveKitRoomConnection {
   readonly disconnect: () => void;
@@ -40,6 +46,7 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
   let speakerMuted = false;
   let replySpeaking = false;
   let publishedTrack: MediaStreamTrack | undefined;
+  let publishedPublication: LocalTrackPublication | undefined;
   const attached = new Set<{ track: RemoteAudioTrack; element: HTMLMediaElement }>();
 
   const setReplySpeaking = (speaking: boolean) => {
@@ -85,6 +92,10 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
     if (publishedTrack) {
       publishedTrack.enabled = !muted;
     }
+    if (publishedPublication) {
+      const toggle = muted ? publishedPublication.mute() : publishedPublication.unmute();
+      void Promise.resolve(toggle).catch(() => undefined);
+    }
   };
 
   const setSpeakerMuted = (muted: boolean) => {
@@ -118,6 +129,7 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
       publishedTrack.stop();
       publishedTrack = undefined;
     }
+    publishedPublication = undefined;
     void room.disconnect().catch(() => undefined);
   };
 
@@ -233,10 +245,13 @@ export function connectLiveKitRoom(input: ConnectLiveKitRoomInput): LiveKitRoomC
       // Clone so LiveKit owns its WebRTC track lifecycle without stopping the caller's stream prematurely.
       publishedTrack = sourceTrack.clone();
       publishedTrack.enabled = !micMuted;
-      await room.localParticipant.publishTrack(publishedTrack, {
+      publishedPublication = await room.localParticipant.publishTrack(publishedTrack, {
         name: input.inputTrack,
         source: Track.Source.Microphone,
       });
+      if (micMuted) {
+        void Promise.resolve(publishedPublication.mute()).catch(() => undefined);
+      }
       if (closed) {
         disconnect();
         return;

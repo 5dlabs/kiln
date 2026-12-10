@@ -1,5 +1,5 @@
 import { pipe } from "effect/Function";
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, MonitorIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import {
@@ -41,6 +41,8 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -64,8 +66,39 @@ import {
   parseRemotePairingFields,
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
+import {
+  formatVirtualMachinePhaseLabel,
+  parseVirtualMachineProvisioningInput,
+  provisionVirtualMachineEnvironment,
+  VIRTUAL_MACHINE_PRESETS,
+  type VirtualMachinePresetId,
+  type VirtualMachineProvisioningPhase,
+} from "./virtualMachineProvisioning.logic";
 
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
+const VM_CONTROLLER_URL_STORAGE_KEY = "t3code:omarchy-vm-controller-url";
+
+function readInitialVmControllerUrl(): string {
+  const envUrl =
+    typeof import.meta.env?.VITE_OMARCHY_CONTROLLER_URL === "string"
+      ? import.meta.env.VITE_OMARCHY_CONTROLLER_URL.trim()
+      : "";
+  try {
+    const stored = globalThis.localStorage?.getItem(VM_CONTROLLER_URL_STORAGE_KEY)?.trim() ?? "";
+    if (stored.length > 0) return stored;
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+  return envUrl;
+}
+
+function writeStoredVmControllerUrl(url: string): void {
+  try {
+    globalThis.localStorage?.setItem(VM_CONTROLLER_URL_STORAGE_KEY, url);
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+}
 
 export function AddEnvironmentDialog({
   open,
@@ -109,12 +142,20 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
+  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh" | "vm">("remote");
   const [savedBackendHost, setSavedBackendHost] = useState("");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
+  const [vmName, setVmName] = useState("");
+  const [vmPreset, setVmPreset] = useState<VirtualMachinePresetId>("standard");
+  const [vmPersistentWorkspace, setVmPersistentWorkspace] = useState(true);
+  const [vmControllerUrl, setVmControllerUrl] = useState(readInitialVmControllerUrl);
+  const [vmControllerToken, setVmControllerToken] = useState("");
+  const [vmPhase, setVmPhase] = useState<VirtualMachineProvisioningPhase | null>(null);
+  const [vmPhaseDetail, setVmPhaseDetail] = useState<string | null>(null);
+  const vmAbortControllerRef = useRef<AbortController | null>(null);
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
@@ -150,12 +191,21 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
+      vmAbortControllerRef.current?.abort();
+      vmAbortControllerRef.current = null;
       setSavedBackendMode("remote");
       setSavedBackendHost("");
       setSavedBackendPairingCode("");
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
+      setVmName("");
+      setVmPreset("standard");
+      setVmPersistentWorkspace(true);
+      setVmControllerToken("");
+      setVmPhase(null);
+      setVmPhaseDetail(null);
+      setIsAddingSavedBackend(false);
     }
     onOpenChange(nextOpen);
   };
@@ -187,7 +237,119 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
+  const handleProvisionVirtualMachine = async () => {
+    const session = savedBackendSessionRef.current;
+    onErrorChange(null);
+
+    let parsedInput: ReturnType<typeof parseVirtualMachineProvisioningInput>;
+    try {
+      parsedInput = parseVirtualMachineProvisioningInput({
+        controllerUrl: vmControllerUrl,
+        controllerToken: vmControllerToken,
+        name: vmName,
+        preset: vmPreset,
+        persistentWorkspace: vmPersistentWorkspace,
+      });
+    } catch (validationError) {
+      const message =
+        validationError instanceof Error
+          ? validationError.message
+          : "Invalid virtual machine configuration.";
+      onErrorChange(message);
+      return;
+    }
+
+    writeStoredVmControllerUrl(parsedInput.controllerBaseUrl);
+    const abortController = new AbortController();
+    vmAbortControllerRef.current = abortController;
+    setIsAddingSavedBackend(true);
+    setVmPhase("pending");
+    setVmPhaseDetail(null);
+
+    let provisioned: Awaited<ReturnType<typeof provisionVirtualMachineEnvironment>>;
+    try {
+      provisioned = await provisionVirtualMachineEnvironment(parsedInput, {
+        signal: abortController.signal,
+        onStatusChange: (status) => {
+          if (session !== savedBackendSessionRef.current) return;
+          setVmPhase(status.phase);
+          setVmPhaseDetail(status.message ?? null);
+        },
+      });
+    } catch (provisionError) {
+      if (vmAbortControllerRef.current === abortController) {
+        vmAbortControllerRef.current = null;
+      }
+      if (session !== savedBackendSessionRef.current || abortController.signal.aborted) {
+        setIsAddingSavedBackend(false);
+        return;
+      }
+      const message =
+        provisionError instanceof Error
+          ? provisionError.message
+          : "Failed to provision Omarchy virtual machine.";
+      setVmPhase("failed");
+      setVmPhaseDetail(null);
+      onErrorChange(message);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not provision virtual machine",
+          description: message,
+        }),
+      );
+      setIsAddingSavedBackend(false);
+      return;
+    }
+
+    if (vmAbortControllerRef.current === abortController) {
+      vmAbortControllerRef.current = null;
+    }
+    if (session !== savedBackendSessionRef.current) {
+      setIsAddingSavedBackend(false);
+      return;
+    }
+
+    setVmPhase("pairing");
+    setVmPhaseDetail(`Connecting ${provisioned.name}…`);
+    const result = await connectPairing(provisioned.pairing);
+    if (result._tag === "Failure") {
+      if (session === savedBackendSessionRef.current && !isAtomCommandInterrupted(result)) {
+        const pairError = squashAtomCommandFailure(result);
+        const message =
+          pairError instanceof Error
+            ? pairError.message
+            : "Virtual machine booted, but pairing failed.";
+        setVmPhase("failed");
+        setVmPhaseDetail(null);
+        onErrorChange(message);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Could not pair virtual machine",
+            description: message,
+          }),
+        );
+      }
+      setIsAddingSavedBackend(false);
+      return;
+    }
+
+    handleOpenChange(false);
+    toastManager.add({
+      type: "success",
+      title: "Virtual machine ready",
+      description: `${provisioned.name} is provisioned and connected as an environment.`,
+    });
+    setIsAddingSavedBackend(false);
+  };
+
   const handleAddSavedBackend = async () => {
+    if (savedBackendMode === "vm") {
+      await handleProvisionVirtualMachine();
+      return;
+    }
+
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
@@ -348,7 +510,7 @@ export function AddEnvironmentDialog({
     setSavedBackendHost(value);
   };
   const renderConnectionModeCard = (input: {
-    readonly mode: "remote" | "ssh";
+    readonly mode: "remote" | "ssh" | "vm";
     readonly title: string;
     readonly description: string;
     readonly icon?: ReactNode;
@@ -364,6 +526,7 @@ export function AddEnvironmentDialog({
         )}
         disabled={isAddingSavedBackend}
         onClick={() => {
+          onErrorChange(null);
           setSavedBackendMode(input.mode);
         }}
       >
@@ -605,6 +768,135 @@ export function AddEnvironmentDialog({
     </div>
   );
 
+  const renderVirtualMachineFields = () => (
+    <div className="space-y-4">
+      <div className="space-y-3">
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-foreground">
+            Environment name <span className="font-normal text-muted-foreground">(optional)</span>
+          </span>
+          <Input
+            value={vmName}
+            onChange={(event) => setVmName(event.target.value)}
+            placeholder="omarchy-dev-01"
+            disabled={isAddingSavedBackend}
+            spellCheck={false}
+          />
+        </label>
+
+        <div>
+          <span className="mb-1.5 block text-xs font-medium text-foreground">Compute preset</span>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {VIRTUAL_MACHINE_PRESETS.map((preset) => {
+              const selected = vmPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  disabled={isAddingSavedBackend}
+                  onClick={() => setVmPreset(preset.id)}
+                  className={cn(
+                    "rounded-md border px-3 py-2 text-left transition-colors",
+                    selected
+                      ? "border-primary/50 bg-primary/5 text-foreground"
+                      : "border-border/60 text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                  )}
+                >
+                  <span className="block text-xs font-medium text-foreground">{preset.label}</span>
+                  <span className="mt-0.5 block text-2xs text-muted-foreground">
+                    {preset.specSummary}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2.5">
+          <div className="min-w-0">
+            <span className="block text-xs font-medium text-foreground">
+              Persistent /workspace volume
+            </span>
+            <span className="block text-2xs text-muted-foreground">
+              Keep repositories and workspace files across VM restarts and suspend/wake cycles.
+            </span>
+          </div>
+          <Switch
+            aria-label="Persistent /workspace volume"
+            checked={vmPersistentWorkspace}
+            disabled={isAddingSavedBackend}
+            onCheckedChange={setVmPersistentWorkspace}
+          />
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem]">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-foreground">Controller URL</span>
+            <Input
+              value={vmControllerUrl}
+              onChange={(event) => setVmControllerUrl(event.target.value)}
+              placeholder="https://spaces-controller.example.com"
+              disabled={isAddingSavedBackend}
+              spellCheck={false}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-foreground">
+              API token <span className="font-normal text-muted-foreground">(optional)</span>
+            </span>
+            <Input
+              type="password"
+              value={vmControllerToken}
+              onChange={(event) => setVmControllerToken(event.target.value)}
+              placeholder="Bearer token"
+              disabled={isAddingSavedBackend}
+              spellCheck={false}
+            />
+          </label>
+        </div>
+        <span className="block text-2xs text-muted-foreground">
+          Sends POST /v1/environments to omarchy-spaces-operator, provisions a 1:1 Omarchy KubeVirt
+          VM with T3 Server + Cua desktop, and auto-pairs it here.
+        </span>
+      </div>
+
+      {isAddingSavedBackend && vmPhase !== null && vmPhase !== "failed" ? (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-foreground"
+        >
+          <Spinner />
+          <div className="min-w-0">
+            <span className="block font-medium">{formatVirtualMachinePhaseLabel(vmPhase)}</span>
+            {vmPhaseDetail ? (
+              <span className="block truncate text-2xs text-muted-foreground">{vmPhaseDetail}</span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {error ? (
+        <Alert variant="error">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <Button
+        variant="outline"
+        className="w-full"
+        disabled={isAddingSavedBackend}
+        onClick={() => void handleAddSavedBackend()}
+      >
+        <PlusIcon className="size-3.5" />
+        {isAddingSavedBackend ? "Provisioning…" : "Create virtual machine"}
+      </Button>
+    </div>
+  );
+
+  const showVirtualMachineMode = routeTarget === null;
+  const visibleModeCount = 1 + (desktopBridge ? 1 : 0) + (showVirtualMachineMode ? 1 : 0);
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <Tooltip>
@@ -630,12 +922,17 @@ export function AddEnvironmentDialog({
           <DialogDescription>
             {routeTarget
               ? "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine."
-              : "Pair another environment to this client."}
+              : "Pair another environment or provision an on-demand Omarchy virtual machine."}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div
+              className={cn(
+                "grid gap-3",
+                visibleModeCount >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2",
+              )}
+            >
               {renderConnectionModeCard({
                 mode: "remote",
                 title: "Remote link",
@@ -650,9 +947,21 @@ export function AddEnvironmentDialog({
                     icon: <TerminalIcon aria-hidden className="size-4" />,
                   })
                 : null}
+              {showVirtualMachineMode
+                ? renderConnectionModeCard({
+                    mode: "vm",
+                    title: "Virtual machine",
+                    description: "Provision an on-demand Omarchy Linux VM with built-in desktop.",
+                    icon: <MonitorIcon aria-hidden className="size-4" />,
+                  })
+                : null}
             </div>
             <AnimatedHeight>
-              {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
+              {savedBackendMode === "ssh"
+                ? renderSshFields()
+                : savedBackendMode === "vm"
+                  ? renderVirtualMachineFields()
+                  : renderRemoteModeBody()}
             </AnimatedHeight>
           </div>
         </DialogPanel>

@@ -106,6 +106,7 @@ describe("RightPanelTabs", () => {
           onAddPullRequest={noop}
           onAddPullRequests={noop}
           onAddDevice={noop}
+          onAddComputer={noop}
           browserAvailable={false}
           terminalAvailable
           diffAvailable={false}
@@ -113,6 +114,7 @@ describe("RightPanelTabs", () => {
           pullRequestAvailable={false}
           pullRequestsAvailable={false}
           deviceAvailable={false}
+          computerAvailable={false}
         >
           {null}
         </RightPanelTabs>
@@ -179,6 +181,7 @@ function panel(activeSurface: RightPanelSurface) {
     onAddPullRequest: noop,
     onAddPullRequests: noop,
     onAddDevice: noop,
+    onAddComputer: noop,
     browserAvailable: true,
     terminalAvailable: true,
     diffAvailable: true,
@@ -186,6 +189,7 @@ function panel(activeSurface: RightPanelSurface) {
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
     deviceAvailable: true,
+    computerAvailable: true,
     children: (
       <div data-testid="surface-content">
         {/* Stands in for ServerBrowserSurface, whose page canvas handles thumb buttons itself. */}

@@ -3,15 +3,20 @@ const { AndroidConfig, withAndroidManifest, withMainActivity } = require("expo/c
 // FULL_USER respects rotation lock. Foldables change smallestScreenWidthDp without recreating the activity.
 
 const ORIENTATION_METHODS = `
-  // Applied in onCreate and re-applied on fold/unfold; added by
-  // withAndroidTabletOrientation.
+  private var lastSmallestScreenWidthDp: Int = -1
+
+  // Applied in onCreate and re-applied only on fold/unfold (smallestScreenWidthDp change) so
+  // per-screen landscape requests (such as Computer Space) are not snapped back to portrait.
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
-    applyTabletOrientation()
+    if (newConfig.smallestScreenWidthDp != lastSmallestScreenWidthDp) {
+      applyTabletOrientation()
+    }
   }
 
   private fun applyTabletOrientation() {
-    requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) {
+    lastSmallestScreenWidthDp = resources.configuration.smallestScreenWidthDp
+    requestedOrientation = if (lastSmallestScreenWidthDp >= 600) {
       ActivityInfo.SCREEN_ORIENTATION_FULL_USER
     } else {
       ActivityInfo.SCREEN_ORIENTATION_PORTRAIT

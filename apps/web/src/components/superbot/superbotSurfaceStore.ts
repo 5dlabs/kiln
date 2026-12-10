@@ -46,6 +46,8 @@ export interface SuperbotSurfaceSnapshot {
   readonly transitionSeq: number;
   readonly popOutCount: number;
   readonly dockBackCount: number;
+  /** Incremented whenever the user explicitly opens Superbot expecting immediate listening. */
+  readonly autoStartTalkSeq: number;
 }
 
 const INITIAL_SURFACE_SNAPSHOT: SuperbotSurfaceSnapshot = {
@@ -54,6 +56,7 @@ const INITIAL_SURFACE_SNAPSHOT: SuperbotSurfaceSnapshot = {
   transitionSeq: 0,
   popOutCount: 0,
   dockBackCount: 0,
+  autoStartTalkSeq: 0,
 };
 
 export interface SuperbotPopoutHostController {
@@ -63,11 +66,25 @@ export interface SuperbotPopoutHostController {
   readonly focus: () => void;
 }
 
+export type SuperbotComputerLayout = "split" | "focus";
+
+export interface SuperbotComputerPaneState {
+  readonly open: boolean;
+  readonly layout: SuperbotComputerLayout;
+}
+
+const INITIAL_COMPUTER_PANE_STATE: SuperbotComputerPaneState = {
+  open: false,
+  layout: "split",
+};
+
 let surfaceState: SuperbotSurfaceSnapshot = INITIAL_SURFACE_SNAPSHOT;
 let appearanceState: SuperbotPresenceAppearance = readPersistedAppearance();
+let computerPaneState: SuperbotComputerPaneState = INITIAL_COMPUTER_PANE_STATE;
 let voiceContextSeq = 0;
 const listeners = new Set<() => void>();
 const appearanceListeners = new Set<() => void>();
+const computerPaneListeners = new Set<() => void>();
 let dockFocusTarget: (() => void) | null = null;
 let popoutHostController: SuperbotPopoutHostController | null = null;
 
@@ -132,8 +149,18 @@ export function registerPopoutHostController(
  * Pop out into (or focus) the standalone Voice Assistant (Orb Session) window.
  * Never disconnects or recreates the active voice session, and never spawns duplicate windows.
  */
-export function popOutSuperbot(): void {
+export function popOutSuperbot(options?: { readonly autoStartTalk?: boolean }): void {
+  const nextAutoStartTalkSeq = options?.autoStartTalk
+    ? surfaceState.autoStartTalkSeq + 1
+    : surfaceState.autoStartTalkSeq;
   if (surfaceState.surface === "popout") {
+    if (nextAutoStartTalkSeq !== surfaceState.autoStartTalkSeq) {
+      surfaceState = {
+        ...surfaceState,
+        autoStartTalkSeq: nextAutoStartTalkSeq,
+      };
+      emit();
+    }
     popoutHostController?.focus();
     return;
   }
@@ -143,6 +170,7 @@ export function popOutSuperbot(): void {
     popupBlocked: false,
     transitionSeq: surfaceState.transitionSeq + 1,
     popOutCount: surfaceState.popOutCount + 1,
+    autoStartTalkSeq: nextAutoStartTalkSeq,
   };
   popoutHostController?.openOrFocus();
   emit();
@@ -204,6 +232,46 @@ export function useSuperbotAppearance(): SuperbotPresenceAppearance {
   );
 }
 
+function emitComputerPane(): void {
+  for (const listener of computerPaneListeners) listener();
+}
+
+export function getSuperbotComputerPaneState(): SuperbotComputerPaneState {
+  return computerPaneState;
+}
+
+export function subscribeSuperbotComputerPane(listener: () => void): () => void {
+  computerPaneListeners.add(listener);
+  return () => {
+    computerPaneListeners.delete(listener);
+  };
+}
+
+export function useSuperbotComputerPane(): SuperbotComputerPaneState {
+  return useSyncExternalStore(
+    subscribeSuperbotComputerPane,
+    getSuperbotComputerPaneState,
+    getSuperbotComputerPaneState,
+  );
+}
+
+export function setSuperbotComputerPaneOpen(open: boolean): void {
+  if (computerPaneState.open === open) return;
+  computerPaneState = { ...computerPaneState, open };
+  emitComputerPane();
+}
+
+export function toggleSuperbotComputerPane(): void {
+  computerPaneState = { ...computerPaneState, open: !computerPaneState.open };
+  emitComputerPane();
+}
+
+export function setSuperbotComputerLayout(layout: SuperbotComputerLayout): void {
+  if (computerPaneState.layout === layout) return;
+  computerPaneState = { ...computerPaneState, layout };
+  emitComputerPane();
+}
+
 /**
  * Monotonic context sequence counter shared across popout mount/unmount cycles so docking
  * and reopening the popout while Talk stays live never emits a lower contextSeq.
@@ -216,6 +284,7 @@ export function nextSuperbotVoiceContextSeq(): number {
 export function resetSuperbotSurfaceStoreForTests(): void {
   surfaceState = INITIAL_SURFACE_SNAPSHOT;
   appearanceState = "orb";
+  computerPaneState = INITIAL_COMPUTER_PANE_STATE;
   voiceContextSeq = 0;
   if (typeof window !== "undefined") {
     try {
@@ -234,6 +303,7 @@ export function resetSuperbotSurfaceStoreForTests(): void {
   levelSubscribers = 0;
   emit();
   for (const listener of appearanceListeners) listener();
+  emitComputerPane();
 }
 
 export function mapSnapshotToVoiceAgentStatus(

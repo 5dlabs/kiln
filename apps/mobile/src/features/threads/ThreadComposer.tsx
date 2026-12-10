@@ -1160,6 +1160,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 <ComposerTalkButton
                   size={usesLargeControls ? "large" : "regular"}
                   environmentId={props.environmentId}
+                  projectId={props.selectedThread.projectId}
                   serverConfig={props.serverConfig}
                   connected={props.connectionState === "connected"}
                   isDraft={props.isDraft}

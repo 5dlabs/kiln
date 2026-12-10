@@ -38,12 +38,60 @@ it("saves the scope from every update made in one event", async () => {
   act(() => {
     controls!.setSelectedEnvironmentId(ENVIRONMENT);
     controls!.setSelectedProjectKey("env-1:project-1");
+    controls!.setSelectedStatus("running");
   });
 
   expect(harness.saved.at(-1)).toEqual({
-    threadListFilters: { environmentId: ENVIRONMENT, projectKey: "env-1:project-1" },
+    threadListFilters: {
+      environmentId: ENVIRONMENT,
+      projectKey: "env-1:project-1",
+      status: "running",
+    },
   });
   expect(controls!.options.selectedEnvironmentId).toBe(ENVIRONMENT);
   expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
+  expect(controls!.options.selectedStatus).toBe("running");
   act(() => root.unmount());
+});
+
+it("restores saved status filters and defaults missing status from legacy preferences to null", async () => {
+  harness.saved = [];
+  let controls: ReturnType<typeof useHomeListOptions> | undefined;
+  function Probe() {
+    const result = useHomeListOptions(AVAILABLE);
+    useLayoutEffect(() => {
+      controls = result;
+    });
+    return null;
+  }
+
+  const savedRoot = createRoot(document.createElement("div"));
+  await act(async () =>
+    savedRoot.render(
+      <HomeListOptionsProvider
+        projectGroupingMode="repository"
+        savedFilters={{ environmentId: ENVIRONMENT, projectKey: null, status: "stopped" }}
+      >
+        <Probe />
+      </HomeListOptionsProvider>,
+    ),
+  );
+  expect(controls!.options.selectedStatus).toBe("stopped");
+  act(() => savedRoot.unmount());
+
+  const legacyRoot = createRoot(document.createElement("div"));
+  await act(async () =>
+    legacyRoot.render(
+      <HomeListOptionsProvider
+        projectGroupingMode="repository"
+        savedFilters={{ environmentId: ENVIRONMENT, projectKey: "env-1:project-1" }}
+      >
+        <Probe />
+      </HomeListOptionsProvider>,
+    ),
+  );
+  expect(controls!.options.selectedEnvironmentId).toBe(ENVIRONMENT);
+  expect(controls!.options.selectedProjectKey).toBe("env-1:project-1");
+  expect(controls!.options.selectedStatus).toBeNull();
+  act(() => legacyRoot.unmount());
 });
