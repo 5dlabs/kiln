@@ -2,3 +2,5 @@
 /app https://app.t3.codes 301
 # Vercel varied /mobile by user agent (iOS App Store, Android Play Store); _redirects cannot match headers.
 /mobile /download 302
+# Serve the Kilne splash landing page at the site root.
+/ /splash 200
