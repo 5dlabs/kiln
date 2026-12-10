@@ -2,8 +2,8 @@
 T3 Code's CI jobs as Dagger functions, for Buildkite agents that have a Dagger
 engine and nothing else. Each function runs one job of .github/workflows/ci.yml
 through the script of the same name in ci/buildkite/steps/, so the commands are
-readable there and the same on any engine. Checks only: no function takes a
-secret, publishes, releases or deploys. The mapping is in docs/operations/buildkite-ci.md.
+readable there and the same on any engine. All functions are checks except `deployMarketing`, which takes a Cloudflare
+API token secret to deploy the kilne.ai site. The mapping is in docs/operations/buildkite-ci.md.
 """
 type T3codeCi {
   """
@@ -138,5 +138,22 @@ type T3codeCi {
   pub releaseSmoke: Void {
     workspace.withExec(["node", "scripts/release-smoke.ts"]).sync
     null
+  }
+
+  """
+  Deploys the kilne.ai site (apps/marketing/coming-soon) to the kilne-marketing
+  Cloudflare Worker. The one function here that takes a secret; the Ankra
+  pipeline calls it only on pushes to main.
+  """
+  pub deployMarketing(cloudflareApiToken: Secret!, cloudflareAccountId: String!): String! {
+    container
+      .from(nodeImage)
+      .withEnvVariable("CI", "true")
+      .withDirectory("/site", source.directory("apps/marketing/coming-soon"))
+      .withWorkdir("/site")
+      .withEnvVariable("CLOUDFLARE_ACCOUNT_ID", cloudflareAccountId)
+      .withSecretVariable("CLOUDFLARE_API_TOKEN", cloudflareApiToken)
+      .withExec(["npx", "--yes", "wrangler@4", "deploy"])
+      .stdout
   }
 }

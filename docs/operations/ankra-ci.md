@@ -30,6 +30,17 @@ Not changed: release, deploy, publish and scheduled workflows; label-gated previ
 - The Ankra GitHub App must be authorized on the `5dlabs` org/repo so Ankra receives PR events and reports checks.
 - Repo/org Actions settings (including the account billing state) are untouched.
 
+## kilne.ai deploy
+
+Pushes to `main` (and manual runs on `main`) run the `deploy-marketing` stage, which calls `dagger call deploy-marketing` against the in-cluster Dagger engine (`tcp://dagger-engine.ci-dagger.svc.cluster.local:1234`) to run `wrangler deploy` on `apps/marketing/coming-soon` against the `kilne-marketing` Cloudflare Worker.
+
+Prerequisites:
+
+- Org secret variable `CLOUDFLARE_API_TOKEN` (Cloudflare API token with **Edit Cloudflare Workers** permissions).
+- The Dagger engine Service IP (`fd42:96::b588/128`) allowlisted in `ci_egress_allowed_cidrs`.
+- Approval of the protected `secrets` section once `.ankra/pipeline.yaml` is on `main`.
+- The stage installs the exact Dagger CLI version (`1.0.0-beta.21`) matching the in-cluster `dagger-engine` deployment.
+
 ## Revert
 
 Restore the commented `on:` block at the top of each workflow listed above.

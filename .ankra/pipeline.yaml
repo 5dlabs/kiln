@@ -25,6 +25,10 @@ defaults:
   network: "egress-https"
 permissions:
   contents: "read"
+secrets:
+  - name: "cloudflare_api_token"
+    from: "org_variable"
+    key: "CLOUDFLARE_API_TOKEN"
 stages:
   - name: "checkout"
     kind: "checkout"
@@ -92,3 +96,21 @@ stages:
       apt-get update -qq && apt-get install -y -qq curl ca-certificates git
       curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
       dagger call rust
+
+  - name: "deploy-marketing"
+    kind: "run"
+    needs:
+      - "checkout"
+    image: "debian:bookworm-slim"
+    when:
+      events: ["push", "manual"]
+      branches: ["main"]
+    secrets: ["cloudflare_api_token"]
+    env:
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: "tcp://dagger-engine.ci-dagger.svc.cluster.local:1234"
+    run: |
+      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
+      bash ci/buildkite/ensure-dagger.sh 1.0.0-beta.21 /usr/local/bin
+      dagger call deploy-marketing \
+        --cloudflare-api-token file:/run/agent-secrets/cloudflare_api_token \
+        --cloudflare-account-id 7b4dbd9f1aa6d082337da99aea5c0083
