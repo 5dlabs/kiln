@@ -17,7 +17,7 @@ import { classifyVoiceTurn } from "./turnFilter.ts";
 import { bindRealtimeVoiceWork, realtimeVoiceText } from "./VoiceRealtimeWork.ts";
 import { bindVoiceThreadWork } from "./VoiceThreadWork.ts";
 
-export const NAMED_TALK_PROGRESS_MILESTONES = [
+const NAMED_TALK_PROGRESS_MILESTONES = [
   "planning",
   "inspecting_files",
   "searching_web",

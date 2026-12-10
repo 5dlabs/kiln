@@ -49,7 +49,7 @@ function OpenClawCredentialRow({
   async function run(action: OpenClawCredentialInput["action"]) {
     setBusy(true);
     setError(undefined);
-    try {
+    await (async () => {
       const result = await manage({
         environmentId,
         input: { instanceId, provider, action },
@@ -64,13 +64,13 @@ function OpenClawCredentialRow({
             : "Could not stage credential. Check its status before retrying.",
         );
       }
-    } finally {
+    })().finally(() => {
       setBusy(false);
       if (action.type !== "status") {
         setDraft("");
         setValid(true);
       }
-    }
+    });
   }
 
   return (
@@ -81,7 +81,7 @@ function OpenClawCredentialRow({
         status === undefined
           ? "Keychain status unchecked"
           : status.staged === null
-            ? "Not configured in Kiln"
+            ? "Not configured in Kilne"
             : status.staged.source === "one-password"
               ? "Imported into Keychain"
               : "Saved in Keychain"
@@ -159,7 +159,7 @@ export function OpenClawCredentialsSection(props: Props) {
       ) : (
         <SettingsRow
           title="Baseten"
-          status={<span>Not configured in Kiln</span>}
+          status={<span>Not configured in Kilne</span>}
           description="Credential entry is pending Keychain integration. Baseten can be configured separately in the Gateway."
           control={<Input aria-label="Baseten API key" type="password" value="" disabled />}
         />

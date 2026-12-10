@@ -338,14 +338,14 @@ function projectExplicitAttribution(input: {
         id: `handoff:${target.environmentId}:${target.threadId}:${canonicalMsgId}`,
         speaker: "superbot",
         kind: "superbot_to_t3bot",
-        speakerLabel: `Kiln → ${targetLabel}`,
+        speakerLabel: `Kilne → ${targetLabel}`,
         text,
         status: input.message.streaming ? "streaming" : "final",
         source: "durable",
         createdAt: capturedAt,
         provenance: {
           ...input.record.source,
-          label: "Kiln",
+          label: "Kilne",
           capturedAt,
         },
         targetProvenance: {
@@ -383,18 +383,9 @@ function projectExplicitAttribution(input: {
 }
 
 /**
- * iPhone-first three-speaker Superbot conversation projection (`You`, `Superbot`, and actual
- * named work thread when it speaks).
- *
- * - Preserves actual human text verbatim (never strips inline code or censors paths).
- * - Preserves plain-language Superbot replies (including router turns that delegated via tools).
- * - Withholds raw Markdown reports, private `file:///` links, local filesystem paths, raw
- *   execution dumps, and server audit identifiers from non-human turns without fabricating turns.
- * - Requires genuine provenance for work-thread speech (explicit `superbotConversation` or
- *   explicit Superbot `senderThreadId`/`linkedSender` with matching non-empty `runId`, never
- *   generic MCP inference or runless fallback).
- * - Re-validates retained `priorEntries` so earlier cached bad entries are filtered out while
- *   valid earlier work-thread entries retain their immutable original thread labels across switches.
+ * Projects the three-speaker mobile conversation (`You`, `Superbot`, named work threads): keeps
+ * human text verbatim, filters raw tool/markdown/path dumps from non-human turns, requires explicit
+ * provenance with a matching `runId` for work-thread speech, and re-validates `priorEntries`.
  */
 export function projectMobileSuperbotConversation(
   input: ProjectMobileSuperbotConversationInput,
@@ -512,15 +503,15 @@ export function projectMobileSuperbotConversation(
         const targetLabel = sanitizeLabel(
           stripLegacyT3BotPrefix(
             prior.targetProvenance?.label ||
-              prior.speakerLabel.replace(/^(?:Kiln|Superbot)\s*→\s*/i, ""),
+              prior.speakerLabel.replace(/^(?:Kilne|Superbot)\s*→\s*/i, ""),
           ),
           "Work thread",
         );
         upsertDurable(
           {
             ...prior,
-            speakerLabel: `Kiln → ${targetLabel}`,
-            provenance: { ...prior.provenance, label: "Kiln" },
+            speakerLabel: `Kilne → ${targetLabel}`,
+            provenance: { ...prior.provenance, label: "Kilne" },
             ...(prior.targetProvenance
               ? { targetProvenance: { ...prior.targetProvenance, label: targetLabel } }
               : {}),
@@ -531,8 +522,8 @@ export function projectMobileSuperbotConversation(
         upsertDurable(
           {
             ...prior,
-            speakerLabel: "Kiln",
-            provenance: { ...prior.provenance, label: "Kiln" },
+            speakerLabel: "Kilne",
+            provenance: { ...prior.provenance, label: "Kilne" },
           },
           false,
         );
@@ -551,7 +542,7 @@ export function projectMobileSuperbotConversation(
       const baseProvenance: SuperbotCapturedProvenance = {
         environmentId: superbotThread.environmentId,
         threadId: superbotThread.threadId,
-        label: message.role === "user" ? "You" : "Kiln",
+        label: message.role === "user" ? "You" : "Kilne",
         messageId: message.id as MessageId,
         runId: message.runId ?? null,
         capturedAt: createdAt,
@@ -708,7 +699,7 @@ export function projectMobileSuperbotConversation(
             id: `durable:${superbotThread.environmentId}:${superbotThread.threadId}:${message.id}`,
             speaker: "superbot",
             kind: "superbot",
-            speakerLabel: "Kiln",
+            speakerLabel: "Kilne",
             text,
             status: message.streaming ? "streaming" : "final",
             source: "durable",
@@ -821,7 +812,7 @@ export function projectMobileSuperbotConversation(
               id: `handoff:${taskThread.environmentId}:${taskThread.threadId}:${message.id}`,
               speaker: "superbot",
               kind: "superbot_to_t3bot",
-              speakerLabel: `Kiln → ${taskLabel}`,
+              speakerLabel: `Kilne → ${taskLabel}`,
               text,
               status: message.streaming ? "streaming" : "final",
               source: "durable",
@@ -829,7 +820,7 @@ export function projectMobileSuperbotConversation(
               provenance: {
                 environmentId: superbotThread.environmentId,
                 threadId: superbotThread.threadId,
-                label: "Kiln",
+                label: "Kilne",
                 messageId: message.id as MessageId,
                 runId: message.runId ?? null,
                 capturedAt: createdAt,
@@ -979,7 +970,7 @@ export function projectMobileSuperbotConversation(
         id: `voice:${turn.id}`,
         speaker,
         kind: speaker === "human" ? "human" : "superbot",
-        speakerLabel: speaker === "human" ? "You" : "Kiln",
+        speakerLabel: speaker === "human" ? "You" : "Kilne",
         text: normalized,
         status: turn.final ? "final" : "streaming",
         source: "live_voice",
@@ -987,7 +978,7 @@ export function projectMobileSuperbotConversation(
         provenance: {
           environmentId: superbotEnvId,
           threadId: superbotId,
-          label: speaker === "human" ? "You" : "Kiln",
+          label: speaker === "human" ? "You" : "Kilne",
           capturedAt: createdAt,
         },
       });

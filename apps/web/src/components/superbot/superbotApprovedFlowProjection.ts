@@ -88,7 +88,7 @@ export interface ThreadProjectionLike {
   readonly updatedAt?: unknown;
 }
 
-export function stripVoicePrefix(text: string): string {
+function stripVoicePrefix(text: string): string {
   return text.replace(VOICE_UTTERANCE_PREFIX, "").trim();
 }
 
@@ -202,7 +202,7 @@ export function classifyNonHumanTranscriptBlockReason(text: string): string | nu
   return null;
 }
 
-export function toEpochMs(value: unknown): number | null {
+function toEpochMs(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) {
     return value;
   }
@@ -223,7 +223,7 @@ export function toEpochMs(value: unknown): number | null {
   return null;
 }
 
-export function formatShortClockTime(value: unknown): string {
+function formatShortClockTime(value: unknown): string {
   const ms = toEpochMs(value);
   if (ms === null) return "";
   const date = new Date(ms);
@@ -233,7 +233,7 @@ export function formatShortClockTime(value: unknown): string {
   return `${hour12}:${minutes}`;
 }
 
-export function formatRelativeAge(timestampMs: number | null, nowMs: number): string {
+function formatRelativeAge(timestampMs: number | null, nowMs: number): string {
   if (timestampMs === null) return "";
   const deltaSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
   if (deltaSec < 5) return "just now";
@@ -336,7 +336,7 @@ export function projectApprovedConversationItems(input: {
       text = normalizeHumanConversationText(text);
     } else {
       speakerKind = explicitAttribution?.speaker ?? "superbot";
-      speakerLabel = explicitAttribution?.speakerLabel?.trim() || "Kiln";
+      speakerLabel = explicitAttribution?.speakerLabel?.trim() || "Kilne";
       text = text.trim();
     }
 
@@ -379,7 +379,7 @@ export function projectApprovedConversationItems(input: {
       merged.push({
         id: entry.id,
         speakerKind,
-        speakerLabel: speakerKind === "human" ? "You" : "Kiln",
+        speakerLabel: speakerKind === "human" ? "You" : "Kilne",
         originThreadId: null,
         text: normalized,
         timestampLabel: formatShortClockTime(entry.timestamp),

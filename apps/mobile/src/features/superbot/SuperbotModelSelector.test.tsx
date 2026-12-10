@@ -141,7 +141,7 @@ describe("SuperbotModelSelector", () => {
     });
 
     const toggle = host.querySelector(
-      'button[aria-label="Kiln model: Codex · GPT-5.4"]',
+      'button[aria-label="Kilne model: Codex · GPT-5.4"]',
     ) as HTMLButtonElement | null;
     expect(toggle).not.toBeNull();
     expect(host.querySelectorAll('[role="radio"]')).toHaveLength(0);

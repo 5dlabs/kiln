@@ -28,7 +28,7 @@ export function projectSuperbotThreadId(projectId: ProjectId): ThreadId {
   return ThreadId.make(`superbot:project:${projectId}`);
 }
 
-export function projectSuperbotThreadTitle(projectTitle: string): string {
+function projectSuperbotThreadTitle(projectTitle: string): string {
   const trimmed = projectTitle.trim();
   return trimmed.length > 0 ? `Superbot · ${trimmed}` : "Superbot";
 }

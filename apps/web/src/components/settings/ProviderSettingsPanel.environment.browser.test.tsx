@@ -331,7 +331,7 @@ describe("EnvironmentProviderSettings routing", () => {
       },
     };
     await using screen = await render(panel({ targetInstanceId: id }));
-    await expect.element(screen.getByText("Not configured in Kiln")).toBeVisible();
+    await expect.element(screen.getByText("Not configured in Kilne")).toBeVisible();
     await expect.element(screen.getByLabelText("Baseten API key")).toBeDisabled();
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
     expect(state.updateSettings).not.toHaveBeenCalled();

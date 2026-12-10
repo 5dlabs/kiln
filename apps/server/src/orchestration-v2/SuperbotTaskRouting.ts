@@ -191,11 +191,11 @@ export class SuperbotTaskRoutingError extends Schema.TaggedError<SuperbotTaskRou
   }
 }
 
-export function isSuperbotTaskBusy(status: OrchestrationV2ThreadShell["status"]): boolean {
+function isSuperbotTaskBusy(status: OrchestrationV2ThreadShell["status"]): boolean {
   return BUSY_TASK_STATUSES.has(status);
 }
 
-export function hasSuperbotTaskPendingApproval(shell: OrchestrationV2ThreadShell): boolean {
+function hasSuperbotTaskPendingApproval(shell: OrchestrationV2ThreadShell): boolean {
   return (
     shell.pendingRuntimeRequest !== null &&
     shell.pendingRuntimeRequest.kind !== "user_input" &&
@@ -203,7 +203,7 @@ export function hasSuperbotTaskPendingApproval(shell: OrchestrationV2ThreadShell
   );
 }
 
-export function extractScopedWorkInstruction(rawInput: string): {
+function extractScopedWorkInstruction(rawInput: string): {
   readonly text: string;
   readonly redacted: boolean;
 } {
@@ -383,7 +383,8 @@ export function planSuperbotTaskRoute(input: {
     return {
       action: "clarify_scope",
       reason: "missing-task-scope",
-      detail: "Task scope is missing; ask what concrete work to perform instead of inventing scope.",
+      detail:
+        "Task scope is missing; ask what concrete work to perform instead of inventing scope.",
     };
   }
 
@@ -422,7 +423,8 @@ export function planSuperbotTaskRoute(input: {
       targetTitle: best.candidate.title,
       deliveryMode: isSuperbotTaskBusy(best.candidate.status) ? "queue" : "immediate",
       scopedInstruction,
-      requiresApprovalNotice: best.candidate.hasPendingApproval || best.candidate.hasPendingUserInput,
+      requiresApprovalNotice:
+        best.candidate.hasPendingApproval || best.candidate.hasPendingUserInput,
     };
   }
 
@@ -480,214 +482,268 @@ function toCandidate(shell: OrchestrationV2ThreadShell): SuperbotTaskCandidate {
  * Enforces caller authorization, explicit target fail-closed validation, busy-task FIFO queueing,
  * concurrent new-task creation for independent/uncertain matches, and raw transcript separation.
  */
-export const executeSuperbotTaskRoute = Effect.fn(
-  "SuperbotTaskRouting.executeSuperbotTaskRoute",
-)(function* (input: {
-  readonly superbotThreadId: ThreadId;
-  readonly clientRequestId: string;
-  readonly rawText: string;
-  readonly callerScopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly explicitTarget?:
-    | { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
-    | undefined;
-  readonly defaultProjectId?: ProjectId | undefined;
-  readonly defaultModelSelection?: ModelSelection | undefined;
-  readonly defaultRuntimeMode?: RuntimeMode | undefined;
-  readonly defaultInteractionMode?: ProviderInteractionMode | undefined;
-}) {
-  const canRead = input.callerScopes.includes(AuthOrchestrationReadScope);
-  const canOperate = input.callerScopes.includes(AuthOrchestrationOperateScope);
-  if (!canRead || !canOperate) {
-    if (input.explicitTarget !== undefined) {
-      const plan: Extract<SuperbotTaskRoutePlan, { readonly action: "refuse_explicit_target" }> = {
-        action: "refuse_explicit_target",
+export const executeSuperbotTaskRoute = Effect.fn("SuperbotTaskRouting.executeSuperbotTaskRoute")(
+  function* (input: {
+    readonly superbotThreadId: ThreadId;
+    readonly clientRequestId: string;
+    readonly rawText: string;
+    readonly callerScopes: ReadonlyArray<AuthEnvironmentScope>;
+    readonly explicitTarget?:
+      | { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
+      | undefined;
+    readonly defaultProjectId?: ProjectId | undefined;
+    readonly defaultModelSelection?: ModelSelection | undefined;
+    readonly defaultRuntimeMode?: RuntimeMode | undefined;
+    readonly defaultInteractionMode?: ProviderInteractionMode | undefined;
+  }) {
+    const canRead = input.callerScopes.includes(AuthOrchestrationReadScope);
+    const canOperate = input.callerScopes.includes(AuthOrchestrationOperateScope);
+    if (!canRead || !canOperate) {
+      if (input.explicitTarget !== undefined) {
+        const plan: Extract<SuperbotTaskRoutePlan, { readonly action: "refuse_explicit_target" }> =
+          {
+            action: "refuse_explicit_target",
+            reason: "unauthorized",
+            targetThreadId: input.explicitTarget.threadId,
+            detail: explicitRefusalDetail("unauthorized"),
+          };
+        return {
+          action: "refuse_explicit_target",
+          plan,
+        } satisfies SuperbotTaskRouteExecutionResult;
+      }
+      return yield* new SuperbotTaskRoutingError({
         reason: "unauthorized",
-        targetThreadId: input.explicitTarget.threadId,
-        detail: explicitRefusalDetail("unauthorized"),
-      };
-      return { action: "refuse_explicit_target", plan } satisfies SuperbotTaskRouteExecutionResult;
+        detail: "Not authorized to route Superbot tasks.",
+      });
     }
-    return yield* new SuperbotTaskRoutingError({
-      reason: "unauthorized",
-      detail: "Not authorized to route Superbot tasks.",
-    });
-  }
 
-  const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment);
-  const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
-  if (Option.isNone(serverEnvironment) || Option.isNone(projects)) {
-    return yield* new SuperbotTaskRoutingError({
-      reason: "runtime-unavailable",
-      detail: "Superbot task routing dependencies are unavailable in this runtime.",
-    });
-  }
+    const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment);
+    const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
+    if (Option.isNone(serverEnvironment) || Option.isNone(projects)) {
+      return yield* new SuperbotTaskRoutingError({
+        reason: "runtime-unavailable",
+        detail: "Superbot task routing dependencies are unavailable in this runtime.",
+      });
+    }
 
-  const localEnvironmentId = yield* serverEnvironment.value.getEnvironmentId;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const launches = yield* ThreadLaunchService.ThreadLaunchService;
+    const localEnvironmentId = yield* serverEnvironment.value.getEnvironmentId;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const launches = yield* ThreadLaunchService.ThreadLaunchService;
 
-  const superbotShell = yield* threads.getThreadShell(input.superbotThreadId).pipe(
-    Effect.mapError(
-      () =>
-        new SuperbotTaskRoutingError({
-          reason: "superbot-unavailable",
-          detail: "The durable Superbot thread is unavailable.",
-        }),
-    ),
-  );
-  if (
-    superbotShell === null ||
-    superbotShell.deletedAt !== null ||
-    superbotShell.archivedAt !== null
-  ) {
-    return yield* new SuperbotTaskRoutingError({
-      reason: "superbot-unavailable",
-      detail: "The durable Superbot thread is unavailable.",
-    });
-  }
+    const superbotShell = yield* threads.getThreadShell(input.superbotThreadId).pipe(
+      Effect.mapError(
+        () =>
+          new SuperbotTaskRoutingError({
+            reason: "superbot-unavailable",
+            detail: "The durable Superbot thread is unavailable.",
+          }),
+      ),
+    );
+    if (
+      superbotShell === null ||
+      superbotShell.deletedAt !== null ||
+      superbotShell.archivedAt !== null
+    ) {
+      return yield* new SuperbotTaskRoutingError({
+        reason: "superbot-unavailable",
+        detail: "The durable Superbot thread is unavailable.",
+      });
+    }
 
-  let explicitCandidate: SuperbotExplicitTargetCandidate | undefined;
-  if (input.explicitTarget !== undefined) {
-    const requested = input.explicitTarget;
-    if (requested.environmentId !== localEnvironmentId) {
-      explicitCandidate = {
-        environmentId: requested.environmentId,
-        threadId: requested.threadId,
-        refusalReason: "cross-environment",
-      };
-    } else if (requested.threadId === input.superbotThreadId) {
-      explicitCandidate = {
-        environmentId: requested.environmentId,
-        threadId: requested.threadId,
-        refusalReason: "superbot-self",
-      };
-    } else {
-      const shell = yield* threads
-        .getThreadShell(requested.threadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (shell === null) {
+    let explicitCandidate: SuperbotExplicitTargetCandidate | undefined;
+    if (input.explicitTarget !== undefined) {
+      const requested = input.explicitTarget;
+      if (requested.environmentId !== localEnvironmentId) {
         explicitCandidate = {
           environmentId: requested.environmentId,
           threadId: requested.threadId,
-          refusalReason: "not-found",
+          refusalReason: "cross-environment",
         };
-      } else if (shell.deletedAt !== null) {
+      } else if (requested.threadId === input.superbotThreadId) {
         explicitCandidate = {
           environmentId: requested.environmentId,
           threadId: requested.threadId,
-          refusalReason: "deleted",
-        };
-      } else if (shell.archivedAt !== null) {
-        explicitCandidate = {
-          environmentId: requested.environmentId,
-          threadId: requested.threadId,
-          refusalReason: "archived",
-        };
-      } else if (shell.lineage.sideChat === true || isProviderNativeSubagentThread(shell)) {
-        explicitCandidate = {
-          environmentId: requested.environmentId,
-          threadId: requested.threadId,
-          refusalReason: "ineligible",
+          refusalReason: "superbot-self",
         };
       } else {
-        const project = yield* projects.value
-          .getShell(shell.projectId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isNone(project)) {
+        const shell = yield* threads
+          .getThreadShell(requested.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (shell === null) {
           explicitCandidate = {
             environmentId: requested.environmentId,
             threadId: requested.threadId,
-            refusalReason: "workspace-unavailable",
+            refusalReason: "not-found",
+          };
+        } else if (shell.deletedAt !== null) {
+          explicitCandidate = {
+            environmentId: requested.environmentId,
+            threadId: requested.threadId,
+            refusalReason: "deleted",
+          };
+        } else if (shell.archivedAt !== null) {
+          explicitCandidate = {
+            environmentId: requested.environmentId,
+            threadId: requested.threadId,
+            refusalReason: "archived",
+          };
+        } else if (shell.lineage.sideChat === true || isProviderNativeSubagentThread(shell)) {
+          explicitCandidate = {
+            environmentId: requested.environmentId,
+            threadId: requested.threadId,
+            refusalReason: "ineligible",
           };
         } else {
-          explicitCandidate = {
-            environmentId: requested.environmentId,
-            threadId: requested.threadId,
-            resolved: toCandidate(shell),
-          };
+          const project = yield* projects.value
+            .getShell(shell.projectId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isNone(project)) {
+            explicitCandidate = {
+              environmentId: requested.environmentId,
+              threadId: requested.threadId,
+              refusalReason: "workspace-unavailable",
+            };
+          } else {
+            explicitCandidate = {
+              environmentId: requested.environmentId,
+              threadId: requested.threadId,
+              resolved: toCandidate(shell),
+            };
+          }
         }
       }
     }
-  }
 
-  const requestKey = encodeURIComponent(input.clientRequestId.trim() || "default");
-  const launchKey = `superbot-route:launch:${encodeURIComponent(input.superbotThreadId)}:${requestKey}`;
-  const launchThreadId = ThreadId.make(launchKey);
-  const existingLaunchedShell = yield* threads
-    .getThreadShell(launchThreadId)
-    .pipe(Effect.orElseSucceed(() => null));
+    const requestKey = encodeURIComponent(input.clientRequestId.trim() || "default");
+    const launchKey = `superbot-route:launch:${encodeURIComponent(input.superbotThreadId)}:${requestKey}`;
+    const launchThreadId = ThreadId.make(launchKey);
+    const existingLaunchedShell = yield* threads
+      .getThreadShell(launchThreadId)
+      .pipe(Effect.orElseSucceed(() => null));
 
-  const snapshot = yield* threads.getShellSnapshot().pipe(
-    Effect.mapError(
-      () =>
-        new SuperbotTaskRoutingError({
-          reason: "runtime-unavailable",
-          detail: "Failed to read active task threads.",
-        }),
-    ),
-  );
-  const activeCandidates: SuperbotTaskCandidate[] = snapshot.threads
-    .filter(
-      (shell) =>
-        shell.id !== input.superbotThreadId &&
-        shell.id !== launchThreadId &&
-        shell.deletedAt === null &&
-        shell.archivedAt === null &&
-        shell.lineage.sideChat !== true &&
-        !isProviderNativeSubagentThread(shell),
-    )
-    .map(toCandidate);
+    const snapshot = yield* threads.getShellSnapshot().pipe(
+      Effect.mapError(
+        () =>
+          new SuperbotTaskRoutingError({
+            reason: "runtime-unavailable",
+            detail: "Failed to read active task threads.",
+          }),
+      ),
+    );
+    const activeCandidates: SuperbotTaskCandidate[] = snapshot.threads
+      .filter(
+        (shell) =>
+          shell.id !== input.superbotThreadId &&
+          shell.id !== launchThreadId &&
+          shell.deletedAt === null &&
+          shell.archivedAt === null &&
+          shell.lineage.sideChat !== true &&
+          !isProviderNativeSubagentThread(shell),
+      )
+      .map(toCandidate);
 
-  const plan = planSuperbotTaskRoute({
-    rawText: input.rawText,
-    localEnvironmentId,
-    explicitTarget: explicitCandidate,
-    activeCandidates,
-  });
+    const plan = planSuperbotTaskRoute({
+      rawText: input.rawText,
+      localEnvironmentId,
+      explicitTarget: explicitCandidate,
+      activeCandidates,
+    });
 
-  if (plan.action === "ignore") {
-    return { action: "ignore", plan } satisfies SuperbotTaskRouteExecutionResult;
-  }
-  if (plan.action === "refuse_explicit_target") {
-    return { action: "refuse_explicit_target", plan } satisfies SuperbotTaskRouteExecutionResult;
-  }
-  if (plan.action === "clarify_scope") {
-    return { action: "clarify_scope", plan } satisfies SuperbotTaskRouteExecutionResult;
-  }
+    if (plan.action === "ignore") {
+      return { action: "ignore", plan } satisfies SuperbotTaskRouteExecutionResult;
+    }
+    if (plan.action === "refuse_explicit_target") {
+      return { action: "refuse_explicit_target", plan } satisfies SuperbotTaskRouteExecutionResult;
+    }
+    if (plan.action === "clarify_scope") {
+      return { action: "clarify_scope", plan } satisfies SuperbotTaskRouteExecutionResult;
+    }
 
-  if (plan.action === "route_existing_task" && existingLaunchedShell === null) {
-    const targetCandidate =
-      explicitCandidate?.resolved?.threadId === plan.targetThreadId
-        ? explicitCandidate.resolved
-        : activeCandidates.find((candidate) => candidate.threadId === plan.targetThreadId);
-    if (targetCandidate === undefined) {
-      return {
-        action: "refuse_explicit_target",
-        plan: {
+    if (plan.action === "route_existing_task" && existingLaunchedShell === null) {
+      const targetCandidate =
+        explicitCandidate?.resolved?.threadId === plan.targetThreadId
+          ? explicitCandidate.resolved
+          : activeCandidates.find((candidate) => candidate.threadId === plan.targetThreadId);
+      if (targetCandidate === undefined) {
+        return {
           action: "refuse_explicit_target",
-          reason: "not-found",
-          targetThreadId: plan.targetThreadId,
-          detail: explicitRefusalDetail("not-found"),
-        },
+          plan: {
+            action: "refuse_explicit_target",
+            reason: "not-found",
+            targetThreadId: plan.targetThreadId,
+            detail: explicitRefusalDetail("not-found"),
+          },
+        } satisfies SuperbotTaskRouteExecutionResult;
+      }
+
+      const commandId = CommandId.make(
+        `superbot-route:send:${encodeURIComponent(input.superbotThreadId)}:${encodeURIComponent(plan.targetThreadId)}:${requestKey}`,
+      );
+      const messageId = MessageId.make(
+        `msg:superbot-route:send:${encodeURIComponent(input.superbotThreadId)}:${encodeURIComponent(plan.targetThreadId)}:${requestKey}`,
+      );
+      const sent = yield* threads
+        .sendToThread({
+          projectId: targetCandidate.projectId,
+          commandId,
+          threadId: plan.targetThreadId,
+          messageId,
+          senderThreadId: input.superbotThreadId,
+          text: plan.scopedInstruction,
+          attachments: [],
+          mode: plan.deliveryMode,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new SuperbotTaskRoutingError({
+                reason: "dispatch-failed",
+                detail: `Failed to route follow-up to task ${plan.targetThreadId}: ${String(cause)}`,
+              }),
+          ),
+        );
+
+      return {
+        action: "route_existing_task",
+        plan,
+        threadId: plan.targetThreadId,
+        runId: sent.run.id,
+        messageId: sent.message.id,
+        delivery: sent.delivery,
       } satisfies SuperbotTaskRouteExecutionResult;
     }
 
-    const commandId = CommandId.make(
-      `superbot-route:send:${encodeURIComponent(input.superbotThreadId)}:${encodeURIComponent(plan.targetThreadId)}:${requestKey}`,
-    );
-    const messageId = MessageId.make(
-      `msg:superbot-route:send:${encodeURIComponent(input.superbotThreadId)}:${encodeURIComponent(plan.targetThreadId)}:${requestKey}`,
-    );
-    const sent = yield* threads
-      .sendToThread({
-        projectId: targetCandidate.projectId,
+    const createPlan: Extract<SuperbotTaskRoutePlan, { readonly action: "create_new_task" }> =
+      plan.action === "create_new_task"
+        ? plan
+        : {
+            action: "create_new_task",
+            reason: "uncertain-match",
+            title: existingLaunchedShell?.title ?? deriveNewTaskTitle(plan.scopedInstruction),
+            scopedInstruction: plan.scopedInstruction,
+          };
+    const commandId = CommandId.make(launchKey);
+    const threadId = launchThreadId;
+    const messageId = MessageId.make(`msg:${launchKey}`);
+    const launched = yield* launches
+      .launch({
         commandId,
-        threadId: plan.targetThreadId,
-        messageId,
-        senderThreadId: input.superbotThreadId,
-        text: plan.scopedInstruction,
-        attachments: [],
-        mode: plan.deliveryMode,
+        threadId,
+        projectId: input.defaultProjectId ?? superbotShell.projectId,
+        title: createPlan.title,
+        modelSelection: input.defaultModelSelection ?? superbotShell.modelSelection,
+        runtimeMode: input.defaultRuntimeMode ?? superbotShell.runtimeMode,
+        interactionMode: input.defaultInteractionMode ?? superbotShell.interactionMode,
+        workspaceStrategy: { type: "root" },
+        initialMessage: {
+          messageId,
+          senderThreadId: input.superbotThreadId,
+          text: createPlan.scopedInstruction,
+          attachments: [],
+        },
         createdBy: "agent",
         creationSource: "mcp",
       })
@@ -696,69 +752,19 @@ export const executeSuperbotTaskRoute = Effect.fn(
           (cause) =>
             new SuperbotTaskRoutingError({
               reason: "dispatch-failed",
-              detail: `Failed to route follow-up to task ${plan.targetThreadId}: ${String(cause)}`,
+              detail: `Failed to launch new concurrent Superbot task: ${String(cause)}`,
             }),
         ),
       );
 
+    const run = launched.projection.runs.find((candidate) => candidate.userMessageId === messageId);
     return {
-      action: "route_existing_task",
-      plan,
-      threadId: plan.targetThreadId,
-      runId: sent.run.id,
-      messageId: sent.message.id,
-      delivery: sent.delivery,
+      action: "create_new_task",
+      plan: createPlan,
+      threadId: launched.threadId,
+      runId: run?.id ?? null,
+      messageId,
+      resumed: launched.resumed,
     } satisfies SuperbotTaskRouteExecutionResult;
-  }
-
-  const createPlan: Extract<SuperbotTaskRoutePlan, { readonly action: "create_new_task" }> =
-    plan.action === "create_new_task"
-      ? plan
-      : {
-          action: "create_new_task",
-          reason: "uncertain-match",
-          title: existingLaunchedShell?.title ?? deriveNewTaskTitle(plan.scopedInstruction),
-          scopedInstruction: plan.scopedInstruction,
-        };
-  const commandId = CommandId.make(launchKey);
-  const threadId = launchThreadId;
-  const messageId = MessageId.make(`msg:${launchKey}`);
-  const launched = yield* launches
-    .launch({
-      commandId,
-      threadId,
-      projectId: input.defaultProjectId ?? superbotShell.projectId,
-      title: createPlan.title,
-      modelSelection: input.defaultModelSelection ?? superbotShell.modelSelection,
-      runtimeMode: input.defaultRuntimeMode ?? superbotShell.runtimeMode,
-      interactionMode: input.defaultInteractionMode ?? superbotShell.interactionMode,
-      workspaceStrategy: { type: "root" },
-      initialMessage: {
-        messageId,
-        senderThreadId: input.superbotThreadId,
-        text: createPlan.scopedInstruction,
-        attachments: [],
-      },
-      createdBy: "agent",
-      creationSource: "mcp",
-    })
-    .pipe(
-      Effect.mapError(
-        (cause) =>
-          new SuperbotTaskRoutingError({
-            reason: "dispatch-failed",
-            detail: `Failed to launch new concurrent Superbot task: ${String(cause)}`,
-          }),
-      ),
-    );
-
-  const run = launched.projection.runs.find((candidate) => candidate.userMessageId === messageId);
-  return {
-    action: "create_new_task",
-    plan: createPlan,
-    threadId: launched.threadId,
-    runId: run?.id ?? null,
-    messageId,
-    resumed: launched.resumed,
-  } satisfies SuperbotTaskRouteExecutionResult;
-});
+  },
+);

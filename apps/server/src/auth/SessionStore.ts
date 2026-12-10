@@ -59,7 +59,7 @@ export interface VerifiedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly runtimeModeCeiling?: RuntimeMode;
-  /** An MCP client that is another T3 Code environment's peer link. */
+  /** An MCP client that is another Kilne environment's peer link. */
   readonly peerLink?: true;
 }
 
@@ -941,10 +941,7 @@ const make = Effect.gen(function* () {
         actualEnvironmentId: claims.env,
       });
     }
-    if (
-      claims.aud === "voice-named-talk" &&
-      (!claims.jti || !claims.env || !claims.jkt)
-    ) {
+    if (claims.aud === "voice-named-talk" && (!claims.jti || !claims.env || !claims.jkt)) {
       return yield* new InvalidWebSocketTokenPayloadError({
         cause: "voice-named-talk ticket requires jti, env, and jkt claims.",
       });

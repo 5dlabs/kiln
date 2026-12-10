@@ -2,7 +2,7 @@ import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
 import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -679,8 +679,17 @@ function ConnectionsSettingsContent({
     setIsRevokingOtherDesktopClients(false);
   };
 
-  const refreshNamedTalkDevices = useCallback(async () => {
-    if (!showsAccess || !canWriteAccess || !isPrimaryAccess || accessEnvironmentId === null) {
+  const canLoadNamedTalkDevices =
+    showsAccess && canWriteAccess && isPrimaryAccess && accessEnvironmentId !== null;
+  const effectiveNamedTalkOwnerAuthorized = canLoadNamedTalkDevices
+    ? namedTalkOwnerAuthorized
+    : false;
+  const effectiveNamedTalkDevicesBySessionId = canLoadNamedTalkDevices
+    ? namedTalkDevicesBySessionId
+    : new Map();
+
+  const refreshNamedTalkDevices = async () => {
+    if (!canLoadNamedTalkDevices) {
       setNamedTalkOwnerAuthorized(false);
       setNamedTalkDevicesBySessionId(new Map());
       return;
@@ -696,12 +705,31 @@ function ConnectionsSettingsContent({
       setNamedTalkOwnerAuthorized(false);
       setNamedTalkDevicesBySessionId(new Map());
     }
-  }, [accessEnvironmentId, canWriteAccess, isPrimaryAccess, listNamedTalkDevices, showsAccess]);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads local-owner Named Talk paired device statuses when Access settings are visible
   useEffect(() => {
-    void refreshNamedTalkDevices();
-  }, [refreshNamedTalkDevices, desktopClientSessions.length]);
+    if (!canLoadNamedTalkDevices) return;
+    let cancelled = false;
+    void listNamedTalkDevices({ environmentId: accessEnvironmentId, input: null }).then(
+      (result) => {
+        if (cancelled) return;
+        if (result._tag === "Success") {
+          setNamedTalkOwnerAuthorized(result.value.ownerAuthorized);
+          setActiveTemporaryTalkRoute(result.value.temporaryTalkRoute);
+          setNamedTalkDevicesBySessionId(
+            new Map(result.value.devices.map((device) => [device.sessionId, device])),
+          );
+        } else if (!isAtomCommandInterrupted(result)) {
+          setNamedTalkOwnerAuthorized(false);
+          setNamedTalkDevicesBySessionId(new Map());
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [accessEnvironmentId, canLoadNamedTalkDevices, listNamedTalkDevices]);
 
   const handleApproveNamedTalkDevice = async (
     sessionId: ServerClientSessionRecord["sessionId"],
@@ -1109,7 +1137,7 @@ function ConnectionsSettingsContent({
         {desktopWslState.enabled ? (
           <SettingsRow
             title="WSL only"
-            description="Run only the WSL backend. Kiln restarts when this changes."
+            description="Run only the WSL backend. Kilne restarts when this changes."
             className="bg-muted/20 pl-7 sm:pl-8"
             control={
               <Switch
@@ -1177,7 +1205,7 @@ function ConnectionsSettingsContent({
       onRevokePairingLink={handleRevokeDesktopPairingLink}
       onRevokeClientSession={handleRevokeDesktopClientSession}
       canRevoke={canWriteAccess}
-      namedTalkDevicesBySessionId={namedTalkDevicesBySessionId}
+      namedTalkDevicesBySessionId={effectiveNamedTalkDevicesBySessionId}
       updatingNamedTalkSessionId={updatingNamedTalkSessionId}
       onApproveNamedTalkDevice={(sessionId, enrollmentId) =>
         void handleApproveNamedTalkDevice(sessionId, enrollmentId)
@@ -1392,7 +1420,7 @@ function ConnectionsSettingsContent({
             ) : null}
           </SettingsSection>
 
-          {namedTalkOwnerAuthorized && activeTemporaryTalkRoute ? (
+          {effectiveNamedTalkOwnerAuthorized && activeTemporaryTalkRoute ? (
             <TemporaryTalkRouteRow
               key={activeTemporaryTalkRoute.id}
               route={activeTemporaryTalkRoute}
@@ -1437,7 +1465,7 @@ function ConnectionsSettingsContent({
                   <AuthorizedClientsHeaderAction
                     environmentId={accessEnvironmentId}
                     delegatableScopes={currentSessionScopes ?? []}
-                    canOptInNamedTalk={namedTalkOwnerAuthorized}
+                    canOptInNamedTalk={effectiveNamedTalkOwnerAuthorized}
                     onPairingLinkCreated={handlePairingLinkCreated}
                     clientSessions={
                       canReadAccess &&
@@ -1484,8 +1512,8 @@ function ConnectionsSettingsContent({
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
-                    ? "Let your other devices connect to Kiln over the network. Pair devices to give them access. Kiln will restart."
-                    : "Devices connected over your local network will disconnect. Existing tunnels, such as Kiln Connect or Tailscale HTTPS, keep working. Kiln will restart."}
+                    ? "Let your other devices connect to Kilne over the network. Pair devices to give them access. Kilne will restart."
+                    : "Devices connected over your local network will disconnect. Existing tunnels, such as Kilne Connect or Tailscale HTTPS, keep working. Kilne will restart."}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1541,15 +1569,15 @@ function ConnectionsSettingsContent({
                 <AlertDialogDescription>
                   {pendingWslChange?.kind === "disable"
                     ? pendingWslChange.wasWslOnly
-                      ? "Kiln will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL."
-                      : "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Kiln until you re-enable WSL."
+                      ? "Kilne will restart on the Windows backend. Threads and projects opened against WSL stay safe inside the distro and become available again when you re-enable WSL."
+                      : "The WSL backend will stop. Threads and projects opened against WSL stay safe inside the distro, but they'll be unavailable in Kilne until you re-enable WSL."
                     : pendingWslChange?.kind === "distro"
-                      ? "Kiln will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted."
+                      ? "Kilne will restart the WSL backend on the new distro. Sessions still running on the current distro will be interrupted."
                       : pendingWslChange?.kind === "enable"
                         ? "Run the WSL backend alongside the Windows one, or stop the Windows backend and use only WSL? You can change this later from Settings."
                         : pendingWslChange?.nextValue
-                          ? "Kiln will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again."
-                          : "Kiln will restart and bring the Windows backend back up alongside WSL."}
+                          ? "Kilne will restart and start only the WSL backend. Your Windows-side projects won't be accessible until you turn this off again."
+                          : "Kilne will restart and bring the Windows backend back up alongside WSL."}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1635,7 +1663,7 @@ function ConnectionsSettingsContent({
               <AlertDialogHeader>
                 <AlertDialogTitle>Disable Tailscale HTTPS?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  Kiln will restart the local backend without Tailscale Serve.
+                  Kilne will restart the local backend without Tailscale Serve.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
@@ -1673,7 +1701,7 @@ function ConnectionsSettingsContent({
               <DialogHeader>
                 <DialogTitle>Set up Tailscale HTTPS?</DialogTitle>
                 <DialogDescription>
-                  Kiln will restart the local backend with Tailscale Serve enabled and ask
+                  Kilne will restart the local backend with Tailscale Serve enabled and ask
                   Tailscale to proxy HTTPS traffic to this backend.
                 </DialogDescription>
               </DialogHeader>

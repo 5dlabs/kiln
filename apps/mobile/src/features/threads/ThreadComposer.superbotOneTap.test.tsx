@@ -28,7 +28,7 @@ vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("expo-modules-core", () => ({
   requireOptionalNativeModule: () => null,
   requireNativeModule: () => ({}),
-  EventEmitter: class {},
+  EventEmitter: vi.fn(),
 }));
 vi.mock("../../state/composer-attachment-uploads", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -185,7 +185,15 @@ vi.mock("react-native-reanimated", () => {
     useAnimatedStyle: () => ({}),
     useDerivedValue: (fn: () => unknown) => ({ value: fn() }),
     useReducedMotion: () => false,
-    useSharedValue: <T,>(value: T) => ({ value }),
+    useSharedValue: <T,>(value: T) => {
+      const shared = {
+        value,
+        set(next: T) {
+          shared.value = next;
+        },
+      };
+      return shared;
+    },
     withRepeat: <T,>(value: T) => value,
     withSequence: <T,>(value: T) => value,
     withTiming: <T,>(value: T) => value,
@@ -529,7 +537,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
       id: SUPERBOT_THREAD,
       environmentId: ENV,
       projectId: PROJECT,
-      title: "Kiln",
+      title: "Kilne",
       updatedAt: "2026-11-30T18:00:00.000Z",
       archivedAt: null,
       deletedAt: null,
@@ -641,7 +649,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
     // 2. Talk waveform is replaced by 01 Open vector glyph
     expect(container.querySelector('[data-icon="waveform"]')).toBeNull();
     const openBtn = [...container.querySelectorAll("button")].find(
-      (btn) => btn.getAttribute("aria-label") === "Open Kiln",
+      (btn) => btn.getAttribute("aria-label") === "Open Kilne",
     );
     expect(openBtn).toBeDefined();
     const openGlyph = openBtn?.querySelector('[data-testid="superbot-open-glyph"]');
@@ -664,7 +672,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
     expect(dialog).toBeTruthy();
     expect(dialog?.textContent).toContain("Connecting…");
     expect(dialog?.querySelector('[data-testid="activity-indicator"]')).toBeTruthy();
-    expect(dialog?.querySelector('button[aria-label="Kiln orb"]')).toBeTruthy();
+    expect(dialog?.querySelector('button[aria-label="Kilne orb"]')).toBeTruthy();
     expect(container.textContent).not.toContain("Expand voice mode");
 
     // 4. Mic grant completes -> Listening in the same full-size orb view
@@ -679,7 +687,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
 
     // 5. Back to T3 keeps Talk active; Open rejoins without duplicate sessions; End Talk disconnects audio only
     const collapseBtn = [...container.querySelectorAll("button")].find(
-      (btn) => btn.getAttribute("aria-label") === "Back to Kiln",
+      (btn) => btn.getAttribute("aria-label") === "Back to Kilne",
     );
     await act(async () => collapseBtn?.click());
     expect(container.querySelector('[role="dialog"]')).toBeNull();
@@ -687,7 +695,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
     expect(getMobileTalkSnapshot().state.phase).toBe("listening");
 
     const rejoinBtn = [...container.querySelectorAll("button")].find(
-      (btn) => btn.getAttribute("aria-label") === "Open Kiln. Listening",
+      (btn) => btn.getAttribute("aria-label") === "Open Kilne. Listening",
     );
     expect(rejoinBtn).toBeDefined();
     await act(async () => rejoinBtn?.click());
@@ -706,7 +714,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
     expect(container.querySelector('[role="dialog"]')?.textContent).toContain("Talk off");
     expect(container.querySelector('[role="dialog"] button[aria-label="Start Talk"]')).toBeTruthy();
     expect(
-      container.querySelector('[role="dialog"] input[aria-label="Message Kiln"]'),
+      container.querySelector('[role="dialog"] input[aria-label="Message Kilne"]'),
     ).toBeTruthy();
   });
 
@@ -1038,7 +1046,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
 
     // Tap the actual iOS New Thread/New Chat Open Superbot button
     const openBtn = [...container.querySelectorAll("button")].find(
-      (btn) => btn.getAttribute("aria-label") === "Open Kiln",
+      (btn) => btn.getAttribute("aria-label") === "Open Kilne",
     );
     expect(openBtn).toBeDefined();
     await act(async () => openBtn?.click());
@@ -1049,7 +1057,7 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
     // 1. Clean three-speaker labels & text appear verbatim (You, Superbot, Synthetic layout worker)
     expect(dialog?.textContent).toContain("You");
     expect(dialog?.textContent).toContain("Check /Users/dev/synth/app.ts and `const retries = 3`.");
-    expect(dialog?.textContent).toContain("Kiln");
+    expect(dialog?.textContent).toContain("Kilne");
     expect(dialog?.textContent).toContain(
       "Retry count is `3` and I asked Synthetic layout worker to check spacing.",
     );

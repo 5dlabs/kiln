@@ -1,5 +1,4 @@
 /** @effect-diagnostics nodeBuiltinImport:off */
-import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 
@@ -37,7 +36,7 @@ const attestation = "a".repeat(64);
 const options = { publicHost, ownerLogin, attestation };
 
 // What tailscaled hands the loopback hop for a 443 request from the owner's phone.
-const servedHeaders: NodeHttp.IncomingHttpHeaders = {
+const servedHeaders: Readonly<Record<string, string | undefined>> = {
   host: publicHost,
   authorization: "Bearer paired-access-token",
   dpop: "proof.jwt",
@@ -286,13 +285,13 @@ it("relays admitted HTTP and WebSocket Talk traffic and drops refused requests",
     socket.on("data", (chunk: Buffer) => socket.write(`echo:${chunk.toString()}`));
   });
   upstream.listen(0, "127.0.0.1");
-  await NodeEvents.once(upstream, "listening");
+  await new Promise<void>((resolve) => upstream.once("listening", resolve));
   const ingress = createTailscaleTalkIngressServer({
     ...options,
     upstreamPort: (upstream.address() as NodeNet.AddressInfo).port,
   });
   ingress.listen(0, "127.0.0.1");
-  await NodeEvents.once(ingress, "listening");
+  await new Promise<void>((resolve) => ingress.once("listening", resolve));
   const port = (ingress.address() as NodeNet.AddressInfo).port;
   try {
     const post = (headers: NodeHttp.IncomingHttpHeaders) =>
@@ -326,7 +325,7 @@ it("relays admitted HTTP and WebSocket Talk traffic and drops refused requests",
     expect(seen).toHaveLength(1);
 
     const socket = NodeNet.connect(port, "127.0.0.1");
-    await NodeEvents.once(socket, "connect");
+    await new Promise<void>((resolve) => socket.once("connect", resolve));
     socket.write(
       [
         `GET ${TAILSCALE_TALK_SOCKET_PATH}?wsTicket=t&dpop=p HTTP/1.1`,
@@ -342,14 +341,13 @@ it("relays admitted HTTP and WebSocket Talk traffic and drops refused requests",
       ].join("\r\n"),
     );
     let received = "";
+    const echoed = Promise.withResolvers<void>();
     socket.on("data", (chunk: Buffer) => {
       received += chunk.toString();
       if (received.includes("\r\n\r\n") && !received.includes("echo:")) socket.write("ping");
+      if (received.includes("echo:ping")) echoed.resolve();
     });
-    await new Promise<void>((resolve) => {
-      const check = () => (received.includes("echo:ping") ? resolve() : setTimeout(check, 10));
-      check();
-    });
+    await echoed.promise;
     expect(received.startsWith("HTTP/1.1 101")).toBe(true);
     expect(received).toContain("sec-websocket-accept: abc");
     expect(seen[1]?.headers["x-t3-named-talk-ingress"]).toBe(attestation);

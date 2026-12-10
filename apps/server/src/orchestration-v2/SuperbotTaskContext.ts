@@ -42,7 +42,7 @@ export class SuperbotTaskContextError extends Schema.TaggedError<SuperbotTaskCon
   }
 }
 
-export function isSuperbotTaskContextRecord(
+function isSuperbotTaskContextRecord(
   record: ComposerContextRecord,
 ): record is ThreadContextRecord & { readonly scopeMode: "superbot-task" } {
   return record.kind === "thread" && "scopeMode" in record && record.scopeMode === "superbot-task";

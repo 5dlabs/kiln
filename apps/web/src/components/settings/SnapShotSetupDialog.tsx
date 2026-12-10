@@ -30,7 +30,7 @@ const GNOME_ACCESS_COPY = {
   "not-installed": {
     title: "Install the extension",
     description:
-      "The Kiln GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
+      "The Kilne GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
   },
   "restart-required": {
     title: "Extension installed",
@@ -46,7 +46,7 @@ const GNOME_ACCESS_COPY = {
   },
   disabled: {
     title: "Enable the extension",
-    description: "Enable Kiln SnapShots to start capturing windows.",
+    description: "Enable Kilne SnapShots to start capturing windows.",
   },
   enabled: {
     title: "Capture is ready",
@@ -58,7 +58,7 @@ const GNOME_ACCESS_COPY = {
   },
   error: {
     title: "Couldn't set up the extension",
-    description: "Check Kiln SnapShots in GNOME Extensions, then try again.",
+    description: "Check Kilne SnapShots in GNOME Extensions, then try again.",
   },
 };
 
@@ -171,7 +171,7 @@ export function SnapShotSetupDialog({
                       ? "Update the capture helper"
                       : "Allow snapshots",
                   description:
-                    "Kiln's capture helper lets you capture other apps and return to your draft. It's included with Kiln.",
+                    "Kilne's capture helper lets you capture other apps and return to your draft. It's included with Kilne.",
                 }
           : backend === "niri"
             ? {
@@ -352,7 +352,7 @@ export function SnapShotSetupDialog({
                     </p>
                   ))}
                   {step === "access" && (backend === "gnome" || helperBackend) ? (
-                    <p>Included with Kiln. No download needed.</p>
+                    <p>Included with Kilne. No download needed.</p>
                   ) : null}
                   {step === "access" && backend === "gnome" && extension?.status === "enabled" ? (
                     <Button

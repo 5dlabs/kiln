@@ -134,7 +134,7 @@ export function startSuperbotTalk(input: {
       allowed = false;
     }
     if (done) return;
-    if (!allowed) return fail("Microphone access is off for Kiln.");
+    if (!allowed) return fail("Microphone access is off for Kilne.");
     try {
       if (input.prepareVoice) await input.prepareVoice();
     } catch {

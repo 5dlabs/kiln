@@ -257,9 +257,9 @@ it.effect(
         config: {
           agents: {
             defaults: {
-              decisionModel: "openrouter/liquid/d1.2-ultra" as string | null | undefined,
+              decisionModel: "openrouter/liquid/d1.2-ultra",
               model: "anthropic/claude-opus-4-6",
-            },
+            } as { decisionModel?: string | null; model: string },
             entries: {
               triage: { decisionModel: "openrouter/liquid/d1.2-fast" },
             },

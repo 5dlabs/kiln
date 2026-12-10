@@ -32,12 +32,9 @@ const MAX_RESULT_CHARS = 4_000;
 const RELAY_CURSOR = "superbot-delegation-relay";
 
 export const SUPERBOT_DELEGATION_RETURN_MESSAGE_PREFIX = "message:superbot-delegation-return:";
-export const SUPERBOT_DELEGATION_RETURN_COMMAND_PREFIX = "server:superbot-delegation-return:";
+const SUPERBOT_DELEGATION_RETURN_COMMAND_PREFIX = "server:superbot-delegation-return:";
 
-export const superbotDelegationReturnCommandId = (
-  sourceThreadId: ThreadId,
-  runId: RunId,
-): CommandId =>
+const superbotDelegationReturnCommandId = (sourceThreadId: ThreadId, runId: RunId): CommandId =>
   CommandId.make(`${SUPERBOT_DELEGATION_RETURN_COMMAND_PREFIX}${sourceThreadId}:${runId}`);
 
 export const superbotDelegationReturnMessageId = (

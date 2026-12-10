@@ -1487,7 +1487,7 @@ function ScheduledTaskEditorForm({
     if (schedule.type === "once" && !offersOnce) {
       reportFailure(
         "Once is not available here",
-        "This environment runs an older Kiln. Update it to schedule a one-time task, or pick another schedule.",
+        "This environment runs an older Kilne. Update it to schedule a one-time task, or pick another schedule.",
       );
       return;
     }

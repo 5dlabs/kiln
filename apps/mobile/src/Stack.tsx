@@ -207,7 +207,7 @@ const SETTINGS_SCREENS = {
   SettingsSuperbot: createNativeStackScreen({
     screen: SuperbotRouteScreen,
     linking: "settings/superbot",
-    options: settingsPage("Kiln"),
+    options: settingsPage("Kilne"),
   }),
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
@@ -724,7 +724,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ConnectOnboardingRouteScreen,
       linking: "connect-onboarding",
       options: sheetRoute({
-        title: "Set up Kiln Connect",
+        title: "Set up Kilne Connect",
         header: "solid",
         detent: 0.6,
         androidMaxDetent: 0.95,

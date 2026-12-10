@@ -1,8 +1,8 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Test HTTP/attestation helpers.
-import * as NodeBuiltinCrypto from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Test HTTP client for real loopback peer checks.
 import * as NodeHttp from "node:http";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -75,11 +75,11 @@ const layerRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
   Layer.provide(layerConfig),
   Layer.provideMerge(
     HttpPlatform.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
       Layer.provideMerge(Etag.layerWeak),
     ),
   ),
-  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
 );
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -174,7 +174,7 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),
     );
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))),
 );
 
 it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (scheme) =>
@@ -207,7 +207,7 @@ it.effect.each(["DPoP", "dpop"])("challenges a refused %s request with DPoP", (s
         }),
       (environment) => Effect.promise(() => environment.dispose()),
     );
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))),
 );
 
 it.live(
@@ -240,11 +240,11 @@ it.live(
           Layer.provide(layerConfig),
           Layer.provideMerge(
             HttpPlatform.layer.pipe(
-              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
               Layer.provideMerge(Etag.layerWeak),
             ),
           ),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
         );
         const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
           Context.add(ServerSecretStore.ServerSecretStore, secretStore),
@@ -272,7 +272,8 @@ it.live(
           proofKeyThumbprint: guestKey.thumbprint,
         });
         const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
-        const mintUrl = "https://env-owner.connect.t3.codes/api/auth/websocket-ticket/voice-named-talk";
+        const mintUrl =
+          "https://env-owner.connect.t3.codes/api/auth/websocket-ticket/voice-named-talk";
 
         yield* Effect.acquireUseRelease(
           Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
@@ -376,7 +377,7 @@ it.live(
           (env) => Effect.promise(() => env.dispose()),
         );
       }).pipe(Effect.provide(sharedAuth));
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))),
 );
 
 const rawLoopbackPost = (input: {
@@ -420,7 +421,7 @@ it.live(
       const phoneKey = makeDpopKey();
       const attackerKey = makeDpopKey();
       const attestationSecret = "paired-http-test-ingress-secret-9876543210";
-      const attestationSha256 = NodeBuiltinCrypto.createHash("sha256")
+      const attestationSha256 = NodeCrypto.createHash("sha256")
         .update(attestationSecret)
         .digest("hex");
       const allowedHost = "paired-iphone-direct.trycloudflare.com";
@@ -449,9 +450,11 @@ it.live(
         SqlitePersistence.layerMemory,
         ServerSecretStore.layer,
         ServerEnvironment.layerIdentity,
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ).pipe(Layer.provideMerge(pairedDesktopConfig));
+      ).pipe(
+        Layer.provideMerge(pairedDesktopConfig),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(NodePlatformCrypto.layer),
+      );
       const sharedAuth = EnvironmentAuth.layer.pipe(Layer.provideMerge(sharedStorage));
 
       yield* Effect.gen(function* () {
@@ -471,14 +474,14 @@ it.live(
                 Layer.succeed(ServerSecretStore.ServerSecretStore, secretStore),
                 Layer.succeed(ServerConfig.ServerConfig, config),
                 NodeServices.layer,
-                NodeCrypto.layer,
+                NodePlatformCrypto.layer,
               ),
             ),
           ),
           { disableLogger: true },
         ).pipe(
           Layer.provideMerge(NodeHttpServer.layerTest),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
         );
 
         yield* Effect.gen(function* () {
@@ -733,10 +736,8 @@ it.live(
         Layer.mergeAll(
           layerConfig.pipe(Layer.provide(NodeServices.layer)),
           NodeServices.layer,
-          NodeCrypto.layer,
+          NodePlatformCrypto.layer,
         ),
       ),
     ),
-  { timeout: 15_000 },
 );
-

@@ -58,7 +58,7 @@ function ConfiguredT3ConnectSidebarSignIn() {
       <SidebarMenuItem>
         <SidebarMenuButton onClick={openAuthPrompt}>
           <LogInIcon />
-          <span>Sign in to Kiln Connect</span>
+          <span>Sign in to Kilne Connect</span>
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>

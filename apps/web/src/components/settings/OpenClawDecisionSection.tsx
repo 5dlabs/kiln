@@ -196,10 +196,9 @@ export function OpenClawDecisionSection({
     } catch (error) {
       if (requestEpochRef.current !== epoch) return;
       setReadError(safeFailureMessage(error, "read"));
-    } finally {
-      if (requestEpochRef.current === epoch) {
-        setBusyMode(null);
-      }
+    }
+    if (requestEpochRef.current === epoch) {
+      setBusyMode(null);
     }
   }
 
@@ -232,10 +231,9 @@ export function OpenClawDecisionSection({
     } catch (error) {
       if (requestEpochRef.current !== epoch) return;
       setSaveError(safeFailureMessage(error, "write"));
-    } finally {
-      if (requestEpochRef.current === epoch) {
-        setBusyMode(null);
-      }
+    }
+    if (requestEpochRef.current === epoch) {
+      setBusyMode(null);
     }
   }
 
@@ -256,7 +254,7 @@ export function OpenClawDecisionSection({
     <SettingsSection title="Decision model (OpenClaw only)">
       <SettingsRow
         title="OpenClaw gateway profile"
-        description="Inspect or update agents.defaults.decisionModel for an OpenClaw profile. OpenClaw-only non-chat (chat: false) models; Kiln chat never uses them. Never probes providers or restarts the gateway."
+        description="Inspect or update agents.defaults.decisionModel for an OpenClaw profile. OpenClaw-only non-chat (chat: false) models; Kilne chat never uses them. Never probes providers or restarts the gateway."
       >
         <div className="flex items-center gap-2">
           <Input

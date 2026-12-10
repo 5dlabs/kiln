@@ -29,10 +29,10 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 });
 
 it.each([
-  [undefined, "ai.kiln.mobile"],
-  ["development", "ai.kiln.mobile.dev"],
-  ["preview", "ai.kiln.mobile.preview"],
-  ["production", "ai.kiln.mobile"],
+  [undefined, "ai.kilne.mobile"],
+  ["development", "ai.kilne.mobile.dev"],
+  ["preview", "ai.kilne.mobile.preview"],
+  ["production", "ai.kilne.mobile"],
 ])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
   const config = await loadConfig(value);
   expect(config.ios?.bundleIdentifier).toBe(identifier);

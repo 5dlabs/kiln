@@ -172,7 +172,7 @@ function environmentTranscriber(
       if (!native?.decodeRecording)
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: "Update Kiln to transcribe on an environment.",
+          message: "Update Kilne to transcribe on an environment.",
         });
       return native.decodeRecording(uri);
     },

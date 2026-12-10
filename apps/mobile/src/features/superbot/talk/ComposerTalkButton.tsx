@@ -101,7 +101,7 @@ export function ComposerTalkBanner(props: {
   };
 
   if (oneTapEntry) {
-    const targetTitle = talk.targetTitle ?? "Kiln";
+    const targetTitle = talk.targetTitle ?? "Kilne";
     const presentation = superbotTalkPresentation(talk.state, targetTitle);
 
     return (
@@ -150,7 +150,7 @@ export function ComposerTalkBanner(props: {
         {!controlledOpen && active ? (
           <View className="min-w-0 flex-row items-center gap-2 border-b border-border-subtle px-4 py-2">
             <Pressable
-              accessibilityHint="Reopens the full-screen Kiln voice view"
+              accessibilityHint="Reopens the full-screen Kilne voice view"
               accessibilityLabel={`Return to ${targetTitle}. ${presentation.status}`}
               accessibilityRole="button"
               className="min-w-0 flex-1 flex-row items-center gap-2 active:opacity-70"
@@ -222,7 +222,7 @@ export function ComposerTalkBanner(props: {
     );
   }
 
-  const targetTitle = talk.targetTitle ?? "Kiln";
+  const targetTitle = talk.targetTitle ?? "Kilne";
   const presentation = superbotTalkPresentation(talk.state, targetTitle);
 
   return (
@@ -330,7 +330,7 @@ export function ComposerTalkButton(props: {
   const showAccessInfo = (!canOperate || !canRead) && (__DEV__ || LIVE_TALK_VERIFIED);
   if (unavailable && props.isDraft && !showAccessInfo) return null;
 
-  const targetTitle = (active ? talk.targetTitle : superbotThread?.title) || "Kiln";
+  const targetTitle = (active ? talk.targetTitle : superbotThread?.title) || "Kilne";
   const presentation = superbotTalkPresentation(talk.state, targetTitle);
   const large = props.size === "large";
   const circleSize = Math.round((large ? 44 : 30) * scale);
@@ -361,7 +361,7 @@ export function ComposerTalkButton(props: {
             threadId: superbotThread.id,
             modelSelection: superbotModelSelection,
           };
-          const resolvedTitle = superbotThread.title || "Kiln";
+          const resolvedTitle = superbotThread.title || "Kilne";
           ensureMobileTalkSession({
             target: talkTarget,
             targetTitle: resolvedTitle,
@@ -388,7 +388,7 @@ export function ComposerTalkButton(props: {
     if (!launch) {
       openMobileTalkView({
         environmentId: props.environmentId,
-        unavailableError: block ?? "The dedicated Kiln conversation is unavailable.",
+        unavailableError: block ?? "The dedicated Kilne conversation is unavailable.",
         onRetry: null,
       });
       return;
@@ -412,10 +412,7 @@ export function ComposerTalkButton(props: {
       superbotThread === null ||
       superbotModelSelection === null
     ) {
-      Dialog.alert(
-        "Talk unavailable",
-        block ?? "The dedicated Kiln conversation is unavailable.",
-      );
+      Dialog.alert("Talk unavailable", block ?? "The dedicated Kilne conversation is unavailable.");
       return;
     }
     startMobileTalk({
@@ -424,17 +421,17 @@ export function ComposerTalkButton(props: {
         threadId: superbotThread.id,
         modelSelection: superbotModelSelection,
       },
-      targetTitle: superbotThread.title || "Kiln",
+      targetTitle: superbotThread.title || "Kilne",
       ports: createSuperbotTalkPorts(superbotThread.environmentId, superbotThread.id, prepared),
     });
   };
 
   const accessibilityLabel = oneTapEntry
     ? unavailable
-      ? "Open Kiln. Unavailable"
+      ? "Open Kilne. Unavailable"
       : active
-        ? `Open Kiln. ${presentation.status}`
-        : "Open Kiln"
+        ? `Open Kilne. ${presentation.status}`
+        : "Open Kilne"
     : unavailable
       ? "Why Talk is unavailable"
       : presentation.accessibilityLabel;
@@ -443,10 +440,10 @@ export function ComposerTalkButton(props: {
     ? unavailable
       ? (block ?? undefined)
       : active
-        ? "Reopens the active Kiln voice view"
+        ? "Reopens the active Kilne voice view"
         : __DEV__ && !LIVE_TALK_VERIFIED
           ? SUPERBOT_TALK_DEV_NOTE
-          : "Starts Kiln voice and opens the full-screen view"
+          : "Starts Kilne voice and opens the full-screen view"
     : active
       ? undefined
       : (block ?? (__DEV__ && !LIVE_TALK_VERIFIED ? SUPERBOT_TALK_DEV_NOTE : undefined));

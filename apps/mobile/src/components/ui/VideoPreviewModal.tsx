@@ -70,7 +70,7 @@ function NativeVideoPreview(props: {
     if (!NativeControls) {
       Dialog.alert(
         "Video preview unavailable in Expo Go",
-        "Native video playback requires a custom Kiln build.",
+        "Native video playback requires a custom Kilne build.",
       );
       onRequestClose();
       return;

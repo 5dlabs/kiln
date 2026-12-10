@@ -59,7 +59,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
       <AppBar
-        title="Set up Kiln Connect"
+        title="Set up Kilne Connect"
         onClose={handleClose}
         refresh={{
           accessibilityLabel: "Refresh environments",
@@ -91,7 +91,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
         ) : (
           <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
             <Text className="text-sm leading-normal text-foreground-muted">
-              Sign in to your Kiln account to set up Kiln Connect.
+              Sign in to your Kilne account to set up Kilne Connect.
             </Text>
           </View>
         )}

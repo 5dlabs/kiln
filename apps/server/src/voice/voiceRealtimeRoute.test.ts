@@ -95,7 +95,11 @@ function connection(url: string) {
   const socket = new WebSocket(url);
   const received: Array<VoiceRealtimeEvent> = [];
   // Named Talk transcript lines arrive interleaved with turn events; tests read them separately.
-  const transcripts: Array<{ type: string; item_id?: string; transcript?: string }> = [];
+  const transcripts: Array<{
+    readonly type: string;
+    readonly item_id?: string | undefined;
+    readonly transcript?: string | undefined;
+  }> = [];
   let waiting: ReturnType<typeof Promise.withResolvers<VoiceRealtimeEvent>> | undefined;
   socket.addEventListener("message", ({ data }) => {
     const frame = decode(data);
@@ -1845,7 +1849,6 @@ it.live(
       yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }));
       const { port } = (yield* HttpServer.HttpServer).address as NetAddress.InetAddress;
       const url = `ws://127.0.0.1:${port}${VOICE_REALTIME_PATH}`;
-      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
       yield* Effect.promise(async () => {
         // 1. Thread A with model A: start, verify single-use scoped token, concurrent denial, interruptible turn.
         const talkA = connection(url);
@@ -2080,7 +2083,6 @@ it.live(
           operationId: "turn-a-2",
           threadId: primary,
         });
-        await runPromise(Effect.sleep("100 millis"));
         postCompletionReconnect.send({ type: "stop" });
         await postCompletionReconnect.closed;
         expect(unexpectedPostReconnect).toEqual([]);
@@ -4640,9 +4642,11 @@ it.live(
         SqlitePersistence.layerMemory,
         ServerSecretStore.layer,
         layerIdentity,
-        NodeServices.layer,
-        NodePlatformCrypto.layer,
-      ).pipe(Layer.provideMerge(baseConfig));
+      ).pipe(
+        Layer.provideMerge(baseConfig),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provideMerge(NodePlatformCrypto.layer),
+      );
       const realAuthLayer = EnvironmentAuth.layer.pipe(Layer.provideMerge(sharedStorage));
 
       yield* Effect.gen(function* () {

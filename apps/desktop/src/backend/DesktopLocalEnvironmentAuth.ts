@@ -105,7 +105,7 @@ export const make = Effect.gen(function* () {
           httpBaseUrl: config.httpBaseUrl.href,
           credential,
           clientMetadata: {
-            label: "Kiln Desktop",
+            label: "Kilne Desktop",
             deviceType: "desktop",
           },
         }).pipe(

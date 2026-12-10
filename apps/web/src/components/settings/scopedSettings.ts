@@ -484,7 +484,7 @@ export async function persistScopedSettingsPatch(
       return [
         {
           ...environment,
-          message: "This environment does not support this setting. Update Kiln on it.",
+          message: "This environment does not support this setting. Update Kilne on it.",
         },
       ];
     }

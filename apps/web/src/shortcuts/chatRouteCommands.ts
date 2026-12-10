@@ -156,7 +156,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
             stackedThreadToast({
               type: "info",
               title: "Preview is desktop-only",
-              description: "Open Kiln in the desktop app to use the in-app preview.",
+              description: "Open Kilne in the desktop app to use the in-app preview.",
             }),
           );
           return;

@@ -44,7 +44,7 @@ const FORWARDED_PROXY_HEADERS = [
   "tailscale-user-login",
 ] as const;
 
-export const NAMED_TALK_SPEECH_MODES = ["fixture", "google-split", "gemini-live"] as const;
+const NAMED_TALK_SPEECH_MODES = ["fixture", "google-split", "gemini-live"] as const;
 export type NamedTalkSpeechMode = (typeof NAMED_TALK_SPEECH_MODES)[number];
 
 export interface DevNamedTalkEnvironmentConfig {
@@ -511,7 +511,7 @@ export function hasStrictPairedNamedTalkScopes(scopes: ReadonlyArray<string>): b
   );
 }
 
-export function matchesIngressAttestationSha256(
+function matchesIngressAttestationSha256(
   headerValue: string | undefined,
   expectedSha256Hex: string | undefined,
 ): boolean {
@@ -827,9 +827,9 @@ export function authorizePairedDeviceNamedTalkRequest(input: {
   return { allowed: true, ingressMode: base.ingressMode };
 }
 
-export const DEV_NAMED_TALK_PAIRING_OPTIN_PREFIX = "dev-named-talk-pairing-optin-";
-export const DEV_NAMED_TALK_PREAPPROVAL_PREFIX = "dev-named-talk-preapproval-";
-export const DEV_NAMED_TALK_PENDING_ENROLLMENT_PREFIX = "dev-named-talk-pending-";
+const DEV_NAMED_TALK_PAIRING_OPTIN_PREFIX = "dev-named-talk-pairing-optin-";
+const DEV_NAMED_TALK_PREAPPROVAL_PREFIX = "dev-named-talk-preapproval-";
+const DEV_NAMED_TALK_PENDING_ENROLLMENT_PREFIX = "dev-named-talk-pending-";
 export const DEV_NAMED_TALK_PROXY_INGRESS_SECRET_KEY = "dev-named-talk-proxy-ingress";
 
 export const DEV_NAMED_TALK_PAIRED_GRANT_TTL_MS = 30 * 24 * 60 * 60 * 1000;

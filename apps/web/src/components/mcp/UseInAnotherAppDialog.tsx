@@ -76,7 +76,7 @@ export function UseInAnotherAppDialogHost() {
 
 function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
-  const title = `Use Kiln in another app (MCP) · ${label ?? "Kiln"}`;
+  const title = `Use Kilne in another app (MCP) · ${label ?? "Kilne"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : close())}>
       <WizardPopup>
@@ -90,7 +90,7 @@ function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentI
                 title={
                   environment === null
                     ? "Connect to an environment first."
-                    : "Kiln Connect is not available in this build."
+                    : "Kilne Connect is not available in this build."
                 }
               />
             </WizardPanel>
@@ -373,16 +373,16 @@ function GateScreen({
       return (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner size="sm" tone="muted" />
-          Checking Kiln Connect…
+          Checking Kilne Connect…
         </p>
       );
     case "sign-in":
       return (
         <GateMessage
-          title="Sign in to Kiln Connect"
+          title="Sign in to Kilne Connect"
           lines={[
             `Apps like Poke and Claude run in the cloud. They need a public address to reach ${name}.`,
-            `Kiln Connect gives ${name} that address. Each app still needs your approval.`,
+            `Kilne Connect gives ${name} that address. Each app still needs your approval.`,
           ]}
         >
           {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
@@ -392,7 +392,7 @@ function GateScreen({
               openAuthPrompt();
             }}
           >
-            Sign in to Kiln Connect
+            Sign in to Kilne Connect
           </Button>
         </GateMessage>
       );
@@ -403,25 +403,25 @@ function GateScreen({
         <GateMessage
           title={
             gate.relay === "offline"
-              ? `${name}'s Kiln Connect is offline`
-              : `Can't check Kiln Connect on ${name}`
+              ? `${name}'s Kilne Connect is offline`
+              : `Can't check Kilne Connect on ${name}`
           }
         >
           {retry(refreshList)}
         </GateMessage>
       );
     case "update":
-      return <GateMessage title={`Update Kiln on ${name}`} />;
+      return <GateMessage title={`Update Kilne on ${name}`} />;
     case "no-relay-read":
       return (
         <GateMessage
-          title={`Can't check Kiln Connect on ${name}`}
+          title={`Can't check Kilne Connect on ${name}`}
           lines={[`This device needs the View relay permission on ${name}.`]}
         />
       );
     case "error":
       return (
-        <GateMessage title={`Can't check Kiln Connect on ${name}`} lines={[gate.message]}>
+        <GateMessage title={`Can't check Kilne Connect on ${name}`} lines={[gate.message]}>
           {checkAgain}
         </GateMessage>
       );
@@ -433,8 +433,8 @@ function GateScreen({
           <GateMessage
             title={
               reachability
-                ? `${name}'s Kiln Connect is offline`
-                : `Can't check Kiln Connect on ${name}`
+                ? `${name}'s Kilne Connect is offline`
+                : `Can't check Kilne Connect on ${name}`
             }
             lines={reachability ? [reachability.reason, `Fix: ${reachability.fix}`] : []}
           >
@@ -444,7 +444,7 @@ function GateScreen({
       }
       return (
         <GateMessage
-          title={`Turn on Kiln Connect for ${name}`}
+          title={`Turn on Kilne Connect for ${name}`}
           lines={[
             `${name} gets a public https address, with no router setup.`,
             "Only apps you approve can use it. You can turn it off in Settings.",
@@ -461,7 +461,7 @@ function GateScreen({
               {tunnelLimit !== null ? (
                 <>
                   <p className="text-sm text-destructive-foreground">
-                    Your Kiln Connect account is out of tunnels.
+                    Your Kilne Connect account is out of tunnels.
                   </p>
                   <ManageAccessButton environment={environment} label="Manage tunnels" />
                 </>
@@ -472,7 +472,7 @@ function GateScreen({
           ) : (
             <div className="space-y-2 text-sm">
               <CommandBlock command="t3 connect link" />
-              <p>Restart Kiln on {name}.</p>
+              <p>Restart Kilne on {name}.</p>
               {checkAgain}
             </div>
           )}
@@ -568,7 +568,7 @@ function ConnectStep({
     access === null ? (
       <p className="text-sm text-muted-foreground">
         When {app?.name ?? "the app"} opens the sign-in page, choose what it may do and approve with
-        your Kiln Connect account.
+        your Kilne Connect account.
       </p>
     ) : (
       <ApprovalCode

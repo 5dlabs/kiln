@@ -121,7 +121,7 @@ export class OpenClawDecision extends Context.Service<
       input: typeof OpenClawDecisionInput.Type,
     ) => Effect.Effect<OpenClawDecisionCatalog, OpenClawDecisionError>;
     readonly write: (
-      input: typeof OpenClawDecisionWriteInput.Type,
+      input: OpenClawDecisionWriteInput,
     ) => Effect.Effect<OpenClawDecisionWriteResult, OpenClawDecisionError>;
   }
 >()("t3/provider/OpenClawDecision") {}
@@ -183,9 +183,7 @@ function sha256Hex(value: string): string {
   return NodeCrypto.createHash("sha256").update(value).digest("hex");
 }
 
-function computeCatalogFingerprint(
-  models: ReadonlyArray<typeof OpenClawDecisionModel.Type>,
-): string {
+function computeCatalogFingerprint(models: ReadonlyArray<OpenClawDecisionModel>): string {
   const canonical = models
     .map((model) => [model.provider, model.id, model.name, model.pluginId] as const)
     .toSorted((a, b) => {
@@ -263,87 +261,84 @@ const make = Effect.fn("OpenClawDecision.make")(function* (options: OpenClawDeci
     );
   });
 
-  const readSnapshot = Effect.fn("OpenClawDecision.readSnapshot")(function* (profile: string) {
-    const catalogRaw = yield* call(
-      profile,
-      "models.list",
-      // preparedOnly prevents native provider inventory acquisition, unlike an ordinary catalog read.
-      encodeModelsListParams({ preparedOnly: true, view: "all", includeDefaultModels: false }),
-    ).pipe(
-      Effect.flatMap(decodeCatalogResponse),
-      Effect.mapError((error) =>
-        isOpenClawDecisionError(error)
-          ? error
-          : new OpenClawDecisionError({ reason: "invalid-response" }),
-      ),
-    );
+  const readSnapshot = Effect.fn("OpenClawDecision.readSnapshot")(
+    function* (profile: string) {
+      const catalogRaw = yield* call(
+        profile,
+        "models.list",
+        // preparedOnly prevents native provider inventory acquisition, unlike an ordinary catalog read.
+        encodeModelsListParams({ preparedOnly: true, view: "all", includeDefaultModels: false }),
+      ).pipe(Effect.flatMap(decodeCatalogResponse));
 
-    const configRaw = yield* call(profile, "config.get").pipe(
-      Effect.flatMap(decodeConfigResponse),
-      Effect.mapError((error) =>
-        isOpenClawDecisionError(error)
-          ? error
-          : new OpenClawDecisionError({ reason: "invalid-response" }),
-      ),
-    );
+      const configRaw = yield* call(profile, "config.get").pipe(
+        Effect.flatMap(decodeConfigResponse),
+      );
 
-    const hasDecisionModelsField = catalogRaw.decisionModels !== undefined;
-    const decisionModels = (catalogRaw.decisionModels ?? []).map(
-      ({ provider, id, name, pluginId }) => ({
-        provider,
-        id,
-        name,
-        pluginId,
-      }),
-    );
-    const rawDecisionModel = configRaw.config.agents?.defaults?.decisionModel;
-    const decisionModel =
-      typeof rawDecisionModel === "string" && rawDecisionModel.length > 0 ? rawDecisionModel : null;
-    const configHash =
-      typeof configRaw.hash === "string" && configRaw.hash.trim().length > 0
-        ? configRaw.hash
-        : null;
-    const configValid = configRaw.valid !== false;
-    const reloadMode = normalizeReloadMode(configRaw.config.gateway?.reload?.mode);
-    const hasAppliedRevisionTracking = Boolean(
-      configRaw.configRevisionHash && configRaw.appliedConfigHash,
-    );
-    const pendingRestart = Boolean(
-      hasAppliedRevisionTracking && configRaw.configRevisionHash !== configRaw.appliedConfigHash,
-    );
-    const catalogFingerprint = computeCatalogFingerprint(decisionModels);
-    const profileFingerprint = computeProfileFingerprint(profile, configRaw.path);
+      const hasDecisionModelsField = catalogRaw.decisionModels !== undefined;
+      const decisionModels = (catalogRaw.decisionModels ?? []).map(
+        ({ provider, id, name, pluginId }) => ({
+          provider,
+          id,
+          name,
+          pluginId,
+        }),
+      );
+      const rawDecisionModel = configRaw.config.agents?.defaults?.decisionModel;
+      const decisionModel =
+        typeof rawDecisionModel === "string" && rawDecisionModel.length > 0
+          ? rawDecisionModel
+          : null;
+      const configHash =
+        typeof configRaw.hash === "string" && configRaw.hash.trim().length > 0
+          ? configRaw.hash
+          : null;
+      const configValid = configRaw.valid !== false;
+      const reloadMode = normalizeReloadMode(configRaw.config.gateway?.reload?.mode);
+      const hasAppliedRevisionTracking = Boolean(
+        configRaw.configRevisionHash && configRaw.appliedConfigHash,
+      );
+      const pendingRestart = Boolean(
+        hasAppliedRevisionTracking && configRaw.configRevisionHash !== configRaw.appliedConfigHash,
+      );
+      const catalogFingerprint = computeCatalogFingerprint(decisionModels);
+      const profileFingerprint = computeProfileFingerprint(profile, configRaw.path);
 
-    let writeBlockedReason: OpenClawDecisionWriteBlockedReason | null = null;
-    if (writesLocked) {
-      writeBlockedReason = "managed-policy";
-    } else if (!hasDecisionModelsField || !configValid || configHash === null) {
-      writeBlockedReason = "unsupported-runtime";
-    } else if (reloadMode === "restart") {
-      writeBlockedReason = "restart-policy";
-    }
+      let writeBlockedReason: OpenClawDecisionWriteBlockedReason | null = null;
+      if (writesLocked) {
+        writeBlockedReason = "managed-policy";
+      } else if (!hasDecisionModelsField || !configValid || configHash === null) {
+        writeBlockedReason = "unsupported-runtime";
+      } else if (reloadMode === "restart") {
+        writeBlockedReason = "restart-policy";
+      }
 
-    const catalog: OpenClawDecisionCatalog = {
-      profile,
-      decisionModel,
-      decisionModels,
-      configHash,
-      catalogFingerprint,
-      profileFingerprint,
-      reloadMode,
-      pendingRestart,
-      writable: writeBlockedReason === null,
-      writeBlockedReason,
-    };
+      const catalog: OpenClawDecisionCatalog = {
+        profile,
+        decisionModel,
+        decisionModels,
+        configHash,
+        catalogFingerprint,
+        profileFingerprint,
+        reloadMode,
+        pendingRestart,
+        writable: writeBlockedReason === null,
+        writeBlockedReason,
+      };
 
-    const snapshot: InternalSnapshot = {
-      catalog,
-      hasDecisionModelsField,
-      configValid,
-      hasAppliedRevisionTracking,
-    };
-    return snapshot;
-  });
+      const snapshot: InternalSnapshot = {
+        catalog,
+        hasDecisionModelsField,
+        configValid,
+        hasAppliedRevisionTracking,
+      };
+      return snapshot;
+    },
+    Effect.mapError((error) =>
+      isOpenClawDecisionError(error)
+        ? error
+        : new OpenClawDecisionError({ reason: "invalid-response" }),
+    ),
+  );
 
   const read = Effect.fn("OpenClawDecision.read")(function* (
     input: typeof OpenClawDecisionInput.Type,
@@ -355,44 +350,42 @@ const make = Effect.fn("OpenClawDecision.make")(function* (options: OpenClawDeci
     return snapshot.catalog;
   }, lock.withPermits(1));
 
-  const write = Effect.fn("OpenClawDecision.write")(function* (
-    input: typeof OpenClawDecisionWriteInput.Type,
-  ) {
+  const write = Effect.fn("OpenClawDecision.write")(function* (input: OpenClawDecisionWriteInput) {
     if (writesLocked) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "unauthorized" }));
+      return yield* new OpenClawDecisionError({ reason: "unauthorized" });
     }
     const decoded = yield* decodeOpenClawDecisionWriteInput(input).pipe(
       Effect.mapError(() => new OpenClawDecisionError({ reason: "wrong-profile" })),
     );
     if (decoded.profile !== decoded.expectedProfile) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "wrong-profile" }));
+      return yield* new OpenClawDecisionError({ reason: "wrong-profile" });
     }
     if (decoded.decisionModel !== null && decoded.decisionModel.length === 0) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "invalid-model" }));
+      return yield* new OpenClawDecisionError({ reason: "invalid-model" });
     }
 
     const fresh = yield* readSnapshot(decoded.profile);
     if (!fresh.hasDecisionModelsField || !fresh.configValid || fresh.catalog.configHash === null) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "unsupported-runtime" }));
+      return yield* new OpenClawDecisionError({ reason: "unsupported-runtime" });
     }
     if (fresh.catalog.profileFingerprint !== decoded.profileFingerprint) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "wrong-profile" }));
+      return yield* new OpenClawDecisionError({ reason: "wrong-profile" });
     }
     if (fresh.catalog.reloadMode === "restart") {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "restart-policy" }));
+      return yield* new OpenClawDecisionError({ reason: "restart-policy" });
     }
     if (fresh.catalog.configHash !== decoded.baseHash) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "stale-config" }));
+      return yield* new OpenClawDecisionError({ reason: "stale-config" });
     }
     if (fresh.catalog.catalogFingerprint !== decoded.catalogFingerprint) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "stale-catalog" }));
+      return yield* new OpenClawDecisionError({ reason: "stale-catalog" });
     }
     if (decoded.decisionModel !== null) {
       const isPublishedDecisionModel = fresh.catalog.decisionModels.some(
         (model) => `${model.provider}/${model.id}` === decoded.decisionModel,
       );
       if (!isPublishedDecisionModel) {
-        return yield* Effect.fail(new OpenClawDecisionError({ reason: "invalid-model" }));
+        return yield* new OpenClawDecisionError({ reason: "invalid-model" });
       }
     }
 
@@ -419,7 +412,7 @@ const make = Effect.fn("OpenClawDecision.make")(function* (options: OpenClawDeci
       ),
     );
     if (!patchResult.ok) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "save-failed" }));
+      return yield* new OpenClawDecisionError({ reason: "save-failed" });
     }
 
     // Mandatory post-save readback to confirm persisted value and reload/restart state.
@@ -427,7 +420,7 @@ const make = Effect.fn("OpenClawDecision.make")(function* (options: OpenClawDeci
       Effect.mapError(() => new OpenClawDecisionError({ reason: "post-save-unverified" })),
     );
     if (after.catalog.decisionModel !== decoded.decisionModel) {
-      return yield* Effect.fail(new OpenClawDecisionError({ reason: "post-save-unverified" }));
+      return yield* new OpenClawDecisionError({ reason: "post-save-unverified" });
     }
 
     const requiresRestart =
@@ -437,7 +430,7 @@ const make = Effect.fn("OpenClawDecision.make")(function* (options: OpenClawDeci
       patchResult.sentinel?.payload?.stats?.requiresRestart === true ||
       (patchResult.restart !== undefined && patchResult.restart !== null);
 
-    const applyState: typeof OpenClawDecisionApplyState.Type = requiresRestart
+    const applyState: OpenClawDecisionApplyState = requiresRestart
       ? "saved-restart-required"
       : patchResult.noop === true ||
           (after.hasAppliedRevisionTracking && !after.catalog.pendingRestart)

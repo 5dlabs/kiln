@@ -114,7 +114,7 @@ function createWindow(
     resizable: false,
     show: false,
     skipTaskbar: true,
-    title: "Kiln Snapshot Animation",
+    title: "Kilne Snapshot Animation",
     transparent: true,
     webPreferences: {
       backgroundThrottling: false,

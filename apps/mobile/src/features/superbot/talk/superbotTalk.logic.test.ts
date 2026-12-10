@@ -82,13 +82,9 @@ describe("superbotTalkBlock", () => {
     ["offline", { connected: false }, "not connected"],
     ["no realtime route", { serverRealtime: false }, "hosted LiveKit voice"],
     ["no LiveKit runtime", { serverLiveKit: false }, "hosted LiveKit voice"],
-    [
-      "no dedicated conversation",
-      { hasDedicatedThread: false },
-      "No dedicated Kiln conversation",
-    ],
+    ["no dedicated conversation", { hasDedicatedThread: false }, "No dedicated Kilne conversation"],
     ["model unavailable", { modelAvailable: false }, "model isn't available"],
-    ["old native build", { nativeLiveKit: false }, "newer Kiln build"],
+    ["old native build", { nativeLiveKit: false }, "newer Kilne build"],
     [
       "dev preview without auth",
       { liveVerified: false, devLiveTalkOverride: true, canOperate: false },

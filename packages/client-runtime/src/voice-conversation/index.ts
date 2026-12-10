@@ -20,7 +20,6 @@ export {
   NAMED_TALK_KEEPALIVE_TIMEOUT_MS,
 } from "./realtimeSession.ts";
 export {
-  DEFAULT_REALTIME_RECONNECT_POLICY,
   isTransientRealtimeEnd,
   openSupervisedRealtimeVoiceConversation,
   realtimeReconnectDelayMs,
@@ -43,10 +42,7 @@ export {
   type VoiceConversationState,
 } from "./session.ts";
 export {
-  buildSuperbotMessageWithWatchedContext,
-  compareWatchableThreads,
   formatRelativeTimeCompact,
-  resolveSuperbotThreads,
   summarizeWatchedThreadProgress,
   type ResolvedSuperbotThreads,
   type SuperbotWorkspaceThread,

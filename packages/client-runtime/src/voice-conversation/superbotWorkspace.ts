@@ -79,10 +79,7 @@ function threadPriorityRank(thread: SuperbotWorkspaceThread): number {
   return 4;
 }
 
-export function compareWatchableThreads(
-  a: SuperbotWorkspaceThread,
-  b: SuperbotWorkspaceThread,
-): number {
+function compareWatchableThreads(a: SuperbotWorkspaceThread, b: SuperbotWorkspaceThread): number {
   const rankDiff = threadPriorityRank(a) - threadPriorityRank(b);
   if (rankDiff !== 0) return rankDiff;
   return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
@@ -147,7 +144,7 @@ export function resolveSuperbotThreads<T extends SuperbotWorkspaceThread>(input:
         thread.environmentId !== superbotThread.environmentId ||
         thread.id !== superbotThread.id,
     )
-    .toSorted(compareWatchableThreads);
+    .sort(compareWatchableThreads);
 
   return {
     superbotThread,
@@ -248,8 +245,7 @@ export function summarizeWatchedThreadProgress(input: {
   } else if (phase === "waiting") {
     headline = assistantSnippet ?? "Waiting for your input.";
   } else if (phase === "queued") {
-    headline =
-      queuedCount > 1 ? `${queuedCount} turns queued to run.` : "Queued to start next.";
+    headline = queuedCount > 1 ? `${queuedCount} turns queued to run.` : "Queued to start next.";
   } else if (assistantSnippet) {
     headline = assistantSnippet;
   } else if (phase === "completed") {

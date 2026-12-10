@@ -92,9 +92,8 @@ function NamedTalkEnrollmentPanel(props: {
     } catch (error) {
       setResult(null);
       setErrorMessage(enrollmentErrorMessage(error));
-    } finally {
-      setEnrolling(false);
     }
+    setEnrolling(false);
   };
 
   return (

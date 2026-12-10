@@ -41,7 +41,7 @@ export interface VoiceAgentSessionProps extends VoiceAgentProps {
 
 /** beUI Pro Orb Session with Halo Orb for the standalone Voice Assistant window. */
 export function VoiceAgentSession({
-  title = "Kiln",
+  title = "Kilne",
   subtitle,
   transport,
   status,
@@ -66,7 +66,7 @@ export function VoiceAgentSession({
   onInterrupt,
   onDockBack,
   onSendText,
-  textInputPlaceholder = "Type a message to Kiln…",
+  textInputPlaceholder = "Type a message to Kilne…",
   textInputDisabled = false,
   primaryActionRef,
   className,
@@ -80,12 +80,12 @@ export function VoiceAgentSession({
     const trimmed = draft.trim();
     if (!trimmed || !onSendText || submitting || textInputDisabled) return;
     setSubmitting(true);
-    try {
+    await (async () => {
       await onSendText(trimmed);
       setDraft("");
-    } finally {
+    })().finally(() => {
       setSubmitting(false);
-    }
+    });
   };
 
   const hasTranscriptItems = (transcriptItems?.length ?? 0) > 0;
@@ -180,7 +180,7 @@ export function VoiceAgentSession({
             className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-border/70 bg-card/60"
           >
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-1.5 text-2xs font-medium text-muted-foreground">
-              <span className="truncate">Kiln thread</span>
+              <span className="truncate">Kilne thread</span>
               <span className="shrink-0 text-3xs text-muted-foreground/80">Live transcript</span>
             </div>
             <VoiceAgentTranscript
@@ -211,7 +211,7 @@ export function VoiceAgentSession({
                         : entry.role === "user"
                           ? "You"
                           : entry.role === "assistant"
-                            ? "Kiln"
+                            ? "Kilne"
                             : "System"}
                     </span>
                     <span className="whitespace-pre-wrap">{entry.text}</span>
@@ -242,7 +242,7 @@ export function VoiceAgentSession({
             disabled={textInputDisabled || submitting}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={textInputPlaceholder}
-            aria-label="Send a text message to Kiln"
+            aria-label="Send a text message to Kilne"
             className="h-9 min-w-0 flex-1 rounded-full border border-input bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
           <Tooltip>

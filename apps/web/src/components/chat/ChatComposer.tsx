@@ -514,7 +514,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
     maxFileAttachmentBytes,
     routeKind,
-    isServerThread = routeKind === "server",
+    isServerThread: isServerThreadProp,
     routeThreadRef,
     draftId,
     multipleModelSelections,
@@ -594,6 +594,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     editingQueuedAttachments,
     onRemoveEditingQueuedAttachment,
   } = props;
+  const isServerThread = isServerThreadProp ?? routeKind === "server";
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {

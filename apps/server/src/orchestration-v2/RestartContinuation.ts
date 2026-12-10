@@ -325,10 +325,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
           source: { kind: "system" },
           outcome: "updated",
           summary: note.settled
-            ? "T3 Code restarted and stopped background work"
+            ? "Kilne restarted and stopped background work"
             : isInactivityRetry
-              ? "T3 Code retried this turn after the provider stopped responding"
-              : "T3 Code restarted and resumed this turn",
+              ? "Kilne retried this turn after the provider stopped responding"
+              : "Kilne restarted and resumed this turn",
           detail: text,
         },
         attachments: [],

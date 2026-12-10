@@ -960,6 +960,15 @@
       "name": "iobuffer",
       "license": "MIT",
       "sourceUrl": "https://github.com/image-js/iobuffer"
+    },
+    {
+      "license": "MIT",
+      "name": "expo-horizon-core",
+      "sourceUrl": "https://github.com/software-mansion-labs/expo-horizon",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Software Mansion"]
+      }
     }
   ]
 }

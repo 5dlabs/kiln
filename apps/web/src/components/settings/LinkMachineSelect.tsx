@@ -39,7 +39,7 @@ export function LinkMachineBadge({ machine }: { readonly machine: LinkableMachin
   if (machine.connected) return null;
   return (
     <Badge variant="outline" size="sm">
-      {machine.connectOnly ? "Kiln Connect" : "Not connected"}
+      {machine.connectOnly ? "Kilne Connect" : "Not connected"}
     </Badge>
   );
 }

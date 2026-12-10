@@ -177,6 +177,7 @@ it("shows saved LiveKit config separately from runtime readiness", async () => {
   const provider = SecretProviderId.make("fixture");
   setup({
     liveKitVoice: {
+      ...DEFAULT_SERVER_SETTINGS.liveKitVoice,
       enabled: true,
       projectUrl: "wss://cto-fixture.livekit.cloud",
       apiKey: { provider, reference: "op://Fixture/LiveKit/apiKey" },
@@ -202,6 +203,7 @@ it("shows Idle when unconfigured or opted out, Ready by default once configured,
   setup(
     {
       liveKitVoice: {
+        ...DEFAULT_SERVER_SETTINGS.liveKitVoice,
         enabled: false,
         projectUrl: "wss://cto-fixture.livekit.cloud",
         apiKey: "saved-redacted-marker",
@@ -270,6 +272,7 @@ it("shows named Gemini Live worker diagnostics and requires Gemini Live API key 
   setup(
     {
       liveKitVoice: {
+        ...DEFAULT_SERVER_SETTINGS.liveKitVoice,
         enabled: true,
         projectUrl: "wss://cto-fixture.livekit.cloud",
         apiKey: { provider, reference: "op://Fixture/LiveKit/apiKey" },
@@ -296,6 +299,7 @@ it("shows named Gemini Live worker diagnostics and requires Gemini Live API key 
   setup(
     {
       liveKitVoice: {
+        ...DEFAULT_SERVER_SETTINGS.liveKitVoice,
         enabled: true,
         projectUrl: "wss://cto-fixture.livekit.cloud",
         apiKey: { provider, reference: "op://Fixture/LiveKit/apiKey" },

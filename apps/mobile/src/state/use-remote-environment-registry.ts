@@ -23,10 +23,10 @@ import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onb
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string> = {
   registered:
-    "It stays on your Kiln Connect account and keeps its host space. Deregister it under Kiln Account → Kiln Connect to free it.",
-  unregistered: "It's no longer on your Kiln Connect account.",
+    "It stays on your Kilne Connect account and keeps its host space. Deregister it under Kilne Account → Kilne Connect to free it.",
+  unregistered: "It's no longer on your Kilne Connect account.",
   unknown:
-    "This doesn't change your Kiln Connect account. To deregister it there, use Kiln Account → Kiln Connect.",
+    "This doesn't change your Kilne Connect account. To deregister it there, use Kilne Account → Kilne Connect.",
 };
 
 const connectionPairingUrlAtom = Atom.make("").pipe(
@@ -195,7 +195,7 @@ export function useRemoteConnections() {
         environmentId,
       );
       const openAccount = {
-        text: "Open Kiln Account",
+        text: "Open Kilne Account",
         onPress: () => navigation.navigate("SettingsAuth"),
       };
       Dialog.alert(

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 
 import {
@@ -42,7 +42,7 @@ describe("superbotConversationProjection", () => {
     const handoff1 = result.entries[2]!;
     expect(handoff1.speaker).toBe("superbot");
     expect(handoff1.kind).toBe("superbot_to_t3bot");
-    expect(handoff1.speakerLabel).toBe("Kiln → Deploy API");
+    expect(handoff1.speakerLabel).toBe("Kilne → Deploy API");
     expect(handoff1.provenance.threadId).toBe(fixture.superbotThreadId);
     expect(handoff1.targetProvenance).toEqual(
       expect.objectContaining({

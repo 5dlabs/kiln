@@ -70,7 +70,7 @@ export function useOpenLocalWorkspace() {
         });
         if (result._tag === "Failure") {
           const error = squashAtomCommandFailure(result);
-          throw error instanceof Error ? error : new Error("Kiln could not add the project.");
+          throw error instanceof Error ? error : new Error("Kilne could not add the project.");
         }
         return projectId;
       },

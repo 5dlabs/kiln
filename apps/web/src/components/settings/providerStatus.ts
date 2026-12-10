@@ -55,7 +55,7 @@ export function getProviderSummary(provider: ServerProvider | undefined) {
     return {
       headline: "Disabled",
       detail:
-        provider.message ?? "This provider is installed but disabled for new sessions in Kiln.",
+        provider.message ?? "This provider is installed but disabled for new sessions in Kilne.",
     };
   }
   if (!provider.installed) {

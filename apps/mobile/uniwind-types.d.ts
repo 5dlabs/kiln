@@ -3,7 +3,7 @@
 
 declare module 'uniwind' {
     export interface UniwindConfig {
-        themes: readonly ['light', 'dark', 't3-chat-light', 't3-chat-dark', 'grove-light', 'grove-dark', 'ocean-light', 'ocean-dark', 'ember-light', 'ember-dark', 'iris-light', 'iris-dark']
+        themes: readonly ['light', 'dark', 'kilne-ember-light', 'kilne-ember-dark', 'kilne-forge-light', 'kilne-forge-dark', 'kilne-obsidian-light', 'kilne-obsidian-dark', 'kilne-cinder-light', 'kilne-cinder-dark']
     }
 }
 

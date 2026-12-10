@@ -73,8 +73,8 @@ export function ConnectCliAuthorizeSurface() {
         title="Connecting your terminal"
         description={
           isSignedIn
-            ? "Redirecting to authorize Kiln Connect for your CLI…"
-            : "Sign in to continue authorizing Kiln Connect for your CLI."
+            ? "Redirecting to authorize Kilne Connect for your CLI…"
+            : "Sign in to continue authorizing Kilne Connect for your CLI."
         }
       />
       {isLoaded && !isSignedIn ? (

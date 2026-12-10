@@ -65,7 +65,7 @@ export function PullRequestRoutingSettings() {
                     {entry.target.label}
                   </Text>
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                    {connectionCatalogDisplayUrl(entry) ?? "Kiln Connect"}
+                    {connectionCatalogDisplayUrl(entry) ?? "Kilne Connect"}
                   </Text>
                 </View>
                 <Text className="text-sm text-foreground-muted">

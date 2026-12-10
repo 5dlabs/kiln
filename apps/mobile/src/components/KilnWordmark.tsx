@@ -6,13 +6,13 @@ function Wordmark(props: { readonly height: number; readonly color?: ColorValue 
   const fontSize = Math.round(props.height * 1.4);
   return (
     <Text
-      accessibilityLabel="Kiln"
+      accessibilityLabel="Kilne"
       allowFontScaling={false}
       numberOfLines={1}
       className="font-t3-bold"
       style={{ fontSize, letterSpacing: -0.02 * fontSize, color: props.color }}
     >
-      Kiln
+      Kilne
     </Text>
   );
 }

@@ -28,7 +28,7 @@ export class ConnectMcpApprovalUnavailableError extends Schema.TaggedError<Conne
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not reach that environment through Kiln Connect with this account.";
+    return "Could not reach that environment through Kilne Connect with this account.";
   }
 }
 
