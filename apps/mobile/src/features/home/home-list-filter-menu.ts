@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { ThreadListStatusFilter } from "../../persistence/mobile-preferences";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
@@ -12,13 +13,33 @@ export interface HomeListFilterMenuProject {
   readonly label: string;
 }
 
+export interface HomeListFilterMenuStatus {
+  readonly value: ThreadListStatusFilter;
+  readonly label: string;
+}
+
+export const THREAD_LIST_STATUS_FILTER_OPTIONS: ReadonlyArray<HomeListFilterMenuStatus> = [
+  { value: "running", label: "Running" },
+  { value: "completed", label: "Completed" },
+  { value: "stopped", label: "Stopped" },
+  { value: "failed", label: "Failed" },
+];
+
+export function threadListStatusFilterLabel(status: ThreadListStatusFilter): string {
+  return (
+    THREAD_LIST_STATUS_FILTER_OPTIONS.find((option) => option.value === status)?.label ?? status
+  );
+}
+
 export function buildHomeListFilterMenuItems(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
+  readonly selectedStatus: ThreadListStatusFilter | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
+  readonly onStatusChange: (status: ThreadListStatusFilter | null) => void;
 }): AppBarMenuItem[] {
   const items: AppBarMenuItem[] = [
     {
@@ -63,6 +84,26 @@ export function buildHomeListFilterMenuItems(props: {
       ],
     });
   }
+
+  items.push({
+    id: "status",
+    title: "Status",
+    items: [
+      {
+        id: "status:all",
+        title: "All statuses",
+        subtitle: "Show threads in every status",
+        selected: props.selectedStatus === null,
+        onPress: () => props.onStatusChange(null),
+      },
+      ...THREAD_LIST_STATUS_FILTER_OPTIONS.map((status) => ({
+        id: `status:${status.value}`,
+        title: status.label,
+        selected: props.selectedStatus === status.value,
+        onPress: () => props.onStatusChange(status.value),
+      })),
+    ],
+  });
 
   return items;
 }

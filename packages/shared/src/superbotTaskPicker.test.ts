@@ -313,4 +313,56 @@ describe("shared superbotTaskPicker contract & test vectors", () => {
     });
     expect(picker.options.map((option) => option.threadId)).toEqual([THREAD_RUNNING_WEB]);
   });
+
+  it("skips non-live IDs via liveThreadIds/isLiveThread and falls back to superbotThreadIdsByProject in global scope", () => {
+    const deadGlobal = ThreadId.make("mcp:launch:dead-global");
+    const deadVoiceRouter = ThreadId.make("mcp:launch:dead-voice-router");
+    const deadProjectSuperbot = ThreadId.make("superbot:project:dead");
+    const liveProjectSuperbot = ThreadId.make("superbot:project:live");
+    const byProject = {
+      [PROJECT_WEB]: deadProjectSuperbot,
+      [PROJECT_MONO]: liveProjectSuperbot,
+    };
+
+    // Dead global IDs with unavailableThreadIds fall back to the first live per-project entry.
+    expect(
+      resolveSuperbotConversationThreadId({
+        superbotThreadId: deadGlobal,
+        voiceRouterThreadId: deadVoiceRouter,
+        superbotThreadIdsByProject: byProject,
+        unavailableThreadIds: new Set([deadGlobal, deadVoiceRouter, deadProjectSuperbot]),
+      }),
+    ).toBe(liveProjectSuperbot);
+
+    // Absent global IDs fall back to superbotThreadIdsByProject filtered by liveThreadIds.
+    expect(
+      resolveSuperbotConversationThreadId({
+        superbotThreadId: null,
+        voiceRouterThreadId: null,
+        superbotThreadIdsByProject: byProject,
+        liveThreadIds: new Set([liveProjectSuperbot]),
+      }),
+    ).toBe(liveProjectSuperbot);
+
+    // Dead global IDs skipped via isLiveThread predicate fall back to the first live project entry.
+    expect(
+      resolveSuperbotConversationThreadId({
+        superbotThreadId: deadGlobal,
+        voiceRouterThreadId: deadVoiceRouter,
+        superbotThreadIdsByProject: byProject,
+        isLiveThread: (id) => id === liveProjectSuperbot,
+      }),
+    ).toBe(liveProjectSuperbot);
+
+    // Explicit projectId still enforces strict per-project isolation even when its thread is dead.
+    expect(
+      resolveSuperbotConversationThreadId({
+        projectId: PROJECT_WEB,
+        superbotThreadId: SUPERBOT_THREAD,
+        voiceRouterThreadId: VOICE_ROUTER,
+        superbotThreadIdsByProject: byProject,
+        liveThreadIds: new Set([SUPERBOT_THREAD, VOICE_ROUTER, liveProjectSuperbot]),
+      }),
+    ).toBeNull();
+  });
 });

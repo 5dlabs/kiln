@@ -14,6 +14,7 @@ import {
 } from "../chat/composerAttachmentFiles";
 import { getComposerSubmissionValidationMessage } from "../chat/composerSubmission";
 import type { SuperbotDraftAttachment } from "./SuperbotAttachmentComposer";
+import "../computer/computer-space.css";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -27,9 +28,18 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  type RefObject,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { useUpdateEnvironmentSettings } from "../../hooks/useSettings";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "../../lib/utils";
 import {
   interruptVoiceConversation,
@@ -59,8 +69,11 @@ import {
   popOutSuperbot,
   registerPopoutHostController,
   setSuperbotAppearance,
+  setSuperbotComputerLayout,
+  toggleSuperbotComputerPane,
   useSuperbotActivityValue,
   useSuperbotAppearance,
+  useSuperbotComputerPane,
   useSuperbotSurface,
 } from "./superbotSurfaceStore";
 import {
@@ -73,6 +86,11 @@ import { useSuperbotThread } from "./useSuperbotThread";
 
 const POPOUT_WINDOW_NAME = "t3-superbot-voice";
 const POPOUT_FEATURES = "popup=yes,width=840,height=680,resizable=yes,scrollbars=yes";
+const ComputerSpaceViewer = lazy(() =>
+  import("../computer/ComputerSpaceViewer").then((module) => ({
+    default: module.ComputerSpaceViewer,
+  })),
+);
 const EMPTY_SCOPE_SERVER_SETTINGS_ATOM = Atom.make<ServerSettings | null>(null);
 
 interface SuperbotHarnessOption {
@@ -218,7 +236,7 @@ export function SuperbotPopoutHost(props: SuperbotPopoutHostProps) {
 
     const unsubscribeMenu = window.desktopBridge?.onMenuAction((action) => {
       if (action === "open-super-bot") {
-        popOutSuperbot();
+        popOutSuperbot({ autoStartTalk: true });
       }
     });
 
@@ -323,18 +341,21 @@ export function SuperbotPopoutHost(props: SuperbotPopoutHostProps) {
       onSendText={props.onSendText}
       onStart={props.onStart}
       fallbackFocusRef={fallbackFocusRef}
+      autoStartTalkSeq={surfaceState.autoStartTalkSeq}
     />
   );
 }
 
 interface SuperbotPopoutContentProps extends SuperbotPopoutHostProps {
   readonly fallbackFocusRef: RefObject<(() => void) | null>;
+  readonly autoStartTalkSeq: number;
 }
 
 function SuperbotPopoutContent({
   onSendText,
   onStart,
   fallbackFocusRef,
+  autoStartTalkSeq,
 }: SuperbotPopoutContentProps) {
   const primaryActionRef = useRef<HTMLButtonElement | null>(null);
   const snapshot = useVoiceConversation();
@@ -375,6 +396,7 @@ function SuperbotPopoutContent({
   });
   const selectedTask = useSelectedSuperbotTask();
   const appearance = useSuperbotAppearance();
+  const computerPane = useSuperbotComputerPane();
   const serverSettingsForScopeRaw = useAtomValue(
     activeEnvironmentId === null
       ? EMPTY_SCOPE_SERVER_SETTINGS_ATOM
@@ -673,6 +695,26 @@ function SuperbotPopoutContent({
     canOperate &&
     (conversationThreadId !== null || (serverSettings !== null && hasShellSnapshot));
 
+  const lastAutoStartTalkSeqRef = useRef(0);
+  const triggerAutoStartTalk = useStableCallback(() => {
+    (onStart ?? defaultStartVoice)();
+  });
+  const canAutoStartTalk = onStart !== undefined || canSendDefaultText;
+  const voiceAlreadyActive =
+    snapshot !== null && snapshot.phase !== "ended" && snapshot.phase !== "error";
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Automatically starts listening once per explicit Open Superbot action so Superbot opens ready to hear the user.
+  useEffect(() => {
+    if (autoStartTalkSeq <= lastAutoStartTalkSeqRef.current) return;
+    if (voiceAlreadyActive) {
+      lastAutoStartTalkSeqRef.current = autoStartTalkSeq;
+      return;
+    }
+    if (!canAutoStartTalk) return;
+    lastAutoStartTalkSeqRef.current = autoStartTalkSeq;
+    triggerAutoStartTalk();
+  }, [autoStartTalkSeq, canAutoStartTalk, triggerAutoStartTalk, voiceAlreadyActive]);
+
   const effectiveSendText = async (
     text: string,
     attachments: ReadonlyArray<SuperbotDraftAttachment>,
@@ -819,6 +861,23 @@ function SuperbotPopoutContent({
             onSendText={effectiveSendText}
             allowAttachments={onSendText === undefined && canSendDefaultText}
             fileStagingLimit={fileStagingLimit}
+            computerOpen={computerPane.open}
+            computerLayout={computerPane.layout}
+            onToggleComputer={toggleSuperbotComputerPane}
+            onComputerLayoutChange={setSuperbotComputerLayout}
+            computerPane={
+              <Suspense fallback={null}>
+                <ComputerSpaceViewer
+                  environmentId={activeEnvironmentId}
+                  visible={computerPane.open}
+                  surfaceTone="superbot"
+                  expanded={computerPane.layout === "focus"}
+                  onToggleExpanded={() =>
+                    setSuperbotComputerLayout(computerPane.layout === "focus" ? "split" : "focus")
+                  }
+                />
+              </Suspense>
+            }
           />
         </div>
       </TooltipPortalContainerProvider>

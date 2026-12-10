@@ -9,6 +9,9 @@ import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
+  connectPairing: vi.fn<() => Promise<AtomCommandResult<void, Error>>>(async () =>
+    AsyncResult.success(undefined),
+  ),
   connectSshEnvironment: vi.fn<() => Promise<AtomCommandResult<void, Error>>>(async () =>
     AsyncResult.success(undefined),
   ),
@@ -21,6 +24,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("~/connection/onboarding"), async (original) => ({
   ...(await original()),
+  connectPairing: mocks.connectPairing as never,
   connectSshEnvironment: mocks.connectSshEnvironment as never,
 }));
 vi.mock(import("~/state/query"), async (original) => ({
@@ -61,12 +65,14 @@ function Owner() {
 }
 
 function setup() {
+  mocks.connectPairing.mockClear();
   mocks.connectSshEnvironment.mockClear();
   return stubGlobal("desktopBridge", {});
 }
 
 const remoteCard = () => page.getByRole("button", { name: /Remote link/ });
 const sshCard = () => page.getByRole("button", { name: /^SSH/ });
+const vmCard = () => page.getByRole("button", { name: /Virtual machine/ });
 
 async function openDialogOnSsh() {
   await userEvent.click(page.getByRole("button", { name: "Add environment" }));
@@ -135,5 +141,45 @@ describe("AddEnvironmentDialog", () => {
       .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
       .toBeEnabled();
     await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
+  });
+
+  it("provisions an Omarchy virtual machine and auto-pairs it", async () => {
+    using _bridge = setup();
+    const fetchSpy = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: "omarchy-dev-01",
+          name: "omarchy-dev-01",
+          phase: "ready",
+          hostUrl: "https://omarchy-dev-01.hedgehogtrader.ai",
+          pairingCode: "PAIR9999",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    using _fetch = stubGlobal("fetch", fetchSpy);
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await userEvent.click(vmCard());
+    await expect.element(vmCard()).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.fill(page.getByPlaceholder("omarchy-dev-01"), "Omarchy Dev 01");
+    await userEvent.fill(
+      page.getByPlaceholder("https://spaces-controller.example.com"),
+      "https://spaces.hedgehogtrader.ai",
+    );
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Create virtual machine" }),
+    );
+
+    await vi.waitFor(() => {
+      expect(mocks.connectPairing).toHaveBeenCalledOnce();
+    });
+    expect(mocks.connectPairing).toHaveBeenCalledWith({
+      host: "https://omarchy-dev-01.hedgehogtrader.ai",
+      pairingCode: "PAIR9999",
+    });
+    await expectDefaultModeAfterReopen();
   });
 });

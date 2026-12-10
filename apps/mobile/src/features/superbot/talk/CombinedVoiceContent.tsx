@@ -24,7 +24,10 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../../state/sessio
 import { useEnvironmentThread } from "../../../state/threads";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { SuperbotTaskPickerSection } from "../SuperbotTaskPickerSection";
-import { resolveDedicatedSuperbotOwner } from "../superbotSession.logic";
+import {
+  resolveDedicatedSuperbotOwner,
+  resolveProjectIdForSuperbotThread,
+} from "../superbotSession.logic";
 import { queueTalkVoice, usePendingTalkVoice } from "./mobileTalkVoicePreference";
 import {
   MOBILE_SUPERBOT_CONVERSATION_MAX_ENTRIES,
@@ -53,15 +56,27 @@ export function CombinedVoiceContent(props: {
   const canSetVoice = useEnvironmentScope(target.environmentId, AuthSettingsWriteScope);
   const nowMs = useNowMinuteMs();
   const [panel, setPanel] = useState<"tasks" | "voices" | null>(null);
+  const targetProjectId = useMemo(
+    () =>
+      resolveProjectIdForSuperbotThread({
+        settings: config?.settings,
+        threadId: target.threadId,
+      }),
+    [config?.settings, target.threadId],
+  );
   const watchable = useMemo(() => {
     if (!config || !canRead) return [];
-    return resolveDedicatedSuperbotOwner({
+    const { watchableThreads } = resolveDedicatedSuperbotOwner({
       threads: threads.filter(
         (thread) => thread.environmentId === target.environmentId && thread.id !== target.threadId,
       ),
       serverConfigs: new Map([[target.environmentId, config]]),
-    }).watchableThreads;
-  }, [canRead, config, target.environmentId, target.threadId, threads]);
+      projectId: targetProjectId,
+    });
+    return targetProjectId === null
+      ? watchableThreads
+      : watchableThreads.filter((thread) => thread.projectId === targetProjectId);
+  }, [canRead, config, target.environmentId, target.threadId, targetProjectId, threads]);
   const watched = watchable.find(
     (thread) => scopedThreadKey(thread.environmentId, thread.id) === watchedKey,
   );

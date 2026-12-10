@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import * as NodeOS from "node:os";
+import * as NodeURL from "node:url";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,6 +21,10 @@ import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 
+import {
+  resolveNamedDevTalkConfig,
+  startSupervisedNamedTalkWorker,
+} from "./lib/dev-named-talk.ts";
 import { type DevShareError, shareDevServer, unshareDevServer } from "./lib/dev-share.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 
@@ -768,6 +773,34 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   // surprising side effect from a command documented as inert.
   if (input.dryRun) {
     return;
+  }
+
+  const repoRoot = NodeURL.fileURLToPath(new URL("..", import.meta.url));
+  const namedTalk = resolveNamedDevTalkConfig({
+    mode: input.mode,
+    baseDir,
+    explicitT3Home: resolvedT3Home !== undefined,
+    repoRoot,
+    env,
+    serverPort: env.T3CODE_PORT,
+  });
+  if (namedTalk !== null) {
+    Object.assign(env, namedTalk.serverEnvPatch);
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        startSupervisedNamedTalkWorker(namedTalk, {
+          onRestart: ({ code, signal, delayMs }) => {
+            process.stderr.write(
+              `[dev-runner] Named Talk worker (t3-superbot-local) exited (code=${String(code)}, signal=${String(signal)}); restarting in ${String(delayMs)}ms\n`,
+            );
+          },
+        }),
+      ),
+      (worker) => Effect.promise(() => worker.stop()),
+    );
+    yield* Effect.logInfo(
+      `[dev-runner] namedTalk=${namedTalk.speechMode} socketDir=${namedTalk.socketDir} log=${namedTalk.logFilePath}`,
+    );
   }
 
   const sharedWebPort = BASE_WEB_PORT + webOffset;

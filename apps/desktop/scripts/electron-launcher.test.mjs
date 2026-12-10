@@ -22,6 +22,9 @@ describe("electron development launcher", () => {
       T3CODE_PORT: "16566",
       T3CODE_HOME: "/tmp/t3",
       T3CODE_OTLP_PROTOCOL: "http/protobuf",
+      T3_DEV_NAMED_TALK_SOCKET_DIR: "/tmp/t3-nt",
+      T3_DEV_NAMED_TALK_WORKER_KEY: "a".repeat(64),
+      T3_DEV_NAMED_TALK_SPEECH_MODE: "gemini-live",
     });
 
     assert.include(
@@ -31,6 +34,10 @@ describe("electron development launcher", () => {
     assert.include(
       environmentScript,
       "if [ -z \"${T3CODE_OTLP_PROTOCOL:-}\" ]; then export T3CODE_OTLP_PROTOCOL='http/protobuf'; fi",
+    );
+    assert.include(
+      environmentScript,
+      "if [ -z \"${T3_DEV_NAMED_TALK_SPEECH_MODE:-}\" ]; then export T3_DEV_NAMED_TALK_SPEECH_MODE='gemini-live'; fi",
     );
     assert.notInclude(environmentScript, "\nexport VITE_DEV_SERVER_URL=");
   });

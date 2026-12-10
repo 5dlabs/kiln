@@ -146,7 +146,12 @@ export function modalRoute(options: ModalRouteOptions = {}): AppScreenOptions {
 }
 
 /** Full-screen media (a device stream, a browser, an app) with no bar and no dismiss gesture. */
-export function immersiveRoute(options: { readonly hideSystemBars?: boolean } = {}) {
+export function immersiveRoute(
+  options: {
+    readonly hideSystemBars?: boolean;
+    readonly orientation?: AppScreenOptions["orientation"];
+  } = {},
+) {
   return {
     presentation: "fullScreenModal",
     headerShown: false,
@@ -154,5 +159,6 @@ export function immersiveRoute(options: { readonly hideSystemBars?: boolean } = 
     ...(options.hideSystemBars
       ? { autoHideHomeIndicator: true, navigationBarHidden: true }
       : undefined),
+    ...(options.orientation ? { orientation: options.orientation } : undefined),
   } satisfies AppScreenOptions;
 }

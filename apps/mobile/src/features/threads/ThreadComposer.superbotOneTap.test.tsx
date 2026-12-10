@@ -453,7 +453,10 @@ const MODEL_SELECTION = {
   model: "gpt-6.2-sol",
 } as ModelSelection;
 
-function createMockTalkPorts(micGate?: Promise<boolean>) {
+function createMockTalkPorts(
+  micGate?: Promise<boolean>,
+  expectedThreadId: ThreadId = SUPERBOT_THREAD,
+) {
   const sent: Array<{ readonly type: string }> = [];
   const room = { disconnects: 0 };
   const socket: RealtimeVoiceSocket & { receive: (frame: object) => void } = {
@@ -472,7 +475,7 @@ function createMockTalkPorts(micGate?: Promise<boolean>) {
           type: "room-ready",
           url: "wss://superbot-fixture.livekit.cloud",
           token: "room-scoped.fixture.jwt",
-          threadId: SUPERBOT_THREAD,
+          threadId: expectedThreadId,
           inputTrack: "t3-voice-input",
           outputTrack: "t3-voice-output",
           attemptId: "mt-id-1",
@@ -1085,5 +1088,435 @@ describe("ThreadComposer actual iOS New Thread/New Chat app entry", () => {
     expect(dialog?.textContent).toContain("vp test run src/features/superbot/");
     expect(dialog?.textContent).toContain("Exited 0");
     expect(dialog?.textContent).toContain("SyntheticWidget.tsx");
+  });
+
+  it("renders Open Superbot on a new draft thread and binds Talk to superbotThreadIdsByProject[projectId] when legacy global IDs are unset", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const PROJECT_BETA = ProjectId.make("project-beta");
+    const SUPERBOT_ALPHA = ThreadId.make("thread-superbot-alpha");
+    const SUPERBOT_BETA = ThreadId.make("thread-superbot-beta");
+    const talkFixtureAlpha = createMockTalkPorts(undefined, SUPERBOT_ALPHA);
+    const talkFixtureBeta = createMockTalkPorts(undefined, SUPERBOT_BETA);
+    vi.mocked(createSuperbotTalkPorts)
+      .mockReset()
+      .mockImplementation((_envId, threadId) =>
+        threadId === SUPERBOT_BETA ? talkFixtureBeta.ports : talkFixtureAlpha.ports,
+      );
+
+    const serverConfig = {
+      settings: {
+        superbotThreadId: null,
+        voiceRouterThreadId: null,
+        superbotThreadIdsByProject: {
+          [PROJECT]: SUPERBOT_ALPHA,
+          [PROJECT_BETA]: SUPERBOT_BETA,
+        },
+        liveKitVoice: { geminiVoice: "" },
+        projectSettingsOverrides: {},
+        providerInstances: {},
+        providers: {},
+      },
+      providers: [
+        {
+          instanceId: MODEL_SELECTION.instanceId,
+          driver: "codex",
+          enabled: true,
+          status: "ready",
+          models: [{ slug: MODEL_SELECTION.model, name: "GPT 6.2", isDefault: true }],
+        },
+      ],
+      environment: {
+        capabilities: {
+          voiceRealtime: true,
+          liveKitVoiceRuntime: true,
+        },
+      },
+    } as unknown as ServerConfig;
+
+    const superbotAlphaShell = {
+      environmentId: ENV,
+      id: SUPERBOT_ALPHA,
+      projectId: PROJECT,
+      title: "Superbot · Alpha",
+      archivedAt: null,
+      deletedAt: null,
+      updatedAt: "2026-12-01T12:00:00.000Z",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: MODEL_SELECTION,
+      latestRun: null,
+      runtime: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      lineage: { kind: "root" },
+    };
+    const superbotBetaShell = {
+      ...superbotAlphaShell,
+      id: SUPERBOT_BETA,
+      projectId: PROJECT_BETA,
+      title: "Superbot · Beta",
+    };
+
+    const prepared = {} as Option.Option.Value<ReturnType<typeof usePreparedConnection>>;
+    vi.mocked(useProjects).mockReturnValue([
+      {
+        environmentId: ENV,
+        id: PROJECT,
+        title: "Alpha App",
+        workspaceRoot: "/workspace/alpha",
+        archivedAt: null,
+        updatedAt: "2026-12-01T12:00:00.000Z",
+      },
+      {
+        environmentId: ENV,
+        id: PROJECT_BETA,
+        title: "Beta App",
+        workspaceRoot: "/workspace/beta",
+        archivedAt: null,
+        updatedAt: "2026-12-01T12:00:00.000Z",
+      },
+    ] as unknown as ReturnType<typeof useProjects>);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[ENV, serverConfig]]));
+    vi.mocked(useEnvironmentServerConfig).mockReturnValue(serverConfig);
+    vi.mocked(useThreadShells).mockReturnValue([
+      superbotAlphaShell,
+      superbotBetaShell,
+    ] as unknown as ReturnType<typeof useThreadShells>);
+    vi.mocked(useEnvironmentScope).mockImplementation(
+      (environmentId, scope) =>
+        environmentId === ENV &&
+        (scope === AuthOrchestrationReadScope || scope === AuthOrchestrationOperateScope),
+    );
+    vi.mocked(usePreparedConnection).mockReturnValue(Option.some(prepared));
+
+    vi.mocked(useEnvironmentThread).mockImplementation((_envId, threadId) => {
+      if (threadId === SUPERBOT_ALPHA) {
+        return {
+          status: "live",
+          error: Option.none(),
+          data: Option.some({
+            messages: [
+              {
+                id: MessageId.make("alpha-msg-1"),
+                role: "assistant",
+                text: "Alpha Superbot ready.",
+                createdBy: "agent",
+                creationSource: "web",
+                createdAt: "2026-12-01T12:00:00.000Z",
+                streaming: false,
+              },
+            ],
+            visibleTurnItems: [],
+            runs: [],
+            runtimeRequests: [],
+          }),
+        } as unknown as ReturnType<typeof useEnvironmentThread>;
+      }
+      if (threadId === SUPERBOT_BETA) {
+        return {
+          status: "live",
+          error: Option.none(),
+          data: Option.some({
+            messages: [
+              {
+                id: MessageId.make("beta-msg-1"),
+                role: "assistant",
+                text: "Beta Superbot ready.",
+                createdBy: "agent",
+                creationSource: "web",
+                createdAt: "2026-12-01T12:00:01.000Z",
+                streaming: false,
+              },
+            ],
+            visibleTurnItems: [],
+            runs: [],
+            runtimeRequests: [],
+          }),
+        } as unknown as ReturnType<typeof useEnvironmentThread>;
+      }
+      return {
+        status: "live",
+        error: Option.none(),
+        data: Option.none(),
+      } as unknown as ReturnType<typeof useEnvironmentThread>;
+    });
+
+    const draftShell = {
+      environmentId: ENV,
+      id: DRAFT_THREAD,
+      projectId: PROJECT,
+      title: "",
+      isDraft: true,
+      archivedAt: null,
+      deletedAt: null,
+      updatedAt: "2026-12-01T12:00:00.000Z",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: MODEL_SELECTION,
+      latestRun: null,
+      runtime: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      lineage: { kind: "root" },
+    };
+
+    const editorRef = {
+      current: {
+        flushPendingInput: vi.fn(),
+        focus: vi.fn(),
+        blur: vi.fn(),
+      } as unknown as ComposerEditorHandle,
+    };
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        stopMobileTalk();
+        act(() => root.unmount());
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ThreadComposer
+            isDraft
+            draftKey={newTaskDraftKey("thread-composer-per-project-draft-test")}
+            canOperateThread
+            reportedModelSelection={MODEL_SELECTION}
+            editorRef={editorRef}
+            placeholder="Ask anything"
+            contentMaxWidth={420}
+            connectionState="connected"
+            environmentLabel="Mac mini"
+            selectedThread={
+              draftShell as unknown as Parameters<typeof ThreadComposer>[0]["selectedThread"]
+            }
+            hasCompactableConversation={false}
+            offersSideChat={false}
+            serverConfig={serverConfig}
+            queueCount={0}
+            activeThreadBusy={false}
+            canStopThread={false}
+            environmentId={ENV}
+            projectCwd="/workspace/alpha"
+            followUpBehavior="steer"
+            canSteerActiveTurn
+            hidden={false}
+            onChangeDraftMessage={vi.fn()}
+            onPickDraftMedia={vi.fn(async () => undefined)}
+            onPickDraftFiles={vi.fn(async () => undefined)}
+            onNativePasteImages={vi.fn(async () => undefined)}
+            onNativePasteText={vi.fn(async () => undefined)}
+            onRemoveDraftImage={vi.fn()}
+            onStopThread={vi.fn()}
+            onResumeQueue={null}
+            onSendMessage={vi.fn(async () => null)}
+            onShowUsageLimits={vi.fn()}
+            canSwitchProvider
+            queuedEdit={null}
+          />
+        </RegistryContext.Provider>,
+      );
+    });
+
+    // Draft button renders (was previously returning null when only superbotThreadIdsByProject was set)
+    const openBtn = [...container.querySelectorAll("button")].find(
+      (btn) => btn.getAttribute("aria-label") === "Open Superbot",
+    );
+    expect(openBtn).toBeDefined();
+    await act(async () => openBtn?.click());
+
+    await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
+    expect(getMobileTalkSnapshot().target?.threadId).toBe(SUPERBOT_ALPHA);
+    expect(createSuperbotTalkPorts).toHaveBeenCalledWith(ENV, SUPERBOT_ALPHA, expect.anything());
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain("Alpha Superbot ready.");
+
+    // Switch project inside the full-screen modal to Beta App -> ends Alpha Talk audio and switches to Beta Superbot
+    const projectBtn = [...dialog!.querySelectorAll("button")].find((btn) =>
+      (btn.getAttribute("aria-label") ?? "").startsWith("Project:"),
+    );
+    expect(projectBtn).toBeDefined();
+    await act(async () => projectBtn?.click());
+    const betaOption = [...dialog!.querySelectorAll("button")].find((el) =>
+      el.textContent?.includes("Beta App"),
+    );
+    expect(betaOption).toBeDefined();
+    await act(async () => betaOption?.click());
+
+    expect(talkFixtureAlpha.room.disconnects).toBe(1);
+    expect(dialog?.textContent).toContain("Beta Superbot ready.");
+    expect(dialog?.textContent).not.toContain("Alpha Superbot ready.");
+
+    // Tapping Start Talk starts a new Talk session bound to Beta's dedicated Superbot thread
+    const startTalkBtn = dialog?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Start Talk"]',
+    );
+    expect(startTalkBtn).toBeTruthy();
+    await act(async () => startTalkBtn?.click());
+
+    await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
+    expect(getMobileTalkSnapshot().target?.threadId).toBe(SUPERBOT_BETA);
+    expect(createSuperbotTalkPorts).toHaveBeenCalledWith(ENV, SUPERBOT_BETA, expect.anything());
+  });
+
+  it("resolves per-project superbotThreadIdsByProject on an existing thread when legacy global IDs are unset", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const EXISTING_THREAD = ThreadId.make("thread-existing-work");
+    const SUPERBOT_ALPHA = ThreadId.make("thread-superbot-alpha");
+    const talkFixture = createMockTalkPorts(undefined, SUPERBOT_ALPHA);
+    vi.mocked(createSuperbotTalkPorts).mockReset().mockReturnValue(talkFixture.ports);
+
+    const serverConfig = {
+      settings: {
+        superbotThreadId: null,
+        voiceRouterThreadId: null,
+        superbotThreadIdsByProject: {
+          [PROJECT]: SUPERBOT_ALPHA,
+        },
+        liveKitVoice: { geminiVoice: "" },
+        projectSettingsOverrides: {},
+        providerInstances: {},
+        providers: {},
+      },
+      providers: [
+        {
+          instanceId: MODEL_SELECTION.instanceId,
+          driver: "codex",
+          enabled: true,
+          status: "ready",
+          models: [{ slug: MODEL_SELECTION.model, name: "GPT 6.2", isDefault: true }],
+        },
+      ],
+      environment: {
+        capabilities: {
+          voiceRealtime: true,
+          liveKitVoiceRuntime: true,
+        },
+      },
+    } as unknown as ServerConfig;
+
+    const superbotShell = {
+      environmentId: ENV,
+      id: SUPERBOT_ALPHA,
+      projectId: PROJECT,
+      title: "Superbot · Alpha",
+      archivedAt: null,
+      deletedAt: null,
+      updatedAt: "2026-12-01T12:00:00.000Z",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: MODEL_SELECTION,
+      latestRun: null,
+      runtime: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      lineage: { kind: "root" },
+    };
+    const existingShell = {
+      ...superbotShell,
+      id: EXISTING_THREAD,
+      title: "Fix mobile composer",
+    };
+
+    const prepared = {} as Option.Option.Value<ReturnType<typeof usePreparedConnection>>;
+    vi.mocked(useProjects).mockReturnValue([
+      {
+        environmentId: ENV,
+        id: PROJECT,
+        title: "Alpha App",
+        workspaceRoot: "/workspace/alpha",
+        archivedAt: null,
+        updatedAt: "2026-12-01T12:00:00.000Z",
+      },
+    ] as unknown as ReturnType<typeof useProjects>);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map([[ENV, serverConfig]]));
+    vi.mocked(useEnvironmentServerConfig).mockReturnValue(serverConfig);
+    vi.mocked(useThreadShells).mockReturnValue([
+      superbotShell,
+      existingShell,
+    ] as unknown as ReturnType<typeof useThreadShells>);
+    vi.mocked(useEnvironmentScope).mockImplementation(
+      (environmentId, scope) =>
+        environmentId === ENV &&
+        (scope === AuthOrchestrationReadScope || scope === AuthOrchestrationOperateScope),
+    );
+    vi.mocked(usePreparedConnection).mockReturnValue(Option.some(prepared));
+
+    const editorRef = {
+      current: {
+        flushPendingInput: vi.fn(),
+        focus: vi.fn(),
+        blur: vi.fn(),
+      } as unknown as ComposerEditorHandle,
+    };
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        stopMobileTalk();
+        act(() => root.unmount());
+      },
+    };
+
+    await act(async () => {
+      root.render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ThreadComposer
+            isDraft={false}
+            draftKey={newTaskDraftKey("thread-composer-per-project-existing-test")}
+            canOperateThread
+            reportedModelSelection={MODEL_SELECTION}
+            editorRef={editorRef}
+            placeholder="Reply"
+            contentMaxWidth={420}
+            connectionState="connected"
+            environmentLabel="Mac mini"
+            selectedThread={
+              existingShell as unknown as Parameters<typeof ThreadComposer>[0]["selectedThread"]
+            }
+            hasCompactableConversation={false}
+            offersSideChat={false}
+            serverConfig={serverConfig}
+            queueCount={0}
+            activeThreadBusy={false}
+            canStopThread={false}
+            environmentId={ENV}
+            projectCwd="/workspace/alpha"
+            followUpBehavior="steer"
+            canSteerActiveTurn
+            hidden={false}
+            onChangeDraftMessage={vi.fn()}
+            onPickDraftMedia={vi.fn(async () => undefined)}
+            onPickDraftFiles={vi.fn(async () => undefined)}
+            onNativePasteImages={vi.fn(async () => undefined)}
+            onNativePasteText={vi.fn(async () => undefined)}
+            onRemoveDraftImage={vi.fn()}
+            onStopThread={vi.fn()}
+            onResumeQueue={null}
+            onSendMessage={vi.fn(async () => null)}
+            onShowUsageLimits={vi.fn()}
+            canSwitchProvider
+            queuedEdit={null}
+          />
+        </RegistryContext.Provider>,
+      );
+    });
+
+    const talkBtn = [...container.querySelectorAll("button")].find(
+      (btn) => btn.getAttribute("aria-label") === "Talk to Superbot · Alpha. Stopped",
+    );
+    expect(talkBtn).toBeDefined();
+    expect(
+      [...container.querySelectorAll("button")].find(
+        (btn) => btn.getAttribute("aria-label") === "Why Talk is unavailable",
+      ),
+    ).toBeUndefined();
+
+    await act(async () => talkBtn?.click());
+    await vi.waitFor(() => expect(getMobileTalkSnapshot().state.phase).toBe("listening"));
+    expect(getMobileTalkSnapshot().target?.threadId).toBe(SUPERBOT_ALPHA);
+    expect(createSuperbotTalkPorts).toHaveBeenCalledWith(ENV, SUPERBOT_ALPHA, expect.anything());
+    expect(Dialog.alert).not.toHaveBeenCalled();
   });
 });

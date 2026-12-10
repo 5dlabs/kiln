@@ -52,10 +52,13 @@ import * as VoiceSessionService from "./voice/VoiceSessionService.ts";
 import * as MemoryService from "./memory/MemoryService.ts";
 import * as SuperbotDelegationRelay from "./orchestration-v2/SuperbotDelegationRelay.ts";
 import * as SuperbotProjectInitializer from "./orchestration-v2/SuperbotProjectInitializer.ts";
+import * as SuperbotThreadSettingsSweep from "./orchestration-v2/SuperbotThreadSettingsSweep.ts";
 import * as VoiceWatch from "./voice/VoiceWatch.ts";
 import * as VoiceWatchdog from "./voice/VoiceWatchdog.ts";
 import { voiceRealtimeRouteLayer } from "./voice/voiceRealtimeRoute.ts";
 import { voiceSessionRouteLayer } from "./voice/voiceSessionRoute.ts";
+import * as ComputerSpaceRoutes from "./computer/ComputerSpaceRoutes.ts";
+import * as ComputerSpaceTargetResolver from "./computer/ComputerSpaceTargetResolver.ts";
 import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -737,6 +740,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
+  Layer.effectDiscard(SuperbotThreadSettingsSweep.sweep).pipe(
+    Layer.provide(ProjectionStoreV2.layer),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
@@ -856,6 +862,9 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
+    ComputerSpaceRoutes.routeLayer.pipe(
+      Layer.provide(ComputerSpaceTargetResolver.layerManualFromEnv),
+    ),
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
     speechStreamRouteLayer,

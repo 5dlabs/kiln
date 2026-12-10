@@ -11,12 +11,13 @@ import {
   MicIcon,
   MicOffIcon,
   Minimize2Icon,
+  MonitorIcon,
   RotateCwIcon,
   Volume2Icon,
   VolumeXIcon,
   XIcon,
 } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import type { MotionValue } from "./beui/lib/motion";
 import { SuperbotOpenGlyph } from "./SuperbotOpenGlyph";
 import { SuperbotThreadUpdatesFeed } from "./SuperbotThreadUpdatesFeed";
@@ -76,6 +77,11 @@ export interface SuperbotApprovedSessionProps {
   ) => Promise<void>;
   readonly fileStagingLimit: number | null;
   readonly allowAttachments: boolean;
+  readonly computerOpen?: boolean;
+  readonly computerLayout?: "split" | "focus";
+  readonly onToggleComputer?: () => void;
+  readonly onComputerLayoutChange?: (layout: "split" | "focus") => void;
+  readonly computerPane?: ReactNode;
 }
 
 function progressToneAttr(status: SuperbotTaskOption["progress"]["status"]): string {
@@ -128,9 +134,15 @@ export function SuperbotApprovedSession({
   onSendText,
   fileStagingLimit,
   allowAttachments,
+  computerOpen = false,
+  computerLayout = "split",
+  onToggleComputer,
+  onComputerLayoutChange,
+  computerPane,
 }: SuperbotApprovedSessionProps) {
   const [threadsPopoverOpen, setThreadsPopoverOpen] = useState(false);
   const threadsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const isComputerVisible = Boolean(computerOpen && computerPane);
 
   const isTalkActive =
     status === "connecting" ||
@@ -205,13 +217,28 @@ export function SuperbotApprovedSession({
       data-voice-status={status}
       className="flex h-full min-h-0 w-full flex-col overflow-hidden"
     >
-      {/* Top bar: Superbot title, Harness, Thread, optional Voice, and Dock */}
+      {/* Top bar: Superbot title, optional Computer toggle, Harness, Thread, optional Voice, and Dock */}
       <header data-slot="superbot-approved-header" className="w-full shrink-0">
-        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-5 py-2.5 sm:flex-nowrap">
+        <div
+          className={`mx-auto flex w-full ${isComputerVisible ? "max-w-none" : "max-w-3xl"} flex-wrap items-center justify-between gap-2 px-5 py-2.5 sm:flex-nowrap`}
+        >
           <div className="flex min-w-0 shrink-0 items-center gap-2">
             <h1 data-slot="superbot-title" className="text-sm font-semibold tracking-tight">
               Kilne
             </h1>
+            {onToggleComputer ? (
+              <button
+                type="button"
+                data-slot="superbot-computer-toggle"
+                aria-pressed={Boolean(computerOpen)}
+                aria-label={computerOpen ? "Hide Computer viewer" : "Show Computer viewer"}
+                onClick={onToggleComputer}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-2xs font-medium"
+              >
+                <MonitorIcon className="size-3" aria-hidden="true" />
+                <span>Computer</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:flex-nowrap">
@@ -298,7 +325,9 @@ export function SuperbotApprovedSession({
 
       {/* Project scope bar: 01 Open mark, Project selector, and <N> threads running popover */}
       <div data-slot="superbot-scope-bar" className="w-full shrink-0">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-5 py-2">
+        <div
+          className={`mx-auto flex w-full ${isComputerVisible ? "max-w-none" : "max-w-3xl"} items-center justify-between gap-2 px-5 py-2`}
+        >
           <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex shrink-0 items-center justify-center opacity-90">
               <SuperbotOpenGlyph className="size-4" />
@@ -406,193 +435,237 @@ export function SuperbotApprovedSession({
         </div>
       </div>
 
-      <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col">
-        {/* Presence stage: Warm radial Orb / optional Mascot + quiet Appearance overlay */}
-        <SuperbotVisualPresence
-          status={status}
-          appearance={appearance}
-          activity={activity}
-          onAppearanceChange={onAppearanceChange}
-          onInterrupt={onInterrupt}
-          onPrimaryAction={isTalkActive ? undefined : onStartTalk}
-        />
-
-        {error ? (
-          <div
-            role="alert"
-            data-slot="superbot-error-banner"
-            className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
-          >
-            <span className="min-w-0 break-words">{error}</span>
-            {status === "error" ? (
-              <button
-                type="button"
-                data-slot="superbot-pause-toggle"
-                onClick={onStartTalk}
-                className="shrink-0 text-xs font-medium"
-              >
-                Retry
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Always-visible conversation transcript with preserved speaker attribution */}
+      <div
+        data-slot="superbot-workspace"
+        data-computer-open={isComputerVisible ? "true" : "false"}
+        data-computer-layout={computerLayout}
+        className="flex min-h-0 w-full flex-1 overflow-hidden"
+      >
         <div
-          ref={conversationScrollRef}
-          onScroll={handleConversationScroll}
-          data-slot="superbot-conversation-pane"
-          aria-label="Kilne conversation"
-          className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-2"
+          data-slot="superbot-chat-column"
+          className={
+            isComputerVisible
+              ? "flex min-h-0 w-[min(420px,42%)] shrink-0 flex-col"
+              : "mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col"
+          }
         >
-          {conversationItems.length === 0 && !showLiveSpeakingCaption ? (
-            <p data-slot="superbot-message-empty" className="py-6 text-center text-xs">
-              Start Talk or type below to message Kilne. Your conversation stays here even after
-              Talk ends.
-            </p>
-          ) : (
-            <>
-              {conversationItems.map((item) => {
-                const headerLabel = item.timestampLabel
-                  ? `${item.speakerLabel} · ${item.timestampLabel}`
-                  : item.speakerLabel;
-                return (
+          {/* Presence stage: Warm radial Orb / optional Mascot + quiet Appearance overlay */}
+          <SuperbotVisualPresence
+            status={status}
+            appearance={appearance}
+            activity={activity}
+            micMuted={micMuted}
+            speakerMuted={speakerMuted}
+            onAppearanceChange={onAppearanceChange}
+            onInterrupt={onInterrupt}
+            onPrimaryAction={isTalkActive ? undefined : onStartTalk}
+          />
+
+          {error ? (
+            <div
+              role="alert"
+              data-slot="superbot-error-banner"
+              className="mx-4 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs"
+            >
+              <span className="min-w-0 break-words">{error}</span>
+              {status === "error" ? (
+                <button
+                  type="button"
+                  data-slot="superbot-pause-toggle"
+                  onClick={onStartTalk}
+                  className="shrink-0 text-xs font-medium"
+                >
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* Always-visible conversation transcript with preserved speaker attribution */}
+          <div
+            ref={conversationScrollRef}
+            onScroll={handleConversationScroll}
+            data-slot="superbot-conversation-pane"
+            aria-label="Superbot conversation"
+            className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-4 py-2"
+          >
+            {conversationItems.length === 0 && !showLiveSpeakingCaption ? (
+              <p data-slot="superbot-message-empty" className="py-6 text-center text-xs">
+                Start Talk or type below to message Superbot. Your conversation stays here even
+                after Talk ends.
+              </p>
+            ) : (
+              <>
+                {conversationItems.map((item) => {
+                  const headerLabel = item.timestampLabel
+                    ? `${item.speakerLabel} · ${item.timestampLabel}`
+                    : item.speakerLabel;
+                  return (
+                    <article
+                      key={item.id}
+                      data-slot="superbot-conversation-item"
+                      data-speaker-kind={item.speakerKind}
+                      data-origin-thread-id={item.originThreadId ?? ""}
+                      className="space-y-1"
+                    >
+                      <div
+                        data-slot="superbot-speaker-label"
+                        data-speaker-kind={item.speakerKind}
+                        className="flex items-center gap-1.5 text-2xs font-medium"
+                      >
+                        <span>{headerLabel}</span>
+                        {item.status === "streaming" ? <span>· live</span> : null}
+                      </div>
+                      <p
+                        data-slot="superbot-message-text"
+                        className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed"
+                      >
+                        {item.text}
+                      </p>
+                    </article>
+                  );
+                })}
+
+                {showLiveSpeakingCaption ? (
                   <article
-                    key={item.id}
                     data-slot="superbot-conversation-item"
-                    data-speaker-kind={item.speakerKind}
-                    data-origin-thread-id={item.originThreadId ?? ""}
+                    data-speaker-kind="superbot"
                     className="space-y-1"
                   >
                     <div
                       data-slot="superbot-speaker-label"
-                      data-speaker-kind={item.speakerKind}
-                      className="flex items-center gap-1.5 text-2xs font-medium"
+                      data-speaker-kind="superbot"
+                      className="text-2xs font-medium"
                     >
-                      <span>{headerLabel}</span>
-                      {item.status === "streaming" ? <span>· live</span> : null}
+                      Kilne · speaking
                     </div>
                     <p
                       data-slot="superbot-message-text"
                       className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed"
                     >
-                      {item.text}
+                      {trimmedCaption}
                     </p>
                   </article>
-                );
-              })}
-
-              {showLiveSpeakingCaption ? (
-                <article
-                  data-slot="superbot-conversation-item"
-                  data-speaker-kind="superbot"
-                  className="space-y-1"
-                >
-                  <div
-                    data-slot="superbot-speaker-label"
-                    data-speaker-kind="superbot"
-                    className="text-2xs font-medium"
-                  >
-                    Kilne · speaking
-                  </div>
-                  <p
-                    data-slot="superbot-message-text"
-                    className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed"
-                  >
-                    {trimmedCaption}
-                  </p>
-                </article>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        {/* Lower control stack: Collapsible Thread updates + Composer + 3-control audio bar */}
-        <div className="shrink-0 space-y-2.5 px-4 pt-2 pb-4">
-          <SuperbotThreadUpdatesFeed
-            selectedTask={selectedTask}
-            isLoading={selectedTaskLoading}
-            tiles={threadUpdateTiles}
-          />
-
-          <SuperbotAttachmentComposer
-            threadId={conversationThreadId}
-            disabled={textInputDisabled}
-            allowAttachments={allowAttachments}
-            fileStagingLimit={fileStagingLimit}
-            onSend={onSendText}
-          />
-
-          {/* Bottom 3-control audio bar: Speaker mute, End Talk / Start Talk, Mic mute */}
-          <div
-            data-slot="superbot-audio-bar"
-            role="group"
-            aria-label="Talk audio controls"
-            className="flex items-center justify-center gap-5 pt-1"
-          >
-            <button
-              type="button"
-              data-slot="superbot-audio-control"
-              data-control="speaker"
-              aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"}
-              aria-pressed={speakerMuted}
-              disabled={!isTalkActive}
-              onClick={() => onSpeakerMutedChange(!speakerMuted)}
-              className="inline-flex size-11 items-center justify-center rounded-full"
-            >
-              {speakerMuted ? (
-                <VolumeXIcon className="size-4" aria-hidden="true" />
-              ) : (
-                <Volume2Icon className="size-4" aria-hidden="true" />
-              )}
-            </button>
-
-            {isTalkActive ? (
-              <button
-                ref={primaryActionRef}
-                type="button"
-                data-slot="superbot-end-talk-button"
-                aria-label={status === "connecting" ? "Cancel connection" : "End Talk"}
-                onClick={onEndTalk}
-                className="inline-flex size-12 items-center justify-center rounded-full"
-              >
-                <XIcon className="size-5" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                ref={primaryActionRef}
-                type="button"
-                data-slot="superbot-start-talk-button"
-                aria-label={status === "error" ? "Retry Talk" : "Start Talk"}
-                onClick={onStartTalk}
-                className="inline-flex size-12 items-center justify-center rounded-full"
-              >
-                {status === "error" ? (
-                  <RotateCwIcon className="size-5" aria-hidden="true" />
-                ) : (
-                  <SuperbotOpenGlyph className="size-5" />
-                )}
-              </button>
+                ) : null}
+              </>
             )}
+          </div>
 
-            <button
-              type="button"
-              data-slot="superbot-audio-control"
-              data-control="mic"
-              aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
-              aria-pressed={micMuted}
-              disabled={!isTalkActive}
-              onClick={() => onMicMutedChange(!micMuted)}
-              className="inline-flex size-11 items-center justify-center rounded-full"
+          {/* Lower control stack: Collapsible Thread updates + Composer + 3-control audio bar */}
+          <div className="shrink-0 space-y-2.5 px-4 pt-2 pb-4">
+            <SuperbotThreadUpdatesFeed
+              selectedTask={selectedTask}
+              isLoading={selectedTaskLoading}
+              tiles={threadUpdateTiles}
+            />
+
+            <SuperbotAttachmentComposer
+              threadId={conversationThreadId}
+              disabled={textInputDisabled}
+              allowAttachments={allowAttachments}
+              fileStagingLimit={fileStagingLimit}
+              onSend={onSendText}
+            />
+
+            {/* Bottom 3-control audio bar: Prominent Speaker mute, End/Start Talk, Prominent Mic mute */}
+            <div
+              data-slot="superbot-audio-bar"
+              role="group"
+              aria-label="Talk audio controls"
+              className="flex items-center justify-center gap-3 pt-1"
             >
-              {micMuted ? (
-                <MicOffIcon className="size-4" aria-hidden="true" />
+              <button
+                type="button"
+                data-slot="superbot-audio-control"
+                data-control="speaker"
+                aria-label={speakerMuted ? "Unmute speaker" : "Mute speaker"}
+                aria-pressed={speakerMuted}
+                disabled={!isTalkActive}
+                onClick={() => onSpeakerMutedChange(!speakerMuted)}
+                className="inline-flex h-11 min-w-32 items-center justify-center gap-2 rounded-full px-4 text-xs font-medium"
+              >
+                {speakerMuted ? (
+                  <VolumeXIcon className="size-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Volume2Icon className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>{speakerMuted ? "Speaker muted" : "Mute speaker"}</span>
+              </button>
+
+              {isTalkActive ? (
+                <button
+                  ref={primaryActionRef}
+                  type="button"
+                  data-slot="superbot-end-talk-button"
+                  aria-label={status === "connecting" ? "Cancel connection" : "End Talk"}
+                  onClick={onEndTalk}
+                  className="inline-flex size-12 shrink-0 items-center justify-center rounded-full"
+                >
+                  <XIcon className="size-5" aria-hidden="true" />
+                </button>
               ) : (
-                <MicIcon className="size-4" aria-hidden="true" />
+                <button
+                  ref={primaryActionRef}
+                  type="button"
+                  data-slot="superbot-start-talk-button"
+                  aria-label={status === "error" ? "Retry Talk" : "Start Talk"}
+                  onClick={onStartTalk}
+                  className="inline-flex size-12 shrink-0 items-center justify-center rounded-full"
+                >
+                  {status === "error" ? (
+                    <RotateCwIcon className="size-5" aria-hidden="true" />
+                  ) : (
+                    <SuperbotOpenGlyph className="size-5" />
+                  )}
+                </button>
               )}
-            </button>
+
+              <button
+                type="button"
+                data-slot="superbot-audio-control"
+                data-control="mic"
+                aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
+                aria-pressed={micMuted}
+                disabled={!isTalkActive}
+                onClick={() => onMicMutedChange(!micMuted)}
+                className="inline-flex h-11 min-w-32 items-center justify-center gap-2 rounded-full px-4 text-xs font-medium"
+              >
+                {micMuted ? (
+                  <MicOffIcon className="size-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <MicIcon className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                <span>{micMuted ? "Mic muted" : "Mute mic"}</span>
+              </button>
+            </div>
           </div>
         </div>
+
+        {isComputerVisible ? (
+          <section
+            data-slot="superbot-computer-pane"
+            aria-label="Superbot computer viewer"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            {computerLayout === "focus" && onComputerLayoutChange ? (
+              <div
+                data-slot="superbot-computer-focus-bar"
+                className="flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-2xs"
+              >
+                <span className="font-medium">Computer focus view</span>
+                <button
+                  type="button"
+                  data-slot="superbot-computer-layout-toggle"
+                  onClick={() => onComputerLayoutChange("split")}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-2xs font-medium"
+                >
+                  Back to Chat
+                </button>
+              </div>
+            ) : null}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{computerPane}</div>
+          </section>
+        ) : null}
       </div>
     </div>
   );

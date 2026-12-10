@@ -1,3 +1,4 @@
+import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -45,6 +46,8 @@ import { SuperbotModelSelector } from "./SuperbotModelSelector";
 import { SuperbotDialogueEntriesView, SuperbotReadOnlyTaskPane } from "./SuperbotReadOnlyTaskPane";
 import {
   resolveDedicatedSuperbotOwner,
+  resolveProjectIdForSuperbotThread,
+  resolveScopedSuperbotProjectId,
   resolveSuperbotModelSelection,
 } from "./superbotSession.logic";
 import {
@@ -98,6 +101,7 @@ function phaseTextClass(phase: WatchedThreadPhase): string {
 }
 
 export function SuperbotRouteScreen() {
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const nowMs = useNowMinuteMs();
   const { presentationById } = useEnvironments();
@@ -105,7 +109,7 @@ export function SuperbotRouteScreen() {
   const threads = useThreadShells();
   const serverConfigs = useServerConfigs();
   const [watchedKey, setWatchedKey] = useState<string | null>(null);
-  const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<ProjectId | "all" | null>(null);
   const [activeTab, setActiveTab] = useState<SuperbotPaneTab>("superbot");
 
   const environmentLabelById = useMemo(() => {
@@ -117,11 +121,50 @@ export function SuperbotRouteScreen() {
   }, [presentationById]);
 
   const effectiveProjectId = useMemo(() => {
+    if (selectedProjectId === "all") return null;
     if (
       selectedProjectId !== null &&
       projects.some((project) => project.id === selectedProjectId)
     ) {
       return selectedProjectId;
+    }
+    const defaultSuperbot = resolveDedicatedSuperbotOwner({
+      threads,
+      serverConfigs,
+      projectId: null,
+    }).superbotThread;
+    const defaultSuperbotProjectId =
+      defaultSuperbot === null
+        ? null
+        : resolveProjectIdForSuperbotThread({
+            settings: serverConfigs.get(defaultSuperbot.environmentId)?.settings,
+            threadId: defaultSuperbot.id,
+          });
+    if (
+      defaultSuperbotProjectId !== null &&
+      projects.some((project) => project.id === defaultSuperbotProjectId)
+    ) {
+      return defaultSuperbotProjectId;
+    }
+    const hasGlobalSuperbot = defaultSuperbot !== null && defaultSuperbotProjectId === null;
+    if (!hasGlobalSuperbot) {
+      for (const project of projects) {
+        const scopedProjectId = resolveScopedSuperbotProjectId({
+          environmentId: project.environmentId,
+          projectId: project.id,
+          settings: serverConfigs.get(project.environmentId)?.settings,
+          threads,
+        });
+        if (scopedProjectId === project.id) {
+          const hasLiveProjectThread =
+            resolveDedicatedSuperbotOwner({
+              threads,
+              serverConfigs,
+              projectId: project.id,
+            }).superbotThread !== null;
+          if (hasLiveProjectThread) return project.id;
+        }
+      }
     }
     if (projects.length === 1) {
       const onlyProject = projects[0]!;
@@ -132,7 +175,7 @@ export function SuperbotRouteScreen() {
       if (hasPerProject) return onlyProject.id;
     }
     return null;
-  }, [projects, selectedProjectId, serverConfigs]);
+  }, [projects, selectedProjectId, serverConfigs, threads]);
 
   const { superbotThread, watchableThreads: allWatchableThreads } = useMemo(
     () =>
@@ -164,8 +207,31 @@ export function SuperbotRouteScreen() {
 
   const activeCount = watchableThreads.filter(isThreadLive).length;
 
+  const computerEnvironmentId =
+    superbotThread?.environmentId ??
+    projects.find((project) => project.id === effectiveProjectId)?.environmentId ??
+    projects[0]?.environmentId ??
+    null;
+
   return (
-    <SettingsScreen title="Kilne">
+    <SettingsScreen
+      title="Kilne"
+      actions={
+        computerEnvironmentId
+          ? [
+              {
+                accessibilityLabel: "Open computer",
+                icon: "desktopcomputer",
+                onPress: () => {
+                  navigation.navigate("ComputerSpace", {
+                    environmentId: computerEnvironmentId,
+                  });
+                },
+              },
+            ]
+          : undefined
+      }
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
@@ -179,7 +245,7 @@ export function SuperbotRouteScreen() {
               accessibilityRole="button"
               accessibilityState={{ selected: effectiveProjectId === null }}
               onPress={() => {
-                setSelectedProjectId(null);
+                setSelectedProjectId("all");
                 setWatchedKey(null);
               }}
               className={`rounded-full border px-3 py-1 ${

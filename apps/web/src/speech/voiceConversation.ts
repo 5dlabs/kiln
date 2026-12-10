@@ -546,6 +546,7 @@ export async function startVoiceConversation(input: {
         for (const track of stream.getAudioTracks()) track.enabled = !muted;
       }
       conversation?.setMicMuted?.(muted);
+      activeRoom?.setMicMuted?.(muted);
       if (muted) liveInputLevel = 0;
       if (snapshot && isCurrent()) publish({ ...snapshot, micMuted });
     },
@@ -825,6 +826,9 @@ export async function startVoiceConversation(input: {
         onRoomConnection: (room) => {
           if (!isCurrent()) return;
           activeRoom = room;
+          if (micMuted) {
+            room.setMicMuted?.(true);
+          }
           if (speakerMuted) {
             room.setSpeakerMuted?.(true);
           }

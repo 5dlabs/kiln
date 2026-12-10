@@ -7,21 +7,29 @@ export interface SuperbotVisualPresenceProps {
   readonly status: SuperbotLifecycleStatus;
   readonly appearance: SuperbotPresenceAppearance;
   readonly activity: MotionValue<number>;
+  readonly micMuted?: boolean | undefined;
+  readonly speakerMuted?: boolean | undefined;
   readonly onAppearanceChange: (next: SuperbotPresenceAppearance) => void;
   readonly onInterrupt?: (() => void) | undefined;
   readonly onPrimaryAction?: (() => void) | undefined;
 }
 
-function getStatusLabel(status: SuperbotLifecycleStatus): string {
+function getStatusLabel(
+  status: SuperbotLifecycleStatus,
+  micMuted: boolean,
+  speakerMuted: boolean,
+): string {
   switch (status) {
     case "connecting":
       return "Connecting…";
     case "listening":
+      if (micMuted && speakerMuted) return "Mic & speaker muted";
+      if (micMuted) return "Mic muted";
       return "Listening";
     case "thinking":
       return "Thinking…";
     case "speaking":
-      return "Speaking";
+      return speakerMuted ? "Speaking · Speaker muted" : "Speaking";
     case "error":
       return "Needs attention";
     case "ended":
@@ -87,6 +95,8 @@ export function SuperbotVisualPresence({
   status,
   appearance,
   activity,
+  micMuted = false,
+  speakerMuted = false,
   onAppearanceChange,
   onInterrupt,
   onPrimaryAction,
@@ -149,7 +159,7 @@ export function SuperbotVisualPresence({
     items[next]?.focus();
   };
 
-  const statusLabel = getStatusLabel(status);
+  const statusLabel = getStatusLabel(status, micMuted, speakerMuted);
   const handlePresenceClick = () => {
     if (status === "speaking" && onInterrupt) {
       onInterrupt();
