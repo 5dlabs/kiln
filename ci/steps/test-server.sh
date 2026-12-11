@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# The GitHub `test_server` job. $1 is the shard as `index/total`; $2 receives the thread
-# transfer measurements, which only the shard that runs the transfer budget test writes.
+# Sharded server tests + thread transfer budget report. $1 is `index/total`; $2 is artifacts dir.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+
 shard="${1:?shard as index/total}"
-artifacts="${2:?artifacts directory}"
+artifacts="${2:-${ANKRA_ARTIFACTS_DIR:-artifacts/transfer}}"
 mkdir -p "$artifacts"
 
-node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+ensure_playwright_chromium apps/server/node_modules/playwright-core/cli.js
 
 export T3CODE_TRANSFER_BUDGET_REPORT_PATH="$artifacts/t3code-transfer-budget.md"
 export T3CODE_TRANSFER_BUDGET_RESULT_PATH="$artifacts/thread-transfer-result.json"

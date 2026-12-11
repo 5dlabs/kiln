@@ -1,35 +1,42 @@
-# Ankra CI (Dagger on `entire-agents-ci`)
+# Ankra CI (`entire-agents-ci`)
 
-Pull request and `main` checks run through `.ankra/pipeline.yaml` (pipeline `kilne-ci`): it checks out the
-repo on the Ankra `entire-agents-ci` cluster and runs `dagger call lint`, `dagger call build` and
-`dagger call test`. The Dagger functions live in `.dagger/modules/t3code-ci/main.dang`.
+Pull request checks, `main` pushes, and the daily upstream sync run natively through Ankra Pipelines (`.ankra/pipeline.yaml`, pipeline `kilne-ci`) on the `entire-agents-ci` cluster, executing the step scripts under `ci/steps/`.
 
-## GitHub-native Actions that no longer run on PRs
+## Stages
 
-The `pull_request` / `push` triggers were replaced with `workflow_dispatch` (original triggers are kept as
-comments at the top of each file) in:
+| Stage           | Triggers                                                                    | What it runs                                                                                                                                                                                       |
+| --------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checkout`      | All                                                                         | Shallow repository checkout into `/workspace`.                                                                                                                                                     |
+| `install`       | `push`, `pull_request`, `manual`                                            | `ci/steps/install.sh`: caches `vite-plus`, user-space Linux C/Python/libsecret toolchain (`micromamba` fallback when absent from container), pnpm store, Electron, and warmed Vite dep cache.      |
+| `lint`          | `push`, `pull_request`, `manual`                                            | `ci/steps/lint.sh`: `pr-assets` guard, `knip:check`, GraphQL `generate --check`, `vp check`.                                                                                                       |
+| `typecheck`     | `push`, `pull_request` (non-doc paths), `manual`                            | `ci/steps/typecheck.sh`: `vpr typecheck`.                                                                                                                                                          |
+| `build`         | `push`, `pull_request` (`affected` desktop/server/web), `manual`            | `ci/steps/build.sh --skip-typecheck`: `build:desktop`, `verify-preload-bundle.mjs`, `xvfb-run` desktop launch smoke, `verify-built-boot.ts`.                                                       |
+| `test`          | `push`, `pull_request` (non-doc paths), `manual`                            | `ci/steps/test.sh`: workflow script tests and workspace package suites outside web/server.                                                                                                         |
+| `test-web`      | `push`, `pull_request` (`affected` `@t3tools/web`), `manual`                | `ci/steps/test-web.sh` (`1/2`, `2/2`): `@t3tools/web` unit and Playwright browser tests.                                                                                                           |
+| `test-server`   | `push`, `pull_request` (`affected` `t3`), `manual`                          | `ci/steps/test-server.sh` (`1/4`–`4/4`): sharded server suite + transfer budget report.                                                                                                            |
+| `rust`          | `push`, `pull_request` (`native/*-snap-shot`, `resource-monitor`), `manual` | `ci/steps/rust.sh` in `rust:1-bookworm`: `cargo fmt --check` and `cargo test --locked`.                                                                                                            |
+| `release-smoke` | `push`, `pull_request` (`scripts/**`, manifests, CI), `manual`              | `ci/steps/release-smoke.sh`: `node scripts/release-smoke.ts`.                                                                                                                                      |
+| `sync-upstream` | `schedule` (`0 6 * * *`)                                                    | `ci/steps/sync-upstream.sh`: fetches `pingdotgg/t3code` `main`; opens/updates `chore/sync-upstream` PR when clean or updates a deduplicated `[upstream-sync]` tracking issue when conflicts exist. |
 
-| Workflow | Was | Now |
-| --- | --- | --- |
-| `ci.yml` | `pull_request`, `push: main` | `workflow_dispatch` |
-| `agent-context-budget.yml` | `pull_request` | `workflow_dispatch` |
-| `mobile-fingerprint-check.yml` | `pull_request` | `workflow_dispatch` |
+## Non-root / read-only runtime notes
 
-Consequences:
+Ankra `kind: run` steps execute as non-root `uid 65532` on a read-only root filesystem with only `/workspace`, `/tmp`, and `/dev/shm` writable (`checkout` trusts `/workspace` only for itself). `ci/steps/env.sh` redirects `HOME`, `TMPDIR`, per-step `GIT_CONFIG_GLOBAL` (`safe.directory = /workspace`), `PNPM_STORE_DIR`, `ELECTRON_CACHE`, and Vite+ state under gitignored `/workspace/.ankra-run` so no stage writes to `/`, `/root`, or `/usr`.
 
-- `thread-transfer-report.yml` fires on `workflow_run` of `CI`, so it stops firing with it.
-- `AgentContextBudget.test.ts` still runs inside `dagger call test`; the `agent-context-increase` label override
-  and the advisory mobile fingerprint label (`mobile-fingerprint-label.yml`) are not replicated by Dagger.
+`ci/Dockerfile` provides an optional prebaked image (`mcr.microsoft.com/playwright:v1.64.1-noble` + `libsecret-1-dev`, `pkg-config`, `build-essential`, `python3`, `jq`, `xvfb`, `vite-plus`) if you later publish a dedicated CI image to the Harbor registry; until then, `install.sh` bootstraps missing user-space helpers into the cached `/workspace/.ankra-run/tools` directory.
 
-Not changed: release, deploy, publish and scheduled workflows; label-gated preview builds
-(`web-preview`, `relay-preview`, `mobile-eas-preview*`, `desktop-macos-preview*`); and PR housekeeping
-(`pr-size`, `pr-vouch`, `pr-limits`). These still run on GitHub Actions when their triggers fire.
+## GitHub Actions status
 
-## Prerequisites (manual, not done by this change)
+GitHub-native `pull_request` / `push` triggers remain disabled (`workflow_dispatch`, original triggers preserved as comments) in `.github/workflows/ci.yml`, `.github/workflows/agent-context-budget.yml`, and `.github/workflows/mobile-fingerprint-check.yml`.
 
-- The Ankra GitHub App must be authorized on the `5dlabs` org/repo so Ankra receives PR events and reports checks.
-- Repo/org Actions settings (including the account billing state) are untouched.
+## Setup prerequisites (manual / one-time on `main`)
 
-## Revert
-
-Restore the commented `on:` block at the top of each workflow listed above.
+1. **Authorize the Ankra GitHub App** on `5dlabs/kilne.ai` so Ankra receives push/PR events and publishes checks.
+2. **Approve protected sections on `main`**: `cache`, `resources`, `timeout`, and `secrets` take effect on default-branch runs once an admin approves the merged definition (`ankra pipeline definitions approve <definition-id>`).
+3. **Provision the upstream sync token** for the daily `0 6 * * *` cron (`sync-upstream` mounts secret `upstream_sync_token` from org variable `UPSTREAM_SYNC_GITHUB_TOKEN`, requiring `Contents: write` + `Pull requests: write` + optional `Issues: write`):
+   ```bash
+   ankra org variables set UPSTREAM_SYNC_GITHUB_TOKEN - --secret
+   ```
+4. **Ensure the Ankra schedule exists** on repository `dc98f8cd-8c32-4bb2-bb7e-9b4db1fa91a5`:
+   ```bash
+   ankra pipeline schedules create --cron "0 6 * * *" --timezone UTC --repository dc98f8cd-8c32-4bb2-bb7e-9b4db1fa91a5
+   ```

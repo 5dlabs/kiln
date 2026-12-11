@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The GitHub `test` job: workflow script tests, then every package but mobile and web.
+# Workflow script tests and every workspace package suite except web and server.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 vp run --filter @t3tools/desktop ensure:electron
 python3 -B .github/scripts/stage-preview-bundle.test.py

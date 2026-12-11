@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# The GitHub `build` job: typecheck, desktop build, and both boot checks.
+# Typecheck, desktop build, preload verification, desktop launch smoke, and web boot check.
 # $1 is where the desktop launch check writes its artifacts.
 set -euo pipefail
-artifacts="${1:?artifacts directory}"
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
+
+skip_typecheck=0
+if [ "${1:-}" = "--skip-typecheck" ]; then
+  skip_typecheck=1
+  shift
+fi
+
+artifacts="${1:-${ANKRA_ARTIFACTS_DIR:-artifacts/build}}"
 mkdir -p "$artifacts"
 
 vp run --filter @t3tools/desktop ensure:electron
-vpr typecheck
+if [ "$skip_typecheck" -eq 0 ]; then
+  vpr typecheck
+fi
 vp run build:desktop
 node apps/desktop/scripts/verify-preload-bundle.mjs
 
@@ -14,5 +24,5 @@ electron=$(node -p "require('./apps/desktop/node_modules/electron')")
 xvfb-run -a node scripts/smoke-desktop-app.ts --executable "$electron" --app apps/desktop \
   --artifacts-dir "$artifacts/desktop-launch-check"
 
-node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+ensure_playwright_chromium apps/web/node_modules/playwright/cli.js
 node apps/web/scripts/verify-built-boot.ts
