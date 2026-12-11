@@ -344,6 +344,7 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
+  orchestratorMode: Schema.optionalKey(Schema.Boolean),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -473,6 +474,7 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  orchestratorMode?: boolean;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -662,6 +664,7 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     interactionMode: ProviderInteractionMode | null | undefined,
   ) => void;
+  setOrchestratorMode: (threadRef: ComposerThreadTarget, enabled: boolean | undefined) => void;
   addImage: (threadRef: ComposerThreadTarget, image: ComposerImageAttachment) => boolean;
   addImages: (
     threadRef: ComposerThreadTarget,
@@ -1009,6 +1012,7 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
+    draft.orchestratorMode === undefined &&
     draft.runtimeMode === null &&
     draft.interactionMode === null
   );
@@ -2061,6 +2065,10 @@ function normalizePersistedDraftsByThreadId(
       draftCandidate.interactionMode === "plan" || draftCandidate.interactionMode === "default"
         ? draftCandidate.interactionMode
         : null;
+    const orchestratorMode =
+      typeof draftCandidate.orchestratorMode === "boolean"
+        ? draftCandidate.orchestratorMode
+        : undefined;
     const contextIds = new Map<string, string>();
     for (const [kind, entries] of [
       ["image", attachments],
@@ -2151,6 +2159,7 @@ function normalizePersistedDraftsByThreadId(
       environmentContexts.length === 0 &&
       replyTo === null &&
       !hasModelData &&
+      orchestratorMode === undefined &&
       !runtimeMode &&
       !interactionMode
     ) {
@@ -2185,6 +2194,7 @@ function normalizePersistedDraftsByThreadId(
             ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
         : {}),
+      ...(orchestratorMode !== undefined ? { orchestratorMode } : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
       ...(interactionMode ? { interactionMode } : {}),
     };
@@ -2227,7 +2237,11 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
         modelSelectionExplicit: _modelSelectionExplicit,
         ...retained
       } = draft;
-      return retained.runtimeMode || retained.interactionMode ? [[threadKey, retained]] : [];
+      return retained.runtimeMode ||
+        retained.interactionMode ||
+        retained.orchestratorMode !== undefined
+        ? [[threadKey, retained]]
+        : [];
     }),
   );
 }
@@ -2285,6 +2299,7 @@ export function partializeComposerDraftStoreState(
       draft.environmentContexts.length === 0 &&
       draft.replyTo === null &&
       !hasModelData &&
+      draft.orchestratorMode === undefined &&
       draft.runtimeMode === null &&
       draft.interactionMode === null
     ) {
@@ -2354,6 +2369,7 @@ export function partializeComposerDraftStoreState(
             ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
         : {}),
+      ...(draft.orchestratorMode !== undefined ? { orchestratorMode: draft.orchestratorMode } : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
       ...(draft.interactionMode ? { interactionMode: draft.interactionMode } : {}),
     };
@@ -2624,6 +2640,9 @@ function toHydratedThreadDraft(
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+    ...(persistedDraft.orchestratorMode !== undefined
+      ? { orchestratorMode: persistedDraft.orchestratorMode }
+      : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
   };
@@ -3412,6 +3431,32 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...base,
               interactionMode: nextInteractionMode,
             };
+            const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
+            if (shouldRemoveDraft(nextDraft)) {
+              delete nextDraftsByThreadKey[threadKey];
+            } else {
+              nextDraftsByThreadKey[threadKey] = nextDraft;
+            }
+            return { draftsByThreadKey: nextDraftsByThreadKey };
+          });
+        },
+        setOrchestratorMode: (threadRef, enabled) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            const existing = state.draftsByThreadKey[threadKey];
+            if (!existing && enabled === undefined) {
+              return state;
+            }
+            const base = existing ?? createEmptyThreadDraft();
+            if (base.orchestratorMode === enabled) {
+              return state;
+            }
+            const { orchestratorMode: _previous, ...restBase } = base;
+            const nextDraft: ComposerThreadDraftState =
+              enabled === undefined ? restBase : { ...restBase, orchestratorMode: enabled };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];

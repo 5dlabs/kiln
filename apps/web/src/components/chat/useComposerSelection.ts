@@ -7,6 +7,7 @@ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
   type ModelSelection,
+  type ProviderOptionSelection,
   ProviderInstanceId,
   type ServerProvider,
   type ThreadId,
@@ -19,7 +20,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { toastManager } from "../ui/toast";
 import { resolveAppModelSelectionForInstance } from "../../modelSelection";
 import { resolveNewDraftStartFromOrigin } from "../../lib/chatThreadActions";
-import { type DraftThreadEnvMode, useComposerDraftStore } from "../../composerDraftStore";
+import {
+  type DraftThreadEnvMode,
+  resolveComposerDraftKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
 import {
   getStartedThreadModelChangeBlockReason,
   deriveLockedProvider,
@@ -80,6 +85,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     (store) => store.setStickyModelSelection,
   );
   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
+  const setComposerDraftOrchestratorMode = useComposerDraftStore(
+    (store) => store.setOrchestratorMode,
+  );
   const setComposerDraftRuntimeMode = useComposerDraftStore((store) => store.setRuntimeMode);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
@@ -121,7 +129,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const onProviderModelSelect = (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: {
+      focusComposer?: boolean;
+      modelOptions?: ReadonlyArray<ProviderOptionSelection>;
+    },
   ) => {
     if (!activeThread) return;
     const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
@@ -162,11 +173,15 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions =
-      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
+    const effectiveOptions =
+      options?.modelOptions !== undefined
+        ? options.modelOptions
+        : useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[
+            resolvedModel
+          ];
     const nextModelSelection: ModelSelection =
-      rememberedOptions !== undefined && rememberedOptions.length > 0
-        ? { instanceId, model: resolvedModel, options: [...rememberedOptions] }
+      effectiveOptions !== undefined && effectiveOptions.length > 0
+        ? { instanceId, model: resolvedModel, options: [...effectiveOptions] }
         : { instanceId, model: resolvedModel };
     const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({
       hasStartedSession: activeRuntime !== null,
@@ -194,6 +209,26 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     if (options?.focusComposer !== false) scheduleComposerFocus();
   };
   const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
+
+  const onOrchestratorModeChange = (enabled: boolean) => {
+    setComposerDraftOrchestratorMode(composerDraftTarget, enabled);
+    if (enabled && settings.orchestratorModelSelection !== null) {
+      const seed = settings.orchestratorModelSelection;
+      const state = useComposerDraftStore.getState();
+      const draftKey = resolveComposerDraftKey(state, composerDraftTarget);
+      const currentDraft = draftKey ? state.draftsByThreadKey[draftKey] : undefined;
+      const currentPick = currentDraft?.activeProvider
+        ? currentDraft.modelSelectionByProvider[currentDraft.activeProvider]
+        : activeThread?.modelSelection;
+      if (currentPick?.instanceId !== seed.instanceId || currentPick?.model !== seed.model) {
+        onProviderModelSelect(seed.instanceId, seed.model, {
+          focusComposer: false,
+          modelOptions: seed.options ?? [],
+        });
+      }
+    }
+  };
+  const onOrchestratorModeChangeStable = useStableCallback(onOrchestratorModeChange);
   const onEnvModeChange = (mode: DraftThreadEnvMode) => {
     if (multipleModelSelections !== null) return;
     if (canOverrideServerThreadEnvMode) {
@@ -237,6 +272,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     getModelDisabledReason,
     handleRuntimeModeChangeStable,
     onEnvModeChangeStable,
+    onOrchestratorModeChangeStable,
     onProviderModelSelectStable,
     onStartFromOriginChange,
     openProviderSetupStable,

@@ -2,6 +2,10 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
+import {
+  orchestratorModeSelection,
+  orchestratorUnavailableReason,
+} from "@t3tools/client-runtime/orchestrator-mode";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -26,6 +30,8 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  isOrchestratorModelSelection,
+  withOrchestratorMode,
 } from "@t3tools/shared/model";
 import {
   useNavigation,
@@ -233,6 +239,7 @@ function SwitchRow(props: {
   readonly label: string;
   readonly value: boolean;
   readonly onValueChange: (value: boolean) => void;
+  readonly disabled?: boolean;
   readonly isLast?: boolean;
 }) {
   return (
@@ -242,9 +249,17 @@ function SwitchRow(props: {
         !props.isLast && "border-b border-border-subtle",
       )}
     >
-      <Text className="text-sm font-t3-medium text-foreground">{props.label}</Text>
+      <Text
+        className={cn(
+          "text-sm font-t3-medium",
+          props.disabled ? "text-foreground-muted" : "text-foreground",
+        )}
+      >
+        {props.label}
+      </Text>
       <ThemedSwitch
         accessibilityLabel={props.label}
+        disabled={props.disabled}
         onValueChange={props.onValueChange}
         value={props.value}
       />
@@ -255,6 +270,13 @@ function SwitchRow(props: {
 type ThreadSettingsSubmenuPage =
   | { readonly kind: "descriptor"; readonly id: string }
   | { readonly kind: "runtime" };
+
+type ThreadSettingsOrchestratorProps = {
+  readonly enabled: boolean;
+  readonly unavailableReason: string | null;
+  readonly executorLabel: string | null;
+  readonly onChange: (enabled: boolean) => void;
+};
 
 type ThreadSettingsSessionProps = {
   readonly environmentId: EnvironmentId | null;
@@ -272,7 +294,8 @@ type ThreadSettingsSessionProps = {
   readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly onUpdateRuntimeMode?: (mode: RuntimeMode) => void;
+  readonly orchestrator?: ThreadSettingsOrchestratorProps;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -295,7 +318,8 @@ type ThreadSettingsSessionValue = {
   readonly setManageHidden: (value: boolean) => void;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
-  readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  readonly onUpdateRuntimeMode?: (mode: RuntimeMode) => void;
+  readonly orchestrator?: ThreadSettingsOrchestratorProps;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -613,7 +637,8 @@ function ThreadSettingsSessionProvider(
     pendingHiddenKeys,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
-    onUpdateRuntimeMode: props.onUpdateRuntimeMode,
+    ...(props.onUpdateRuntimeMode ? { onUpdateRuntimeMode: props.onUpdateRuntimeMode } : {}),
+    ...(props.orchestrator ? { orchestrator: props.orchestrator } : {}),
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
@@ -908,18 +933,42 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <DisclosureRow
-            isLast
-            label="Runtime"
-            value={
-              session.runtimeModeChoices.find((choice) => choice.mode === session.runtimeMode)
-                ?.label
-            }
-            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
-          />
-        </Animated.View>
+        {session.orchestrator ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <SwitchRow
+              label="Orchestrator"
+              value={session.orchestrator.enabled}
+              disabled={
+                !session.orchestrator.enabled && session.orchestrator.unavailableReason !== null
+              }
+              onValueChange={session.orchestrator.onChange}
+              isLast={!session.onUpdateRuntimeMode}
+            />
+          </Animated.View>
+        ) : null}
+        {session.onUpdateRuntimeMode ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <DisclosureRow
+              isLast
+              label="Runtime"
+              value={
+                session.runtimeModeChoices.find((choice) => choice.mode === session.runtimeMode)
+                  ?.label
+              }
+              onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
+      {session.orchestrator ? (
+        <Text className="px-5 pt-2 text-xs text-foreground-muted">
+          {!session.orchestrator.enabled && session.orchestrator.unavailableReason !== null
+            ? session.orchestrator.unavailableReason
+            : session.orchestrator.executorLabel
+              ? `Executor: ${session.orchestrator.executorLabel}`
+              : "Orchestrator mode"}
+        </Text>
+      ) : null}
 
       <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">Catalog</Text>
       <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
@@ -1103,7 +1152,7 @@ function ThreadSettingsChoiceContent(props: {
             selected: choice.mode === session.runtimeMode,
             onPress: () => {
               void Haptics.selectionAsync();
-              session.onUpdateRuntimeMode(choice.mode);
+              session.onUpdateRuntimeMode?.(choice.mode);
               props.onSelected();
             },
           })),
@@ -1400,6 +1449,15 @@ export function ExistingThreadSettingsRouteScreen({
     ) ?? null;
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection);
+  const orchestratorEnabled = isOrchestratorModelSelection(modelSelection);
+  const executorModelSelection = serverConfig?.settings.executorModelSelection ?? null;
+  const executorLabel = executorModelSelection
+    ? (modelOptions.find(
+        (option) =>
+          option.selection.instanceId === executorModelSelection.instanceId &&
+          option.selection.model === executorModelSelection.model,
+      )?.label ?? executorModelSelection.model)
+    : null;
 
   return (
     <ThreadSettingsPickerScreen
@@ -1413,7 +1471,11 @@ export function ExistingThreadSettingsRouteScreen({
       prompt={prompt}
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
-      onSelectModel={(option) => updateModelSelection(withRememberedModelOptions(option.selection))}
+      onSelectModel={(option) =>
+        updateModelSelection(
+          withOrchestratorMode(withRememberedModelOptions(option.selection), orchestratorEnabled),
+        )
+      }
       restoreSelection={withRememberedModelOptions}
       optionDescriptors={resolveProviderOptionDescriptors({
         capabilities: currentModelOption?.capabilities,
@@ -1425,6 +1487,19 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={draftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      orchestrator={{
+        enabled: orchestratorEnabled,
+        unavailableReason: orchestratorUnavailableReason(serverConfig?.settings),
+        executorLabel,
+        onChange: (enabled) =>
+          updateModelSelection(
+            orchestratorModeSelection({
+              current: modelSelection,
+              settings: serverConfig?.settings,
+              enabled,
+            }),
+          ),
+      }}
       onClose={() => navigation.goBack()}
     />
   );
@@ -1434,6 +1509,18 @@ export function ExistingThreadSettingsRouteScreen({
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const serverSettings = flow.selectedEnvironmentId
+    ? configs.get(flow.selectedEnvironmentId)?.settings
+    : undefined;
+  const executorModelSelection = serverSettings?.executorModelSelection ?? null;
+  const executorLabel = executorModelSelection
+    ? (flow.modelOptions.find(
+        (option) =>
+          option.selection.instanceId === executorModelSelection.instanceId &&
+          option.selection.model === executorModelSelection.model,
+      )?.label ?? executorModelSelection.model)
+    : null;
   const optionDescriptors = resolveProviderOptionDescriptors({
     capabilities: flow.selectedModelOption?.capabilities,
     selections: flow.selectedModel?.options,
@@ -1455,6 +1542,12 @@ export function NewTaskThreadSettingsRouteScreen() {
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
+      orchestrator={{
+        enabled: flow.orchestratorMode,
+        unavailableReason: orchestratorUnavailableReason(serverSettings),
+        executorLabel,
+        onChange: flow.setOrchestratorMode,
+      }}
       onClose={() => navigation.goBack()}
     />
   );

@@ -110,6 +110,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isOrchestratorModelSelection } from "@t3tools/shared/model";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -2467,9 +2468,29 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const executor = isOrchestratorModelSelection(parentRun.modelSelection)
+        ? yield* serverSettings.getSettings.pipe(
+            Effect.map((settings) => settings.executorModelSelection),
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+      const effectiveTarget =
+        executor !== null &&
+        input.target?.providerInstanceId === undefined &&
+        input.target?.driverKind === undefined &&
+        input.target?.model === undefined
+          ? {
+              ...input.target,
+              providerInstanceId: executor.instanceId,
+              model: executor.model,
+              ...(input.target?.options === undefined && executor.options !== undefined
+                ? { options: executor.options }
+                : {}),
+            }
+          : input.target;
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target: effectiveTarget,
         providers,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
       });

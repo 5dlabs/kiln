@@ -43,6 +43,10 @@
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
     },
+    "./orchestrator-mode": {
+      "types": "./src/orchestratorMode.ts",
+      "default": "./src/orchestratorMode.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"

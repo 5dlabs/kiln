@@ -137,6 +137,7 @@ export function BranchPicker({
                 {...(getItemType ? { getItemType } : {})}
                 renderItem={({ item, index }) => renderItem(item, index)}
                 extraData={renderItem}
+                recycleItems={false}
                 estimatedItemSize={28}
                 drawDistance={336}
                 onScroll={updateBranchListScrollFades}

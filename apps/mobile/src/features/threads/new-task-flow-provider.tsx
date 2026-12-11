@@ -19,6 +19,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
+import { withOrchestratorMode } from "@t3tools/shared/model";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 
@@ -167,6 +168,8 @@ type NewTaskFlowContextValue = {
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly orchestratorMode: boolean;
+  readonly setOrchestratorMode: (enabled: boolean) => void;
   readonly setProject: (project: EnvironmentProject) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
@@ -323,6 +326,7 @@ export function NewTaskFlowProvider(
         projectsForEnvironment[0] ??
         null);
 
+  const [orchestratorMode, setOrchestratorModeState] = useState(false);
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
@@ -486,6 +490,15 @@ export function NewTaskFlowProvider(
     selectedEnvironmentServerConfig?.providers.find(
       (provider) => provider.instanceId === selectedModel?.instanceId,
     ) ?? null;
+  const setOrchestratorMode = (enabled: boolean) => {
+    setOrchestratorModeState(enabled);
+    if (enabled && selectedProjectDraftKey) {
+      const seed = selectedEnvironmentServerConfig?.settings.orchestratorModelSelection;
+      if (seed) {
+        updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: seed });
+      }
+    }
+  };
   const setSelectedModelKey = (
     key: string | null,
     options?: ReadonlyArray<ProviderOptionSelection>,
@@ -739,7 +752,7 @@ export function NewTaskFlowProvider(
       text,
       attachments: draft.attachments,
       context: draft.context,
-      modelSelection: draftModelSelection,
+      modelSelection: withOrchestratorMode(draftModelSelection, orchestratorMode),
       runtimeMode: resolveNewThreadRuntimeMode(
         draft.runtimeMode,
         defaultRuntimeMode,
@@ -864,6 +877,8 @@ export function NewTaskFlowProvider(
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,
+    orchestratorMode,
+    setOrchestratorMode,
     setProject,
     getSelectedProjectKey: () => readFlow().projectKey,
     unopenableRouteDraft:

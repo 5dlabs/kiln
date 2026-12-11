@@ -114,6 +114,7 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
+import { OrchestratorModelPickerRouteScreen } from "./features/settings/OrchestratorModelPickerRouteScreen";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
@@ -321,6 +322,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsScheduledTaskModel: createNativeStackScreen({
     screen: ScheduledTaskModelPickerRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsOrchestratorModel: createNativeStackScreen({
+    screen: OrchestratorModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsClientStorage: createNativeStackScreen({

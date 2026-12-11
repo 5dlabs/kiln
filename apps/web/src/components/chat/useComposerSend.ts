@@ -43,7 +43,11 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  isOrchestratorModelSelection,
+  withOrchestratorMode,
+} from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
@@ -75,6 +79,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
+  resolveComposerDraftKey,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -348,6 +353,9 @@ export function useComposerSend(input: ComposerSendInput) {
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
+  const setComposerDraftOrchestratorMode = useComposerDraftStore(
+    (store) => store.setOrchestratorMode,
+  );
   const sendToMultipleModels = useMultipleModelSend({
     environmentId,
     routeThreadKey,
@@ -1176,8 +1184,16 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+    const draftState = useComposerDraftStore.getState();
+    const draftKeyForSend = resolveComposerDraftKey(draftState, composerDraftTarget);
+    const previousOrchestratorMode = draftKeyForSend
+      ? draftState.draftsByThreadKey[draftKeyForSend]?.orchestratorMode
+      : undefined;
     promptRef.current = "";
     clearComposerDraftContent(composerDraftTarget);
+    if (previousOrchestratorMode !== undefined) {
+      setComposerDraftOrchestratorMode(composerDraftTarget, undefined);
+    }
     composerRef.current?.resetCursorState();
 
     const title = deriveThreadTitleSeed({
@@ -1185,10 +1201,13 @@ export function useComposerSend(input: ComposerSendInput) {
       attachments: composerAttachmentsSnapshot,
       fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
     });
-    const threadCreateModelSelection = createModelSelection(
-      ctxSelectedModelSelection.instanceId,
-      ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
-      ctxSelectedModelSelection.options,
+    const threadCreateModelSelection = withOrchestratorMode(
+      createModelSelection(
+        ctxSelectedModelSelection.instanceId,
+        ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+        ctxSelectedModelSelection.options,
+      ),
+      isOrchestratorModelSelection(ctxSelectedModelSelection),
     );
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
@@ -1434,6 +1453,9 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       } else {
         const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (previousOrchestratorMode !== undefined) {
+          setComposerDraftOrchestratorMode(composerDraftTarget, previousOrchestratorMode);
+        }
         if (currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerImagesRef.current = retryComposerImages;

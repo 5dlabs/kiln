@@ -67,6 +67,7 @@ import {
   formatDesktopSshConnectionError,
 } from "./ConnectionsSettings.logic";
 import {
+  DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL,
   formatVirtualMachinePhaseLabel,
   parseVirtualMachineProvisioningInput,
   provisionVirtualMachineEnvironment,
@@ -89,7 +90,7 @@ function readInitialVmControllerUrl(): string {
   } catch {
     // Ignore storage access errors in restricted webviews.
   }
-  return envUrl;
+  return envUrl || DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL;
 }
 
 function writeStoredVmControllerUrl(url: string): void {

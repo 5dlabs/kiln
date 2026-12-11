@@ -172,3 +172,18 @@ The logger filters those notifications before traversal when an older provider s
 
 Model classification has its own [manifest constraints](./model-manifest.md). Assistant-reference
 handling is documented under [citations](./assistant-citations.md).
+
+## Orchestrator mode
+
+Per-conversation Orchestrator mode is stored as `orchestrator: true` on `ModelSelection`.
+`modelSelectionsEqual` ignores the marker on purpose so toggling the mode never restarts or hands
+off a live provider session; the decider uses `modelSelectionRecordChanged` at thread-recording
+boundaries so the updated marker is still persisted. At turn start, `RunExecutionService` prepends
+the orchestrator brief (`withOrchestratorBrief`) directly to the prompt text for every driver, and
+`OrchestratorMcpService.delegateTask` defaults omitted delegation targets to the environment's
+`executorModelSelection` (stripping the marker on child tasks). Delegation requires a live T3 MCP
+session on the orchestrator and a registered V2 adapter on the executor instance (otherwise
+`delegate_task` returns `provider_unavailable` and the brief instructs the orchestrator to do the
+work itself): Codex, Claude, Cursor, Grok, Kiro, Antigravity (via ACP), and managed OpenCode 1.x/2.x
+sessions carry T3 MCP, while external OpenCode connections (`hasT3Mcp === false`) degrade to running
+everything on the orchestrator.

@@ -551,7 +551,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "voice-conversation",
     title: "Voice conversation",
     to: "/settings/voice",
-    searchTerms: ["talk speak elevenlabs voice mode bot conversation hands-free"],
+    searchTerms: ["talk speak livekit gemini voice mode bot conversation hands-free"],
   },
   {
     id: "voice-memory",
@@ -991,6 +991,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
     ],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "orchestrator-model",
+    title: "Orchestrator Model",
+    to: "/settings/providers",
+    searchTerms: ["orchestrator executor planner delegate subagent cheaper model tokens"],
+    providerSettingsOnly: true,
+  },
+  {
+    id: "executor-model",
+    title: "Executor Model",
+    to: "/settings/providers",
+    searchTerms: ["orchestrator executor planner delegate subagent cheaper model tokens"],
     providerSettingsOnly: true,
   },
   {

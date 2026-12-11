@@ -9,9 +9,12 @@ import {
   createModelSelection,
   getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
+  isOrchestratorModelSelection,
+  modelSelectionRecordChanged,
   readCustomModelEntries,
   modelSelectionsEqual,
   withImplicitFastModeDefault,
+  withOrchestratorMode,
 } from "./model.ts";
 
 const codexCaps: ModelCapabilities = createModelCapabilities({
@@ -98,6 +101,23 @@ describe("descriptor helpers", () => {
       }),
     ).toBe(false);
     expect(modelSelectionsEqual(left, { ...reordered, model: "gpt-5.5" })).toBe(false);
+  });
+
+  it("toggles orchestrator mode without affecting modelSelectionsEqual", () => {
+    const base = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-opus-4-6");
+    const enabled = withOrchestratorMode(base, true);
+    expect(isOrchestratorModelSelection(base)).toBe(false);
+    expect(isOrchestratorModelSelection(enabled)).toBe(true);
+    expect(withOrchestratorMode(enabled, true)).toBe(enabled);
+    expect(withOrchestratorMode(base, false)).toBe(base);
+    const disabled = withOrchestratorMode(enabled, false);
+    expect(isOrchestratorModelSelection(disabled)).toBe(false);
+    expect("orchestrator" in disabled).toBe(false);
+
+    // Toggling the flag must not trigger session restarts, but must record the change on the thread.
+    expect(modelSelectionsEqual(base, enabled)).toBe(true);
+    expect(modelSelectionRecordChanged(base, enabled)).toBe(true);
+    expect(modelSelectionRecordChanged(base, disabled)).toBe(false);
   });
 });
 

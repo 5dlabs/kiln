@@ -120,17 +120,19 @@ it("starts only after this device consents, bound to that act of consent", async
   await expect.element(start).toBeDisabled();
 });
 
-it("names the first missing piece, and lets a key and a watched thread be removed", async () => {
+it("lets a watched thread be removed and omits ElevenLabs fields from the UI", async () => {
   const { save } = setup({
     elevenLabs: { ...DEFAULT_SERVER_SETTINGS.elevenLabs, apiKey: "saved" },
     voiceWatchedThreadIds: [worker],
   });
   await using screen = await render(<VoiceConversationSettings />);
   await expect.element(screen.getByText("Enter an ElevenLabs voice.")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "ElevenLabs voice ID" }).query()).toBeNull();
+  expect(screen.getByLabelText("ElevenLabs API key").query()).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Speech model" }).query()).toBeNull();
+  expect(screen.getByRole("switch", { name: "Zero retention" }).query()).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Stop watching this thread" }));
   expect(save).toHaveBeenLastCalledWith({ voiceWatchedThreadIds: [] });
-  await userEvent.click(screen.getByRole("button", { name: "Remove" }));
-  expect(save).toHaveBeenLastCalledWith({ elevenLabs: { apiKey: "" } });
 });
 
 it("saves LiveKit credentials and optional secret references from Voice settings without connecting", async () => {
@@ -262,7 +264,7 @@ it("blocks LiveKit saves against a settings server that has not been reloaded", 
   await using screen = await render(<VoiceConversationSettings />);
   await expect.element(screen.getByRole("textbox", { name: "LiveKit project URL" })).toBeDisabled();
   await expect
-    .element(screen.getByText("Relaunch T3 Dev to load the settings server before saving."))
+    .element(screen.getByText("Relaunch Kilne to load the settings server before saving."))
     .toBeVisible();
   expect(save).not.toHaveBeenCalled();
 });
@@ -289,9 +291,7 @@ it("shows named Gemini Live worker diagnostics and requires Gemini Live API key 
     await expect.element(screen.getByText("Configuration · Not configured")).toBeVisible();
     await expect
       .element(
-        screen.getByText(
-          "Named LiveKit Talk requires a Gemini Live API key in Settings → Voice. Fallback to ElevenLabs, Chirp, or fixtures is disabled.",
-        ),
+        screen.getByText("LiveKit Realtime with Gemini Live requires a Gemini Live API key below."),
       )
       .toBeVisible();
   }
@@ -315,11 +315,7 @@ it("shows named Gemini Live worker diagnostics and requires Gemini Live API key 
     await using screen = await render(<VoiceConversationSettings />);
     await expect.element(screen.getByText("Configuration · Configured")).toBeVisible();
     await expect
-      .element(
-        screen.getByText(
-          "Named LiveKit Talk (t3-superbot-local · Gemini Live) is enabled for this Dev environment. Fallback to ElevenLabs, Chirp, or fixtures is disabled.",
-        ),
-      )
+      .element(screen.getByText("LiveKit Realtime (Gemini Live) is ready on this environment."))
       .toBeVisible();
   }
 
@@ -345,12 +341,8 @@ it("shows named Gemini Live worker diagnostics and requires Gemini Live API key 
   } as never);
   {
     await using screen = await render(<VoiceConversationSettings />);
-    await expect
-      .element(screen.getByText("Connection · Connected (t3-superbot-local · Gemini Live)"))
-      .toBeVisible();
-    await expect
-      .element(screen.getByText("Connected to t3-superbot-local (Gemini Live) over LiveKit."))
-      .toBeVisible();
+    await expect.element(screen.getByText("Connection · Connected (Gemini Live)")).toBeVisible();
+    await expect.element(screen.getByText("Connected to Gemini Live over LiveKit.")).toBeVisible();
   }
 });
 
@@ -405,7 +397,7 @@ it("saves, rotates, removes, and validates the write-only Gemini Live API key wi
     await expect
       .element(
         screen.getByText(
-          "Saved in T3 secure storage on this environment and never shown again. Enter a new key to rotate, or remove it.",
+          "Saved in Kilne secure storage on this environment and never shown again. Enter a new key to rotate, or remove it.",
         ),
       )
       .toBeVisible();

@@ -433,9 +433,12 @@ const config: ExpoConfig = {
         android: {
           minSdkVersion: 24,
           // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
+          // LiveKit's WebRTC resolves jni_zero classes from native code, and JniZeroJni is absent from the jar.
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",
             "-keep class * extends androidx.work.InputMerger { <init>(); }",
+            "-keep class livekit.org.jni_zero.** { *; }",
+            "-dontwarn livekit.org.jni_zero.**",
           ].join("\n"),
         },
         ios: {

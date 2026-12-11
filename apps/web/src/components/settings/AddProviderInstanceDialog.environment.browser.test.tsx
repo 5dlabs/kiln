@@ -338,4 +338,33 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await screen.rerender(dialog());
     expect(button("Add instance").disabled).toBe(true);
   });
+
+  it("reuses the default codex slot with upsert when previously removed and hidden", async () => {
+    setup();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: {
+        codex: {
+          driver: "codex",
+          enabled: false,
+          hidden: true,
+          config: { enabled: false, hidden: true },
+        },
+      },
+    });
+    await using _screen = await render(dialog());
+    await click("Configure manually");
+    await click("Next");
+    await click("Add instance");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "upsert",
+      instanceId: "codex",
+      instance: {
+        driver: "codex",
+        enabled: true,
+        displayName: "Codex",
+        config: { setupMode: "existing" },
+      },
+    });
+  });
 });

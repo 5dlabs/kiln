@@ -451,6 +451,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           data={lines}
           keyExtractor={lineKey}
           extraData={rowInputs}
+          recycleItems={false}
           renderItem={({ item: line }) => (
             <LinkRow
               line={line}

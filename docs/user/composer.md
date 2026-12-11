@@ -126,6 +126,24 @@ returns to the remembered selection.
 
 Leaving reasoning level or service tier unset uses the provider's own configuration.
 
+## Orchestrator mode
+
+Orchestrator mode pairs a larger orchestrator model (which plans work, makes
+design decisions, and reviews results) with a faster, cheaper executor model
+(which handles searches, edits, builds, and tests via delegated tasks).
+
+Configure your default **Orchestrator Model** and **Executor Model** in
+**Settings → Providers → Orchestrator Settings**. The executor model is shared
+across all orchestrator conversations on that environment.
+
+Turn Orchestrator mode on or off per conversation from the **Orchestrator**
+toggle in the model picker footer on web and desktop, or from the **Orchestrator**
+switch in the thread model sheet on mobile. While Orchestrator mode is active,
+picking another model changes that conversation's orchestrator model while
+keeping the shared executor. If the active provider does not expose T3 tools
+(for example, an external OpenCode server), the orchestrator completes the work
+directly on its own model.
+
 ## Quote an assistant response
 
 On web and desktop, select text within one assistant response and choose

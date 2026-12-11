@@ -1427,6 +1427,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               keyExtractor={keyExtractor}
               getItemType={getItemType}
               renderItem={renderItem}
+              // Rows hold local state; remount on reuse.
+              recycleItems={false}
               estimatedItemSize={90}
               initialScrollAtEnd={
                 !findActive && citationRequest === null && rememberedPosition?.atEnd !== false

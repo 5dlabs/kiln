@@ -582,19 +582,26 @@ function ManagedCodexSetup({
     );
   };
 
+  // Wait until we know whether Codex already has an active sign-in or can install before triggering OAuth.
+  if (!autoStart && autoStartHandled) {
+    setAutoStartHandled(false);
+  }
   if (
     autoStart &&
     !autoStartHandled &&
     !unavailable &&
     !busy &&
     installation !== null &&
-    provider?.setup?.canInstall
+    (authenticated || provider?.setup?.canInstall)
   ) {
     setAutoStartHandled(true);
   }
   const startAutomatically = useEffectEvent(() => {
+    const alreadySignedIn = authenticated;
     onAutoStartConsumed();
-    void setup();
+    if (!alreadySignedIn) {
+      void setup();
+    }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches the automatic setup server command after the auto-start flag commits
   useEffect(() => {

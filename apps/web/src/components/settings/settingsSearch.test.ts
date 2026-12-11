@@ -129,6 +129,8 @@ describe("searchSettings", () => {
       "network-access",
       "publish-agent-activity",
       "provider-health-check-interval",
+      "orchestrator-model",
+      "executor-model",
       "source-control-writer-model",
       "review-guide-model",
       "review-guide-instructions",

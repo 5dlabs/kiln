@@ -83,6 +83,7 @@ import { ComposerEditor, type ComposerEditorHandle } from "../../components/Comp
 import { fileRoutePathSegments } from "../files/filePath";
 import { ComposerActionButton, ComposerToolbarRow } from "../../components/ComposerToolbar";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { isOrchestratorModelSelection } from "@t3tools/shared/model";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -813,6 +814,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
+        orchestrator={isOrchestratorModelSelection(currentModelSelection)}
         onPress={openSettings}
       />
     </View>

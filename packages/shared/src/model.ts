@@ -102,6 +102,7 @@ function canonicalModelSelectionOptions(
   );
 }
 
+/** Ignores `orchestrator` on purpose so toggling Orchestrator mode never restarts provider sessions. */
 export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection): boolean {
   if (left.instanceId !== right.instanceId || left.model !== right.model) {
     return false;
@@ -113,6 +114,32 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
     leftOptions.every(
       ([id, value], index) => id === rightOptions[index]?.[0] && value === rightOptions[index]?.[1],
     )
+  );
+}
+
+export function isOrchestratorModelSelection(
+  selection: ModelSelection | null | undefined,
+): boolean {
+  return selection?.orchestrator === true;
+}
+
+export function withOrchestratorMode(selection: ModelSelection, enabled: boolean): ModelSelection {
+  if (enabled) {
+    return selection.orchestrator === true ? selection : { ...selection, orchestrator: true };
+  }
+  if (selection.orchestrator === undefined) return selection;
+  const { orchestrator: _orchestrator, ...rest } = selection;
+  return rest;
+}
+
+/** Whether a thread must record `next`: model, options, or Orchestrator mode differ. */
+export function modelSelectionRecordChanged(
+  current: ModelSelection,
+  next: ModelSelection,
+): boolean {
+  return (
+    !modelSelectionsEqual(current, next) ||
+    isOrchestratorModelSelection(current) !== isOrchestratorModelSelection(next)
   );
 }
 

@@ -29,12 +29,14 @@ interface ScopeChoice {
 
 export function SettingsScopeNotice({
   children,
+  action,
   target,
   targetId,
   eligibleEnvironmentIds,
   inline = false,
 }: {
   children: string;
+  action?: ReactNode;
   /** Renders inside a section instead of as its own page. */
   inline?: boolean;
   target: "environment" | "all" | "project" | "checkout";
@@ -162,9 +164,12 @@ export function SettingsScopeNotice({
   };
   const notice = (
     <div className="space-y-3">
-      <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
-        {children}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3 sm:px-4">
+        <p role="status" className="text-sm text-muted-foreground">
+          {children}
+        </p>
+        {action ? <div className="shrink-0">{action}</div> : null}
+      </div>
       <div className="space-y-4">
         {choiceGroups.map((group) =>
           group?.displayName ? (

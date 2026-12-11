@@ -6,10 +6,14 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   isManagedDriverAllowed,
+  isProviderInstanceHidden,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -33,12 +37,22 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { orchestratorModelLabel } from "./OrchestratorModelPickerRouteScreen";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const writableSettingsEnvironments = useEnvironmentsWithScope(
+    selectedTargets,
+    AuthSettingsWriteScope,
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "orchestrator settings update",
+    reportFailure: true,
+  });
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
@@ -52,23 +66,98 @@ export function SettingsProviderAccountsRouteScreen() {
         {selectedTargets.length === 0 ? (
           <Text className="text-foreground-muted">Select a connected environment.</Text>
         ) : (
-          selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">Limited permissions</Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {`This session can view ${environment.label}'s providers but can't change their settings.`}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
-              )}
-            </SettingsSection>
-          ))
+          selectedTargets.map((environment) => {
+            const canWriteSettings = writableSettingsEnvironments.has(environment.environmentId);
+            const orchestratorSelection =
+              environment.serverConfig.settings.orchestratorModelSelection;
+            const executorSelection = environment.serverConfig.settings.executorModelSelection;
+            const environmentProviders =
+              providersByEnvironment.get(environment.environmentId) ?? [];
+            const configWithProviders = {
+              ...environment.serverConfig,
+              providers: environmentProviders,
+            };
+            const orchestratorLabel =
+              orchestratorModelLabel(configWithProviders, orchestratorSelection) ?? "Not set";
+            const executorLabel =
+              orchestratorModelLabel(configWithProviders, executorSelection) ?? "Not set";
+            const hasEitherOrchestratorModel =
+              orchestratorSelection !== null || executorSelection !== null;
+
+            return (
+              <View key={environment.environmentId} className="gap-6">
+                <SettingsSection title={environment.label}>
+                  {!permittedEnvironments.has(environment.environmentId) ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">Limited permissions</Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {`This session can view ${environment.label}'s providers but can't change their settings.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    <EnvironmentProviders
+                      environment={environment}
+                      providers={managedProviders(environment, providersByEnvironment)}
+                    />
+                  )}
+                </SettingsSection>
+                <SettingsSection title="Orchestrator">
+                  {!canWriteSettings ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">Limited permissions</Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {`This session can view ${environment.label}'s settings but can't change them.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <SettingsActionRow
+                        label="Orchestrator model"
+                        detail={orchestratorLabel}
+                        onPress={() =>
+                          navigation.navigate("SettingsOrchestratorModel", {
+                            environmentId: environment.environmentId,
+                            role: "orchestrator",
+                          })
+                        }
+                      />
+                      <View className="h-px bg-border-subtle" />
+                      <SettingsActionRow
+                        label="Executor model"
+                        detail={executorLabel}
+                        onPress={() =>
+                          navigation.navigate("SettingsOrchestratorModel", {
+                            environmentId: environment.environmentId,
+                            role: "executor",
+                          })
+                        }
+                      />
+                      {hasEitherOrchestratorModel ? (
+                        <>
+                          <View className="h-px bg-border-subtle" />
+                          <SettingsActionRow
+                            label="Clear orchestrator models"
+                            tone="danger"
+                            onPress={() => {
+                              void updateSettings({
+                                environmentId: environment.environmentId,
+                                input: {
+                                  patch: {
+                                    orchestratorModelSelection: null,
+                                    executorModelSelection: null,
+                                  },
+                                },
+                              });
+                            }}
+                          />
+                        </>
+                      ) : null}
+                    </>
+                  )}
+                </SettingsSection>
+              </View>
+            );
+          })
         )}
       </ScreenScrollView>
     </SettingsScreen>
@@ -114,13 +203,16 @@ function EnvironmentProviders({
   );
 }
 
-/** Providers the environment's managed policy allows; the rest cannot run or sign in. */
+/** Providers the environment's managed policy allows and the user has not hidden. */
 function managedProviders(
   environment: SettingsTarget,
   providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>,
 ) {
-  return (providersByEnvironment.get(environment.environmentId) ?? []).filter((provider) =>
-    isManagedDriverAllowed(environment.serverConfig.managedPolicy, provider.driver),
+  const configuredInstances = environment.serverConfig.settings.providerInstances;
+  return (providersByEnvironment.get(environment.environmentId) ?? []).filter(
+    (provider) =>
+      isManagedDriverAllowed(environment.serverConfig.managedPolicy, provider.driver) &&
+      !isProviderInstanceHidden(configuredInstances[provider.instanceId]),
   );
 }
 

@@ -10,7 +10,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -22,6 +22,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 
@@ -33,12 +34,16 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
+  autoStart,
+  onAutoStartConsumed,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  readonly autoStart?: number | null | undefined;
+  readonly onAutoStartConsumed?: (() => void) | undefined;
 }) {
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
@@ -52,7 +57,10 @@ export function ProviderAuthenticationSection({
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [startedByClientFlowId, setStartedByClientFlowId] = useState<string | null>(null);
   const pendingRef = useRef(false);
+  const consumedAutoStartRef = useRef<number | null>(null);
+  const autoOpenedFlowIdRef = useRef<string | null>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
@@ -162,6 +170,93 @@ export function ProviderAuthenticationSection({
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
   }
+
+  async function startSignIn(explicitMethodId?: string) {
+    const selectedMethod =
+      explicitMethodId && auth?.methods?.some((method) => method.id === explicitMethodId)
+        ? explicitMethodId
+        : undefined;
+    await run(async () => {
+      const result = await start({
+        environmentId,
+        input: {
+          instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
+          ...(selectedMethod ? { methodId: selectedMethod } : {}),
+        },
+      });
+      if (result._tag === "Success" && result.value.flowId) {
+        setStartedByClientFlowId(result.value.flowId);
+      }
+      return result;
+    });
+  }
+
+  const shouldAbortAutoStart =
+    signedIn ||
+    active ||
+    needsExternalSetup ||
+    usesCredentials ||
+    (provider.enabled && provider.status === "error" && provider.auth.status !== "unauthenticated");
+  const shouldTriggerAutoStart =
+    provider.driver === "antigravity"
+      ? provider.auth.status === "unauthenticated" ||
+        (provider.auth.status === "unknown" && !usesCredentials)
+      : provider.auth.status === "unauthenticated";
+  const canAutoStart =
+    !readOnly &&
+    provider.enabled &&
+    provider.installed &&
+    provider.setup?.canAuthenticate !== false &&
+    !needsExternalSetup &&
+    !usesCredentials &&
+    auth !== null &&
+    query.error === null &&
+    !isDiscovering &&
+    !pending;
+
+  const runAutoStart = useEffectEvent((trigger: boolean) => {
+    onAutoStartConsumed?.();
+    if (trigger) {
+      void startSignIn();
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches startProviderAuth once after enabling an unauthenticated provider
+  useEffect(() => {
+    if (autoStart == null || consumedAutoStartRef.current === autoStart) return;
+    if (shouldAbortAutoStart) {
+      consumedAutoStartRef.current = autoStart;
+      queueMicrotask(() => runAutoStart(false));
+      return;
+    }
+    if (canAutoStart && shouldTriggerAutoStart) {
+      consumedAutoStartRef.current = autoStart;
+      queueMicrotask(() => runAutoStart(true));
+    }
+  }, [autoStart, shouldAbortAutoStart, canAutoStart, shouldTriggerAutoStart]);
+
+  const canAutoOpenFlow =
+    Boolean(url) &&
+    Boolean(auth?.flowId) &&
+    auth?.phase === "waiting" &&
+    startedByClientFlowId === auth?.flowId &&
+    !readOnly &&
+    (interaction?.type === "browser" ? !interaction.requiresConsent : !interaction);
+
+  const runAutoOpen = useEffectEvent((flowId: string) => {
+    if (autoOpenedFlowIdRef.current === flowId) return;
+    autoOpenedFlowIdRef.current = flowId;
+    void openBrowser();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the OAuth browser page once when this client started the waiting flow
+  useEffect(() => {
+    if (canAutoOpenFlow && auth?.flowId) {
+      const flowId = auth.flowId;
+      queueMicrotask(() => runAutoOpen(flowId));
+    }
+  }, [canAutoOpenFlow, auth?.flowId]);
 
   return (
     <SettingsRow
@@ -281,19 +376,7 @@ export function ProviderAuthenticationSection({
                 size="sm"
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
-                }
+                onClick={() => void startSignIn(methodId)}
               >
                 {signedIn
                   ? "Change account"
@@ -448,11 +531,13 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                If the final localhost page does not load, paste its full URL here.
+                {provider.driver === "claudeAgent"
+                  ? "Paste the code from claude.ai here."
+                  : "If the final localhost page does not load, paste its full URL here."}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}

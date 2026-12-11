@@ -50,11 +50,17 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import { orchestratorUnavailableReason } from "@t3tools/client-runtime/orchestrator-mode";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
-import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
+import {
+  createModelSelection,
+  isOrchestratorModelSelection,
+  normalizeModelSlug,
+  withOrchestratorMode,
+} from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
   memo,
@@ -490,6 +496,7 @@ export interface ChatComposerProps {
     model: string,
     options?: { focusComposer?: boolean },
   ) => void;
+  onOrchestratorModeChange: (enabled: boolean) => void;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
@@ -583,6 +590,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPreviousActivePendingUserInputQuestion,
     onChangeActivePendingUserInputCustomAnswer,
     onProviderModelSelect,
+    onOrchestratorModeChange,
     onOpenProviderSetup,
     getModelDisabledReason,
     handleRuntimeModeChange,
@@ -955,10 +963,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const selectedPromptEffort = composerProviderState.promptEffort;
   const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
-  const selectedModelSelection: ModelSelection = createModelSelection(
-    selectedInstanceId,
-    selectedModel,
-    selectedModelOptionsForDispatch,
+  const orchestratorMode =
+    multipleModelSelections === null &&
+    (composerDraft?.orchestratorMode ?? isOrchestratorModelSelection(activeThreadModelSelection));
+  const selectedModelSelection: ModelSelection = withOrchestratorMode(
+    createModelSelection(selectedInstanceId, selectedModel, selectedModelOptionsForDispatch),
+    orchestratorMode,
   );
   const createDraftThreadForVoice = useOrchestrationCommand(threadEnvironment.create, {
     reportFailure: false,
@@ -1016,6 +1026,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ),
     );
   }
+  const executorModelSelection = settings.executorModelSelection;
+  const executorLabel = executorModelSelection
+    ? (modelOptionsByInstance
+        .get(executorModelSelection.instanceId)
+        ?.find((option) => option.slug === executorModelSelection.model)?.name ??
+      executorModelSelection.model)
+    : null;
+  const orchestratorControlProps =
+    multipleModelSelections === null
+      ? {
+          enabled: orchestratorMode,
+          unavailableReason: orchestratorUnavailableReason(settings),
+          executorLabel,
+          onChange: onOrchestratorModeChange,
+        }
+      : undefined;
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
@@ -2513,6 +2539,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onModelPickerOpenChange={setIsComposerModelPickerOpen}
       modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
       getModelDisabledReason={getModelDisabledReason}
+      {...(orchestratorControlProps ? { orchestrator: orchestratorControlProps } : {})}
     />
   );
   // An open question owns the space above the composer. Only a machine problem,

@@ -128,6 +128,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         keyExtractor={(row) => row.key}
         getItemType={(row) => row.kind}
         extraData={props.highlightedItemValue}
+        recycleItems={false}
         renderItem={({ item: row }) =>
           row.kind === "label" ? (
             <div className={row.first ? undefined : "pt-1.5"}>

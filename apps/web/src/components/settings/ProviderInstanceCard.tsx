@@ -41,6 +41,7 @@ import {
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { readLocalApi } from "../../localApi";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -1096,9 +1097,30 @@ export function ProviderInstanceCard({
   ) : null;
 
   if (mode === "list") {
+    const openListContextMenu = (position?: { readonly x: number; readonly y: number }) => {
+      if (readOnly || !onDelete) return;
+      const api = readLocalApi();
+      if (!api) return;
+      void api.contextMenu
+        .show([{ id: "remove", label: "Remove", destructive: true }], position)
+        .then((action) => {
+          if (action === "remove") {
+            onDelete();
+          }
+        });
+    };
+
     return (
       <div
         data-slot="settings-row"
+        onContextMenu={
+          !readOnly && onDelete
+            ? (event) => {
+                event.preventDefault();
+                openListContextMenu({ x: event.clientX, y: event.clientY });
+              }
+            : undefined
+        }
         className={cn(
           "group flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
           selected ? "bg-foreground/[0.06]" : "hover:bg-muted/25",
@@ -1114,6 +1136,17 @@ export function ProviderInstanceCard({
             type="button"
             className="pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={onSelect}
+            onKeyDown={
+              !readOnly && onDelete
+                ? (event) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      event.preventDefault();
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      openListContextMenu({ x: rect.left + 24, y: rect.top + rect.height / 2 });
+                    }
+                  }
+                : undefined
+            }
             aria-label={`Select ${displayName}`}
             aria-pressed={selected}
           />

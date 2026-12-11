@@ -1,4 +1,5 @@
 import {
+  DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL,
   formatVirtualMachinePhaseLabel,
   normalizeVirtualMachineName,
   parseVirtualMachineControllerUrl,
@@ -15,6 +16,7 @@ import {
 import { parseRemotePairingFields } from "./ConnectionsSettings.logic";
 
 export {
+  DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL,
   formatVirtualMachinePhaseLabel,
   normalizeVirtualMachineName,
   parseVirtualMachineControllerUrl,

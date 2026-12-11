@@ -400,6 +400,12 @@ export function makeManagedProviders(
       reviewGuideModelSelection: allowedSelection(settings, settings.reviewGuideModelSelection)
         ? settings.reviewGuideModelSelection
         : null,
+      orchestratorModelSelection: allowedSelection(settings, settings.orchestratorModelSelection)
+        ? settings.orchestratorModelSelection
+        : null,
+      executorModelSelection: allowedSelection(settings, settings.executorModelSelection)
+        ? settings.executorModelSelection
+        : null,
     };
     cache.set(settings, result);
     return result;

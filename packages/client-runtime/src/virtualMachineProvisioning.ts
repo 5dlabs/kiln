@@ -11,6 +11,8 @@ export interface VirtualMachinePreset {
   readonly memoryGiB: number;
 }
 
+export const DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL = "https://omarchy-spaces-api.tailf51ee.ts.net";
+
 export const VIRTUAL_MACHINE_PRESETS: ReadonlyArray<VirtualMachinePreset> = [
   { id: "small", label: "Small", specSummary: "2 vCPU · 4 GiB", cores: 2, memoryGiB: 4 },
   { id: "standard", label: "Standard", specSummary: "4 vCPU · 8 GiB", cores: 4, memoryGiB: 8 },

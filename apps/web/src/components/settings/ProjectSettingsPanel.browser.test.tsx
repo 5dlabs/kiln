@@ -52,6 +52,12 @@ const state = vi.hoisted(() => ({
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
+  openCommandPalette: vi.fn(),
+}));
+
+vi.mock(import("../../commandPaletteBus"), async (original) => ({
+  ...(await original()),
+  openCommandPalette: state.openCommandPalette,
 }));
 
 // Session grants come from the server; each test drives them through these atoms.
@@ -669,6 +675,49 @@ it("returns to the project overview after removal, clearing the selection but ke
   await vi.waitFor(() => {
     expect(screen.router.state.location.pathname).toBe("/settings/projects");
     expect(screen.router.state.location.search).toEqual({ machine: remoteId });
+  });
+});
+
+it("opens the add-project flow from Settings -> Projects overview and detail", async () => {
+  setup();
+  {
+    await using _screen = await mountSettings({});
+    await userEvent.click(page.getByRole("button", { name: "Add project" }));
+    expect(state.openCommandPalette).toHaveBeenCalledWith({ open: "add-project" });
+  }
+
+  state.openCommandPalette.mockClear();
+  {
+    await using _screen = await mountPanel();
+    await userEvent.click(page.getByRole("button", { name: "Add project" }));
+    expect(state.openCommandPalette).toHaveBeenCalledWith({ open: "add-project" });
+  }
+});
+
+it("ignores duplicate Remove project clicks while deletion is in flight", async () => {
+  setup();
+  state.projects = [state.projects[1]!];
+  const pendingDelete = deferred<AsyncResult.Success<void>>();
+  state.delete.mockReturnValueOnce(pendingDelete.promise);
+  await using screen = await mountPanel({ machine: remoteId, checkout: "remote:/work/remote" });
+  const removeProject = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent === "Remove project",
+  )!;
+
+  await userEvent.click(removeProject);
+  await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
+  expect(removeProject.disabled).toBe(true);
+  await act(async () => {
+    removeProject.click();
+  });
+  expect(state.delete).toHaveBeenCalledOnce();
+
+  await act(async () => {
+    pendingDelete.resolve(AsyncResult.success(undefined));
+    await pendingDelete.promise;
+  });
+  await vi.waitFor(() => {
+    expect(screen.router.state.location.pathname).toBe("/settings/projects");
   });
 });
 

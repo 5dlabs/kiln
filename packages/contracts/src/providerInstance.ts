@@ -78,9 +78,21 @@ export const ProviderInstanceConfig = Schema.Struct({
   accentColor: Schema.optional(TrimmedNonEmptyString),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
+  hidden: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
+
+/** Hidden built-in slots remain suppressed from provider lists until explicitly re-added. */
+export function isProviderInstanceHidden(instance: ProviderInstanceConfig | undefined): boolean {
+  if (!instance) return false;
+  if (instance.hidden === true) return true;
+  return (
+    instance.config !== null &&
+    typeof instance.config === "object" &&
+    (instance.config as Record<string, unknown>).hidden === true
+  );
+}
 
 export const ProviderInstanceMutation = Schema.Union([
   Schema.Struct({

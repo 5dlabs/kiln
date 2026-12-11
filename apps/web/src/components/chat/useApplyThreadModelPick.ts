@@ -4,6 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { isOrchestratorModelSelection, withOrchestratorMode } from "@t3tools/shared/model";
 import { useContext } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
@@ -28,9 +29,14 @@ export function useApplyThreadModelPick() {
     // Another instance replaces the live session, which may hold an open question; that pick
     // still waits for a sent message.
     if (pick.instanceId !== thread.modelSelection.instanceId) return;
+    const orchestratorMode =
+      draft.orchestratorMode ?? isOrchestratorModelSelection(thread.modelSelection);
     const result = await setModelSelection({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, modelSelection: pick },
+      input: {
+        threadId: target.threadId,
+        modelSelection: withOrchestratorMode(pick, orchestratorMode),
+      },
     });
     if (result._tag === "Success") {
       useComposerDraftStore.getState().releaseModelSelection(target, pick);

@@ -11,6 +11,7 @@ import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { AppBar } from "../../components/ui/AppBar";
 import { ThreadId } from "@t3tools/contracts";
+import { withOrchestratorMode } from "@t3tools/shared/model";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -955,7 +956,7 @@ export function NewTaskDraftScreen(props: {
     environmentId: selectedProject.environmentId,
     projectId: selectedProject.id,
     threadId: ThreadId.make(creationMetadata.threadId),
-    modelSelection: flow.selectedModel,
+    modelSelection: withOrchestratorMode(flow.selectedModel, flow.orchestratorMode),
     runtimeMode: flow.runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
     branch: flow.selectedBranchName,

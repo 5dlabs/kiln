@@ -10,6 +10,8 @@ const ModelSelectionWire = Schema.Struct({
   instanceId: ProviderInstanceId,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),
+  // True when this selection runs in Orchestrator mode; equality helpers ignore it on purpose.
+  orchestrator: Schema.optionalKey(Schema.Literal(true)),
 });
 
 const ModelSelectionSource = Schema.Struct({
@@ -17,6 +19,7 @@ const ModelSelectionSource = Schema.Struct({
   instanceId: Schema.optional(Schema.Unknown),
   model: Schema.Unknown,
   options: Schema.optional(Schema.Unknown),
+  orchestrator: Schema.optional(Schema.Unknown),
 });
 
 export const ModelSelection = ModelSelectionSource.pipe(
@@ -35,6 +38,7 @@ export const ModelSelection = ModelSelectionSource.pipe(
           model: raw.model,
         };
         if (raw.options !== undefined) base.options = raw.options;
+        if (raw.orchestrator === true) base.orchestrator = true;
         return Effect.succeed(base as typeof ModelSelectionWire.Encoded);
       },
       encode: (value) => {
@@ -43,6 +47,7 @@ export const ModelSelection = ModelSelectionSource.pipe(
           model: value.model,
         };
         if (value.options !== undefined) base.options = value.options;
+        if (value.orchestrator === true) base.orchestrator = true;
         return Effect.succeed(base as typeof ModelSelectionSource.Encoded);
       },
     }),

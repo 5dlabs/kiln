@@ -70,3 +70,33 @@ it.effect(
       assert.deepStrictEqual(encoded.options, decoded.options);
     }),
 );
+
+it.effect("round-trips orchestrator: true and drops non-true orchestrator values", () =>
+  Effect.gen(function* () {
+    const withFlag = yield* decodeModelSelection({
+      instanceId: "claudeAgent",
+      model: "claude-opus-4-6",
+      orchestrator: true,
+    });
+    assert.strictEqual(withFlag.orchestrator, true);
+    const encoded = yield* encodeModelSelection(withFlag);
+    assert.strictEqual(encoded.orchestrator, true);
+
+    for (const invalid of [false, "yes", 1, null]) {
+      const stripped = yield* decodeModelSelection({
+        instanceId: "claudeAgent",
+        model: "claude-opus-4-6",
+        orchestrator: invalid,
+      });
+      assert.strictEqual("orchestrator" in stripped, false);
+    }
+
+    const legacy = yield* decodeModelSelection({
+      provider: "codex",
+      model: "gpt-5-codex",
+      orchestrator: true,
+    });
+    assert.strictEqual(legacy.instanceId, ProviderInstanceId.make("codex"));
+    assert.strictEqual(legacy.orchestrator, true);
+  }),
+);

@@ -108,6 +108,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   open?: boolean;
   popupAlign?: "start" | "end";
   triggerClassName?: string;
+  triggerPrefix?: string;
   triggerLabel?: string;
   triggerAriaLabel?: string;
   onOpenChange?: (open: boolean) => void;
@@ -259,15 +260,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const allModelNames = selectedEntries
     ? selectedEntries.map((selection) => selection.fullLabel).join(", ") || "Choose models"
     : undefined;
-  const triggerTooltipContent = [
-    props.triggerLabel ?? allModelNames ?? triggerLabel,
-    props.triggerDetail,
-    shortcutLabel,
-  ]
+  const baseTriggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
+  const triggerText = props.triggerPrefix
+    ? `${props.triggerPrefix} ${baseTriggerText}`
+    : baseTriggerText;
+  const fullTriggerLabel = props.triggerPrefix
+    ? `${props.triggerPrefix} ${props.triggerLabel ?? allModelNames ?? triggerLabel}`
+    : (props.triggerLabel ?? allModelNames ?? triggerLabel);
+  const triggerTooltipContent = [fullTriggerLabel, props.triggerDetail, shortcutLabel]
     .filter(Boolean)
     .join(" · ");
-
-  const triggerText = props.triggerLabel ?? multipleLabel ?? triggerTitle;
   const triggerTextProps = {
     className: cn(
       "min-w-0 flex-1 overflow-hidden truncate",
@@ -338,10 +340,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         render={
           <ComposerControl
             ref={triggerRef}
-            aria-label={[
-              props.triggerAriaLabel ?? props.triggerLabel ?? allModelNames ?? triggerLabel,
-              props.triggerDetail,
-            ]
+            aria-label={[props.triggerAriaLabel ?? fullTriggerLabel, props.triggerDetail]
               .filter(Boolean)
               .join(", ")}
             size={size}

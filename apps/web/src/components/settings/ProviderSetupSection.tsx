@@ -11,7 +11,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Trash2Icon } from "lucide-react";
 
 import { ensureLocalApi } from "../../localApi";
@@ -33,6 +33,8 @@ interface ProviderSetupSectionProps {
   readonly enabled: boolean;
   readonly readOnly: boolean;
   readonly onEnable: () => void;
+  readonly autoStart?: number | null | undefined;
+  readonly onAutoStartConsumed?: (() => void) | undefined;
 }
 
 export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMethod {
@@ -85,6 +87,8 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
           binaryPath={props.binaryPath}
           authMethod={props.authMethod ?? "oauth-personal"}
           enabled={props.enabled}
+          autoStart={props.autoStart}
+          onAutoStartConsumed={props.onAutoStartConsumed}
         />
       )}
     </section>
@@ -98,9 +102,17 @@ function ProviderSetupActions({
   provider,
   enabled,
   binaryPath,
+  autoStart,
+  onAutoStartConsumed,
 }: Pick<
   ProviderSetupSectionProps,
-  "environmentId" | "environmentLabel" | "instanceId" | "enabled" | "binaryPath"
+  | "environmentId"
+  | "environmentLabel"
+  | "instanceId"
+  | "enabled"
+  | "binaryPath"
+  | "autoStart"
+  | "onAutoStartConsumed"
 > & {
   readonly provider: ServerProvider;
   readonly authMethod: AntigravityAuthMethod;
@@ -119,6 +131,7 @@ function ProviderSetupActions({
   );
   const [pendingLabel, setPendingLabel] = useState<string | null>(null);
   const pendingRef = useRef(false);
+  const installAutoStartTokenRef = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const authActive =
     auth?.phase === "starting" || auth?.phase === "waiting" || auth?.phase === "verifying";
@@ -175,6 +188,67 @@ function ProviderSetupActions({
     }
     return true;
   }
+
+  const needsAutoInstall =
+    !installed &&
+    !usesCustomBinary &&
+    enabled &&
+    !authActive &&
+    provider.setup?.canInstall === true &&
+    installation !== null &&
+    installation.phase !== "failed" &&
+    installation.phase !== "cancelled";
+
+  const triggerAutoInstall = useEffectEvent(() => {
+    if (provider.setup?.canInstall && installation !== null && !installActive) {
+      if (installation.phase === "failed" || installation.phase === "cancelled") {
+        onAutoStartConsumed?.();
+        return;
+      }
+      void runCommand("Starting installation", () => startInstall(target)).then((started) => {
+        if (!started) onAutoStartConsumed?.();
+      });
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts managed Antigravity runtime install before OAuth when toggled on un-installed
+  useEffect(() => {
+    if (autoStart == null || installAutoStartTokenRef.current === autoStart) return;
+    if (!enabled || usesCustomBinary || installed || installQuery.error !== null) return;
+    if (installation === null) return;
+    if (
+      !provider.setup?.canInstall ||
+      installation.phase === "failed" ||
+      installation.phase === "cancelled"
+    ) {
+      installAutoStartTokenRef.current = autoStart;
+      queueMicrotask(() => onAutoStartConsumed?.());
+      return;
+    }
+    if (!installActive && !authActive && pendingLabel === null) {
+      installAutoStartTokenRef.current = autoStart;
+      queueMicrotask(() => triggerAutoInstall());
+    }
+  }, [
+    autoStart,
+    enabled,
+    usesCustomBinary,
+    installed,
+    installQuery.error,
+    installation,
+    provider.setup?.canInstall,
+    installActive,
+    authActive,
+    pendingLabel,
+    onAutoStartConsumed,
+  ]);
+
+  const waitingForAutoInstall =
+    autoStart != null &&
+    !installed &&
+    !usesCustomBinary &&
+    enabled &&
+    (installation === null || installActive || needsAutoInstall);
 
   async function removeRuntime() {
     const confirmed = await ensureLocalApi().dialogs.confirm(
@@ -307,6 +381,8 @@ function ProviderSetupActions({
         instanceId={instanceId}
         provider={provider}
         readOnly={false}
+        autoStart={waitingForAutoInstall ? null : autoStart}
+        onAutoStartConsumed={onAutoStartConsumed}
       />
 
       {error || queryError ? (

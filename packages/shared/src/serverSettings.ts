@@ -649,6 +649,12 @@ export function applyServerSettingsPatch(
     ...(patch.reviewGuideModelSelection !== undefined
       ? { reviewGuideModelSelection: patch.reviewGuideModelSelection }
       : {}),
+    ...(patch.orchestratorModelSelection !== undefined
+      ? { orchestratorModelSelection: patch.orchestratorModelSelection }
+      : {}),
+    ...(patch.executorModelSelection !== undefined
+      ? { executorModelSelection: patch.executorModelSelection }
+      : {}),
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
   };

@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import { LayersIcon } from "lucide-react";
+import { LayersIcon, PlusIcon } from "lucide-react";
 
+import { openCommandPalette } from "../../commandPaletteBus";
 import { Button } from "../ui/button";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -10,21 +11,30 @@ import { ALL_ENVIRONMENTS_VALUE, selectEnvironmentAxis } from "./settingsScopeAx
 
 export function ProjectsSettings() {
   const { search: value, scope, selectScope } = useSettingsScope();
+  const addProjectButton = (
+    <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
+      <PlusIcon />
+      Add project
+    </Button>
+  );
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
         <div className="flex flex-col items-start gap-3">
           <p className="text-sm text-muted-foreground">{scope.message}</p>
-          {value.machine || value.checkout ? (
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={() => selectScope(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
-            >
-              <LayersIcon />
-              Show all environments
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {value.machine || value.checkout ? (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => selectScope(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
+              >
+                <LayersIcon />
+                Show all environments
+              </Button>
+            ) : null}
+            {addProjectButton}
+          </div>
         </div>
       </SettingsPageContainer>
     ) : null;
@@ -46,7 +56,7 @@ export function ProjectsSettings() {
       ) : unavailable ? (
         unavailable
       ) : (
-        <SettingsScopeNotice target="project">
+        <SettingsScopeNotice target="project" action={addProjectButton}>
           Choose a project to manage its name, icon, checkouts and actions.
         </SettingsScopeNotice>
       )}

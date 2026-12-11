@@ -58,6 +58,30 @@ describe("fallbackTextGenerationModelSelection", () => {
       applyServerSettingsPatch(settings, { fallbackModelSelection: null }).fallbackModelSelection,
     ).toBeNull();
   });
+
+  it("replaces and clears orchestrator and executor model selections", () => {
+    const orchestratorModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const executorModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5-codex",
+    };
+    const patched = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      orchestratorModelSelection,
+      executorModelSelection,
+    });
+    expect(patched.orchestratorModelSelection).toEqual(orchestratorModelSelection);
+    expect(patched.executorModelSelection).toEqual(executorModelSelection);
+    const cleared = applyServerSettingsPatch(patched, {
+      orchestratorModelSelection: null,
+      executorModelSelection: null,
+    });
+    expect(cleared.orchestratorModelSelection).toBeNull();
+    expect(cleared.executorModelSelection).toBeNull();
+  });
   it("falls back to a configured non-default instance", () => {
     const configured = ProviderInstanceId.make("codex_work");
     const providerInstances = {

@@ -1232,6 +1232,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       readonly instanceId: ProviderInstanceId;
       readonly model: string;
       readonly options?: ReadonlyArray<{ readonly id: string; readonly value: unknown }>;
+      readonly orchestrator?: true;
     } = { instanceId: codexInstanceId, model: "gpt-5.4" },
   ): OrchestrationV2ThreadProjection =>
     ({
@@ -3478,6 +3479,38 @@ describe("OrchestratorMcpService provider resolution", () => {
               ],
             },
           },
+          {
+            name: "orchestrator parent delegates to configured executor when target omits model",
+            parent: { ...inherited, orchestrator: true as const },
+            settings: {
+              executorModelSelection: { instanceId: codexInstanceId, model: "other-model" },
+            },
+            target: {},
+            expected: { instanceId: codexInstanceId, model: "other-model" },
+          },
+          {
+            name: "orchestrator parent respects explicit target model without passing orchestrator marker",
+            parent: { ...inherited, orchestrator: true as const },
+            settings: {
+              executorModelSelection: { instanceId: codexInstanceId, model: "other-model" },
+            },
+            target: { model: inherited.model },
+            expected: inherited,
+          },
+          {
+            name: "orchestrator parent without executor setting inherits parent model without marker",
+            parent: { ...inherited, orchestrator: true as const },
+            target: {},
+            expected: inherited,
+          },
+          {
+            name: "non-orchestrator parent ignores executor setting",
+            settings: {
+              executorModelSelection: { instanceId: codexInstanceId, model: "other-model" },
+            },
+            target: {},
+            expected: inherited,
+          },
         ] as const;
         for (const testCase of cases) {
           const commands: Array<unknown> = [];
@@ -3515,7 +3548,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                   } as never;
                 }),
             }),
-            ServerSettings.layerTest(),
+            ServerSettings.layerTest("settings" in testCase ? testCase.settings : {}),
             providerRegistryLayer([
               {
                 ...providerSnapshot({

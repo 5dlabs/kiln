@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ProviderInstanceEnvironmentVariableName,
   type ProviderAuthState,
+  type ProviderInstallState,
   type ServerProvider,
   type UnifiedSettings,
 } from "@t3tools/contracts";
@@ -21,7 +22,9 @@ import { act, render } from "../../../test/render";
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   providerAuthQuery: null as unknown,
+  providerInstallQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
+  providerInstall: null as ProviderInstallState | null,
   settings: null as unknown as UnifiedSettings,
   canManageProviders: true,
   canWriteSettings: true,
@@ -33,11 +36,14 @@ const state = vi.hoisted(() => ({
   updateProvider: vi.fn(),
   uninstall: vi.fn(),
   acceptUrlAuth: vi.fn(),
+  startAuth: vi.fn(),
   updateSettings: vi.fn(),
   updateModelPreferences: vi.fn(),
   toggleFavorite: vi.fn(),
   mutateProviderInstance: vi.fn(),
   confirm: vi.fn<() => Promise<boolean>>(),
+  showContextMenu: vi.fn<() => Promise<string | null>>(),
+  openExternal: vi.fn<() => Promise<void>>(),
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -47,12 +53,15 @@ vi.mock(import("../../state/server"), async (original) => {
   state.providers = providers;
   const config = Atom.make(null);
   const providerAuth = Atom.make(null);
+  const providerInstall = Atom.make(null);
   state.providerAuthQuery = providerAuth;
+  state.providerInstallQuery = providerInstall;
   const commandLabels = {
     refreshProviders: "refresh",
     updateProvider: "update",
     uninstallAcpRegistryManagedBinary: "uninstall",
     acceptAcpRegistryUrlAuth: "accept-url-auth",
+    startProviderAuth: "start-auth",
   } as const;
   const labelled = Object.fromEntries(
     Object.entries(commandLabels).map(([key, label]) => [
@@ -68,6 +77,7 @@ vi.mock(import("../../state/server"), async (original) => {
       ...labelled,
       configValueAtom: (() => config) as never,
       providerAuthState: (() => providerAuth) as never,
+      providerInstallState: (() => providerInstall) as never,
       providersValueAtom: (() => providers) as never,
     } as never,
   };
@@ -80,25 +90,44 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       update: state.updateProvider,
       uninstall: state.uninstall,
       "accept-url-auth": state.acceptUrlAuth,
+      "start-auth": state.startAuth,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
 vi.mock(import("~/localApi"), async (original) => {
-  const api = { dialogs: { confirm: state.confirm } };
+  const api = {
+    dialogs: { confirm: state.confirm },
+    contextMenu: { show: state.showContextMenu },
+    shell: { openExternal: state.openExternal },
+  };
   return {
     ...(await original()),
     readLocalApi: (() => api) as never,
     ensureLocalApi: (() => api) as never,
   };
 });
-vi.mock(import("../../state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: ((query: unknown) => ({
-    data: query === state.providerAuthQuery ? state.providerAuth : null,
-    error: null,
-    isPending: false,
-    refresh: vi.fn(),
-  })) as never,
-}));
+const queryListeners = vi.hoisted(() => new Set<() => void>());
+vi.mock(import("../../state/query"), async (original) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (listener: () => void) => {
+    queryListeners.add(listener);
+    return () => queryListeners.delete(listener);
+  };
+  return {
+    ...(await original()),
+    useEnvironmentQuery: ((query: unknown) => ({
+      data: useSyncExternalStore(subscribe, () =>
+        query === state.providerAuthQuery
+          ? state.providerAuth
+          : query === state.providerInstallQuery
+            ? state.providerInstall
+            : null,
+      ),
+      error: null,
+      isPending: false,
+      refresh: vi.fn(),
+    })) as never,
+  };
+});
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: ((environmentId: string) => {
@@ -205,6 +234,18 @@ function provider(): ServerProvider {
 const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
   act(async () => appAtomRegistry.set(state.providers, providers));
 
+const setProviderAuth = (auth: ProviderAuthState | null) =>
+  act(async () => {
+    state.providerAuth = auth;
+    for (const listener of queryListeners) listener();
+  });
+
+const setProviderInstall = (installation: ProviderInstallState | null) =>
+  act(async () => {
+    state.providerInstall = installation;
+    for (const listener of queryListeners) listener();
+  });
+
 function panel(options?: {
   readonly readOnly?: boolean;
   readonly targetInstanceId?: ProviderInstanceId;
@@ -234,6 +275,7 @@ async function setup() {
   state.canWriteSettings = true;
   state.searchTargetId = null;
   state.providerAuth = null;
+  state.providerInstall = null;
   state.readEnvironmentIds = [];
   state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
@@ -242,10 +284,23 @@ async function setup() {
   state.toggleFavorite.mockReset();
   state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.confirm.mockReset().mockResolvedValue(false);
+  state.showContextMenu.mockReset().mockResolvedValue(null);
+  state.openExternal.mockReset().mockResolvedValue(undefined);
   state.refresh.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+  state.startAuth.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: {
+      instanceId: codexId,
+      phase: "starting",
+      flowId: "flow-1",
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    },
+  });
   await setProviders([]);
 }
 
@@ -504,6 +559,401 @@ describe("EnvironmentProviderSettings instance removal", () => {
         instanceId: customId,
       }),
     );
+  });
+
+  it("removes a default-on provider via right-click without removing the dirty Reset button", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: codex,
+          enabled: true,
+          config: { binaryPath: "/opt/codex/bin/codex" },
+        },
+      },
+    };
+    await setProviders([provider()]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+
+    await expect
+      .element(page.getByRole("button", { name: "Reset Codex provider settings to default" }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: `Delete instance ${codexId}` }))
+      .toBeVisible();
+
+    state.showContextMenu.mockResolvedValueOnce("remove");
+    state.confirm.mockResolvedValueOnce(true);
+    const rowButton = page.getByRole("button", { name: "Select Codex" }).element();
+    await act(async () => {
+      rowButton.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 20,
+          clientY: 20,
+        }),
+      );
+    });
+
+    expect(state.showContextMenu).toHaveBeenCalledWith(
+      [{ id: "remove", label: "Remove", destructive: true }],
+      { x: 20, y: 20 },
+    );
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith(
+        {
+          operation: "upsert",
+          instanceId: codexId,
+          instance: {
+            driver: codex,
+            enabled: false,
+            hidden: true,
+            config: { enabled: false, hidden: true },
+          },
+        },
+        { textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection },
+      ),
+    );
+
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: codex,
+          enabled: false,
+          hidden: true,
+          config: { enabled: false, hidden: true },
+        },
+      },
+    };
+    await screen.rerender(panel());
+    expect(document.querySelector('[aria-label="Select Codex"]')).toBeNull();
+  });
+
+  it("removes a default-off provider via right-click context menu using remove", async () => {
+    await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [antigravityId]: {
+          driver: antigravity,
+          enabled: true,
+        },
+      },
+    };
+    await setProviders([
+      provider(),
+      { ...provider(), instanceId: antigravityId, driver: antigravity },
+    ]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    state.showContextMenu.mockResolvedValueOnce("remove");
+    state.confirm.mockResolvedValueOnce(true);
+    const rowButton = page.getByRole("button", { name: "Select Antigravity" }).element();
+    await act(async () => {
+      rowButton.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 12,
+          clientY: 16,
+        }),
+      );
+    });
+
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: antigravityId,
+      }),
+    );
+  });
+});
+
+describe("EnvironmentProviderSettings toggle-on auto OAuth", () => {
+  it("selects Claude and starts OAuth when toggling ON an unauthenticated instance", async () => {
+    await setup();
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const claude = ProviderDriverKind.make("claudeAgent");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [claudeId]: { driver: claude, enabled: false },
+      },
+    };
+    state.providerAuth = {
+      instanceId: claudeId,
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    };
+    const disabledClaude: ServerProvider = {
+      ...provider(),
+      instanceId: claudeId,
+      driver: claude,
+      enabled: false,
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      setup: { canAuthenticate: false, canInstall: false },
+    };
+    await setProviders([provider(), disabledClaude]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    await userEvent.click(page.getByRole("switch", { name: "Enable Claude" }).first());
+    expect(state.mutateProviderInstance).toHaveBeenCalledWith(
+      {
+        operation: "upsert",
+        instanceId: claudeId,
+        instance: { driver: claude, enabled: true },
+      },
+      {},
+    );
+    await expect
+      .element(page.getByRole("button", { name: "Select Claude" }))
+      .toHaveAttribute("aria-pressed", "true");
+
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [claudeId]: { driver: claude, enabled: true },
+      },
+    };
+    await setProviders([
+      provider(),
+      {
+        ...disabledClaude,
+        enabled: true,
+        installed: true,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        setup: { canAuthenticate: true, canInstall: false },
+      },
+    ]);
+
+    await vi.waitFor(() =>
+      expect(state.startAuth).toHaveBeenCalledWith({
+        environmentId,
+        input: { instanceId: claudeId, callbackMode: "client" },
+      }),
+    );
+  });
+
+  it("launches Codex OAuth and opens browser when toggled ON flow reaches waiting", async () => {
+    await setup();
+    const codex = ProviderDriverKind.make("codex");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: codex, enabled: false },
+      },
+    };
+    state.providerAuth = {
+      instanceId: codexId,
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    };
+    state.startAuth.mockResolvedValueOnce({
+      _tag: "Success",
+      value: {
+        instanceId: codexId,
+        phase: "starting",
+        flowId: "flow-codex-1",
+        authorizationUrl: null,
+        expiresAt: null,
+        message: null,
+      },
+    });
+    const disabledCodex: ServerProvider = {
+      ...provider(),
+      enabled: false,
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      setup: { canAuthenticate: true, canInstall: false },
+    };
+    await setProviders([disabledCodex]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    await userEvent.click(page.getByRole("switch", { name: "Enable Codex" }).first());
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: codex, enabled: true },
+      },
+    };
+    await setProviders([
+      {
+        ...disabledCodex,
+        enabled: true,
+        installed: true,
+        status: "error",
+        auth: { status: "unauthenticated" },
+      },
+    ]);
+
+    await vi.waitFor(() =>
+      expect(state.startAuth).toHaveBeenCalledWith({
+        environmentId,
+        input: { instanceId: codexId, callbackMode: "client" },
+      }),
+    );
+
+    const authUrl = "https://auth.openai.com/oauth/authorize?state=test";
+    await setProviderAuth({
+      instanceId: codexId,
+      phase: "waiting",
+      flowId: "flow-codex-1",
+      authorizationUrl: authUrl,
+      expiresAt: null,
+      message: null,
+      interaction: {
+        type: "browser",
+        id: "browser",
+        url: authUrl,
+        requiresConsent: false,
+        acceptsCallback: false,
+      },
+    });
+
+    await vi.waitFor(() => expect(state.openExternal).toHaveBeenCalledWith(authUrl));
+  });
+
+  it("launches Antigravity Google OAuth when toggled ON with unknown auth", async () => {
+    await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [antigravityId]: { driver: antigravity, enabled: false },
+      },
+    };
+    state.providerAuth = {
+      instanceId: antigravityId,
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    };
+    state.providerInstall = {
+      driver: antigravity,
+      operationId: null,
+      phase: "idle",
+      downloadedBytes: 0,
+      totalBytes: null,
+      version: "1.0.0",
+      installedVersion: "1.0.0",
+      canRemove: false,
+      message: null,
+    };
+    const disabledAntigravity: ServerProvider = {
+      ...provider(),
+      instanceId: antigravityId,
+      driver: antigravity,
+      enabled: false,
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      setup: { canAuthenticate: true, canInstall: true },
+    };
+    await setProviders([provider(), disabledAntigravity]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    await userEvent.click(page.getByRole("switch", { name: "Enable Antigravity" }).first());
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [antigravityId]: { driver: antigravity, enabled: true },
+      },
+    };
+    await setProviderInstall({ ...state.providerInstall! });
+    await setProviders([
+      provider(),
+      {
+        ...disabledAntigravity,
+        enabled: true,
+        installed: true,
+        status: "warning",
+        auth: { status: "unknown" },
+      },
+    ]);
+
+    await vi.waitFor(() =>
+      expect(state.startAuth).toHaveBeenCalledWith({
+        environmentId,
+        input: { instanceId: antigravityId, callbackMode: "client" },
+      }),
+    );
+  });
+
+  it("does not launch OAuth when toggled ON already authenticated or toggled OFF", async () => {
+    await setup();
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const claude = ProviderDriverKind.make("claudeAgent");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [claudeId]: { driver: claude, enabled: false },
+      },
+    };
+    state.providerAuth = {
+      instanceId: claudeId,
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    };
+    await setProviders([
+      {
+        ...provider(),
+        instanceId: claudeId,
+        driver: claude,
+        enabled: false,
+        installed: false,
+        status: "warning",
+        auth: { status: "unknown" },
+        setup: { canAuthenticate: false, canInstall: false },
+      },
+    ]);
+    await using screen = await render(panel({ targetInstanceId: claudeId }));
+
+    await userEvent.click(page.getByRole("switch", { name: "Enable Claude" }).first());
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [claudeId]: { driver: claude, enabled: true },
+      },
+    };
+    await setProviders([
+      {
+        ...provider(),
+        instanceId: claudeId,
+        driver: claude,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        setup: { canAuthenticate: true, canInstall: false },
+      },
+    ]);
+    await screen.rerender(panel({ targetInstanceId: claudeId }));
+    expect(state.startAuth).not.toHaveBeenCalled();
+
+    await userEvent.click(page.getByRole("switch", { name: "Enable Claude" }).first());
+    expect(state.startAuth).not.toHaveBeenCalled();
   });
 });
 

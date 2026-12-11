@@ -1,17 +1,14 @@
 import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
-  ElevenLabsVoiceId,
   type EnvironmentId,
   isSecretReference,
-  type SecretReference,
   type ServerSettingsPatch,
   type ThreadId,
   VOICE_WATCH_LIMIT,
 } from "@t3tools/contracts";
 import { XIcon } from "lucide-react";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { useState } from "react";
 
 import {
@@ -36,12 +33,10 @@ import { useThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { Button } from "../ui/button";
-import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { LiveKitVoiceSettings } from "./LiveKitVoiceSettings";
 import { MemorySettings } from "./MemorySettings";
-import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 import { voiceConversationBlocker } from "../../speech/voiceConversationStatus";
@@ -49,12 +44,6 @@ import { useSuperbotThread } from "../superbot/useSuperbotThread";
 import { VoiceConversationPanel } from "./VoiceConversationPanel";
 
 const NO_THREAD = "none";
-const isVoiceId = Schema.is(ElevenLabsVoiceId);
-// Model ids as ElevenLabs publishes them. Flash stays the default until v4 Turbo has been heard.
-const SPEECH_MODEL_LABELS: Readonly<Record<string, string>> = {
-  eleven_flash_v2_5: "Flash v2.5",
-  eleven_v4_turbo: "v4 Turbo",
-};
 const ACKNOWLEDGEMENT_LABELS: Record<VoiceAcknowledgement, string> = {
   sound: "Short tone",
   visual: "On screen only",
@@ -84,7 +73,6 @@ function EnvironmentVoiceConversation({
   const canManage = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canTalk = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
-  const sources = useSecretSources(environmentId);
   const threads = useThreadShells().filter((thread) => thread.environmentId === environmentId);
   const grant = useVoiceConversationGrant();
   const consented = grant?.destination.environmentId === environmentId;
@@ -92,9 +80,6 @@ function EnvironmentVoiceConversation({
   const microphoneId = useClientSettings().voiceMicrophone;
   const snapshot = useVoiceConversation();
   const superbot = useSuperbotThread({ environmentId });
-  const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
-    isSecretReference(elevenLabs.apiKey) ? elevenLabs.apiKey : "",
-  );
   const keySaved = isSecretReference(elevenLabs.apiKey) || elevenLabs.apiKey !== "";
   const voiceThread = threads.find((thread) => thread.id === voiceThreadId);
   const watchedIds = useEnvironmentSettings(
@@ -150,88 +135,46 @@ function EnvironmentVoiceConversation({
         }
       />
       <SettingsRow
-        title="ElevenLabs API key"
-        description={`Saved on ${environmentLabel} and never shown again. Anyone who can talk to this environment can bill this key.`}
+        title="Allow on this device"
+        description={`While a conversation is on, this device's microphone is sent through ${environmentLabel} to your configured voice provider, and what the bot says comes back the same way. Turning this off ends a running conversation.`}
         control={
-          <div className="flex min-w-0 max-w-80 items-start gap-1.5">
-            <SecretSourceInput
-              aria-label="ElevenLabs API key"
-              size="sm"
-              value={keyDraft}
-              sources={sources}
-              configured={keySaved && !isSecretReference(elevenLabs.apiKey)}
-              disabled={!canManage}
-              onCommit={(next) => {
-                setKeyDraft("");
-                if (next.trim()) save({ elevenLabs: { apiKey: next.trim() } });
-              }}
-              onSecretChange={(secret) => {
-                setKeyDraft(secret ?? "");
-                save({ elevenLabs: { apiKey: secret ?? "" } });
-              }}
-            />
-            {keySaved ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost-destructive"
-                disabled={!canManage}
-                onClick={() => {
-                  setKeyDraft("");
-                  save({ elevenLabs: { apiKey: "" } });
-                }}
-              >
-                Remove
-              </Button>
-            ) : null}
-          </div>
-        }
-      />
-      <SettingsRow
-        title="Voice"
-        description="The ElevenLabs voice ID the bot speaks with. Copy it from your ElevenLabs voice library."
-        control={
-          <DraftInput
-            aria-label="ElevenLabs voice ID"
-            size="sm"
-            font="mono"
-            className="max-w-64"
-            placeholder="Voice ID"
-            value={elevenLabs.voiceId}
-            disabled={!canManage}
-            spellCheck={false}
-            onCommit={(next) => {
-              const voiceId = next.trim();
-              if (voiceId === "" || isVoiceId(voiceId)) save({ elevenLabs: { voiceId } });
-            }}
+          <Switch
+            aria-label="Allow voice conversations on this device"
+            checked={consented}
+            onCheckedChange={(checked) =>
+              checked ? grantVoiceConversation(environmentId) : revokeVoiceConversation()
+            }
           />
         }
       />
       <SettingsRow
-        title="Speech model"
-        description="The ElevenLabs model the bot speaks with. Flash is the fastest and cheapest. v4 Turbo sounds more natural and costs more per character; your ElevenLabs plan must include it."
+        title="When your turn is heard"
+        description="How this device shows that the bot heard you, before it has an answer."
         control={
           <Select
-            value={elevenLabs.textToSpeechModel}
-            disabled={!canManage}
+            value={acknowledgement}
             onValueChange={(value) => {
-              if (value) save({ elevenLabs: { textToSpeechModel: value } });
+              if (value) chooseVoiceAcknowledgement(value as VoiceAcknowledgement);
             }}
           >
-            <SelectTrigger size="sm" aria-label="Speech model" className="max-w-56">
-              <SelectValue>
-                {SPEECH_MODEL_LABELS[elevenLabs.textToSpeechModel] ?? elevenLabs.textToSpeechModel}
-              </SelectValue>
+            <SelectTrigger size="sm" aria-label="Acknowledgement" className="max-w-48">
+              <SelectValue>{ACKNOWLEDGEMENT_LABELS[acknowledgement]}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {Object.entries(SPEECH_MODEL_LABELS).map(([model, label]) => (
-                <SelectItem key={model} value={model}>
-                  {label}
+              {(Object.keys(ACKNOWLEDGEMENT_LABELS) as VoiceAcknowledgement[]).map((mode) => (
+                <SelectItem key={mode} value={mode}>
+                  {ACKNOWLEDGEMENT_LABELS[mode]}
                 </SelectItem>
               ))}
             </SelectPopup>
           </Select>
         }
+      />
+      <LiveKitVoiceSettings
+        environmentId={environmentId}
+        supported={liveKitSettingsSupported}
+        runtimeSupported={liveKitRuntimeSupported}
+        namedTalkSupported={namedTalkSupported}
       />
       <SettingsRow
         title="Voice thread"
@@ -355,60 +298,6 @@ function EnvironmentVoiceConversation({
             </SelectPopup>
           </Select>
         }
-      />
-      <SettingsRow
-        title="Allow on this device"
-        description={`While a conversation is on, this device's microphone is sent through ${environmentLabel} to ElevenLabs, and what the bot says comes back the same way. Turning this off ends a running conversation.`}
-        control={
-          <Switch
-            aria-label="Allow voice conversations on this device"
-            checked={consented}
-            onCheckedChange={(checked) =>
-              checked ? grantVoiceConversation(environmentId) : revokeVoiceConversation()
-            }
-          />
-        }
-      />
-      <SettingsRow
-        title="Zero retention"
-        description="Ask ElevenLabs not to keep audio or text. Only some ElevenLabs plans allow this; on others the conversation stops instead of continuing with retention on."
-        control={
-          <Switch
-            aria-label="Zero retention"
-            checked={elevenLabs.zeroRetention}
-            disabled={!canManage}
-            onCheckedChange={(zeroRetention) => save({ elevenLabs: { zeroRetention } })}
-          />
-        }
-      />
-      <SettingsRow
-        title="When your turn is heard"
-        description="How this device shows that the bot heard you, before it has an answer."
-        control={
-          <Select
-            value={acknowledgement}
-            onValueChange={(value) => {
-              if (value) chooseVoiceAcknowledgement(value as VoiceAcknowledgement);
-            }}
-          >
-            <SelectTrigger size="sm" aria-label="Acknowledgement" className="max-w-48">
-              <SelectValue>{ACKNOWLEDGEMENT_LABELS[acknowledgement]}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {(Object.keys(ACKNOWLEDGEMENT_LABELS) as VoiceAcknowledgement[]).map((mode) => (
-                <SelectItem key={mode} value={mode}>
-                  {ACKNOWLEDGEMENT_LABELS[mode]}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
-      <LiveKitVoiceSettings
-        environmentId={environmentId}
-        supported={liveKitSettingsSupported}
-        runtimeSupported={liveKitRuntimeSupported}
-        namedTalkSupported={namedTalkSupported}
       />
       <MemorySettings environmentId={environmentId} environmentLabel={environmentLabel} />
     </>

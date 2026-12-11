@@ -20,6 +20,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   isManagedDriverAllowed,
+  isProviderInstanceHidden,
 } from "@t3tools/contracts";
 
 import {
@@ -216,12 +217,15 @@ export function AddProviderInstanceDialog({
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
 
-  // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
-  // available.
+  // Reserve Codex/Claude default ids only while visible so removed defaults can be cleanly re-added.
+  const configuredInstances = settings.providerInstances ?? {};
   const existingIds = new Set([
-    "codex",
-    "claudeAgent",
-    ...Object.keys(settings.providerInstances ?? {}),
+    ...["codex", "claudeAgent"].filter(
+      (id) => !isProviderInstanceHidden(configuredInstances[ProviderInstanceId.make(id)]),
+    ),
+    ...Object.entries(configuredInstances).flatMap(([id, instance]) =>
+      isProviderInstanceHidden(instance) ? [] : [id],
+    ),
   ]);
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
@@ -437,9 +441,10 @@ export function AddProviderInstanceDialog({
       ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
     };
     const brandedId = ProviderInstanceId.make(instanceId);
+    const existingEntry = configuredInstances[brandedId];
     setIsSaving(true);
     const result = await persistProviderInstance({
-      operation: "create",
+      operation: isProviderInstanceHidden(existingEntry) ? "upsert" : "create",
       instanceId: brandedId,
       instance: nextInstance,
     });

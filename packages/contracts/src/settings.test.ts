@@ -571,3 +571,42 @@ describe("superbotThreadId server setting", () => {
     });
   });
 });
+
+describe("orchestrator and executor model settings", () => {
+  it("defaults both selections to null and accepts null or a ModelSelection in patches", () => {
+    expect(decodeServerSettings({})).toMatchObject({
+      orchestratorModelSelection: null,
+      executorModelSelection: null,
+    });
+
+    const orchestrator = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const executor = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5-codex",
+    };
+
+    expect(
+      decodeServerSettingsPatch({
+        orchestratorModelSelection: orchestrator,
+        executorModelSelection: executor,
+      }),
+    ).toEqual({
+      orchestratorModelSelection: orchestrator,
+      executorModelSelection: executor,
+    });
+
+    expect(
+      decodeServerSettingsPatch({
+        orchestratorModelSelection: null,
+        executorModelSelection: null,
+      }),
+    ).toEqual({
+      orchestratorModelSelection: null,
+      executorModelSelection: null,
+    });
+  });
+});

@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   defaultInstanceIdForDriver,
+  isProviderInstanceHidden,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
   PROVIDER_DISPLAY_NAMES,
@@ -24,6 +25,7 @@ import {
   type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
+  type ProviderInstanceMutation,
   type ServerProvider,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
@@ -38,7 +40,7 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { PlusIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
@@ -98,6 +100,7 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
+import { OrchestratorSettings } from "./OrchestratorSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -586,6 +589,11 @@ export function EnvironmentProviderSettings({
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
+  const autoAuthTokenRef = useRef(0);
+  const [autoAuthRequest, setAutoAuthRequest] = useState<{
+    readonly instanceId: ProviderInstanceId;
+    readonly token: number;
+  } | null>(null);
   const refreshingRef = useRef(false);
   const updatingInstanceIdsRef = useRef<Set<ProviderInstanceId>>(new Set());
 
@@ -740,6 +748,7 @@ export function EnvironmentProviderSettings({
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
     if (
       hasDefaultSlot &&
+      !isProviderInstanceHidden(explicitInstance) &&
       (driver === "codex" ||
         driver === "claudeAgent" ||
         isDirty ||
@@ -755,7 +764,7 @@ export function EnvironmentProviderSettings({
       });
     }
     for (const [id, instance] of instancesByDriver.get(providerSettings.provider) ?? []) {
-      if (id === defaultInstanceId) continue;
+      if (id === defaultInstanceId || isProviderInstanceHidden(instance)) continue;
       rows.push({
         instanceId: id,
         explicitInstance: instance,
@@ -767,6 +776,7 @@ export function EnvironmentProviderSettings({
   for (const [driver, list] of instancesByDriver) {
     if (visibleDriverKinds.has(driver)) continue;
     for (const [id, instance] of list) {
+      if (isProviderInstanceHidden(instance)) continue;
       rows.push({
         instanceId: id,
         explicitInstance: instance,
@@ -786,32 +796,81 @@ export function EnvironmentProviderSettings({
     rows.find((row) => row.instanceId === selectedInstanceId) ??
     (targetInstanceMissing ? null : (rows[0] ?? null));
 
-  const persistInstance = async (
-    instanceId: ProviderInstanceId,
-    next: ProviderInstanceConfig,
+  const persistInstanceMutation = async (
+    mutation: ProviderInstanceMutation,
     textGenerationModelSelection?: Parameters<
       typeof buildProviderInstanceUpdatePatch
     >[0]["textGenerationModelSelection"],
-  ) => {
-    const { providerInstances: _providerInstances, ...patch } = buildProviderInstanceUpdatePatch({
-      settings,
-      instanceId,
-      instance: next,
-      textGenerationModelSelection,
-    });
-    const result = await persistProviderInstance(
-      { operation: "upsert", instanceId, instance: next },
-      patch,
-    );
+    errorTitle = "Could not update provider instance",
+  ): Promise<boolean> => {
+    const patch =
+      mutation.operation === "remove"
+        ? textGenerationModelSelection === undefined
+          ? undefined
+          : { textGenerationModelSelection }
+        : (() => {
+            const { providerInstances: _providerInstances, ...rest } =
+              buildProviderInstanceUpdatePatch({
+                settings,
+                instanceId: mutation.instanceId,
+                instance: mutation.instance,
+                textGenerationModelSelection,
+              });
+            return rest;
+          })();
+    const result =
+      patch === undefined
+        ? await persistProviderInstance(mutation)
+        : await persistProviderInstance(mutation, patch);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: "Could not update provider instance",
+        title: errorTitle,
         description: error instanceof Error ? error.message : "The settings update failed.",
       });
     }
+    return result._tag === "Success";
   };
+
+  const clearAutoAuth = useStableCallback((instanceId: ProviderInstanceId) => {
+    setAutoAuthRequest((current) => (current?.instanceId === instanceId ? null : current));
+  });
+
+  const armAutoAuth = useStableCallback(
+    (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
+      if (!AUTO_OAUTH_DRIVERS.has(driver)) return;
+      setSelectedInstanceId(instanceId);
+      const currentProvider = serverProviders.find(
+        (candidate) => candidate.instanceId === instanceId,
+      );
+      if (currentProvider?.enabled === true && currentProvider.auth.status === "authenticated") {
+        return;
+      }
+      autoAuthTokenRef.current += 1;
+      setAutoAuthRequest({ instanceId, token: autoAuthTokenRef.current });
+    },
+  );
+
+  const autoAuthLiveProvider = autoAuthRequest
+    ? serverProviders.find((candidate) => candidate.instanceId === autoAuthRequest.instanceId)
+    : undefined;
+  const shouldDisarmAutoAuth =
+    autoAuthRequest !== null &&
+    autoAuthLiveProvider !== undefined &&
+    autoAuthLiveProvider.enabled &&
+    ((autoAuthLiveProvider.status === "ready" &&
+      autoAuthLiveProvider.auth.status === "authenticated") ||
+      (autoAuthLiveProvider.status === "error" &&
+        autoAuthLiveProvider.auth.status !== "unauthenticated" &&
+        autoAuthLiveProvider.driver !== "antigravity"));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending auto-OAuth if an enabled provider settles into error or is already signed in
+  useEffect(() => {
+    if (shouldDisarmAutoAuth && autoAuthRequest) {
+      clearAutoAuth(autoAuthRequest.instanceId);
+    }
+  }, [shouldDisarmAutoAuth, autoAuthRequest, clearAutoAuth]);
 
   const updateInstance = useStableCallback(
     (
@@ -819,44 +878,90 @@ export function EnvironmentProviderSettings({
       previous: ProviderInstanceConfig,
       next: ProviderInstanceConfig,
     ) => {
-      const isDisabling = next.enabled === false && resolveProviderInstanceEnabled(previous);
+      const wasEnabled = resolveProviderInstanceEnabled(previous);
+      const isEnabling = next.enabled === true && !wasEnabled;
+      const isDisabling = next.enabled === false && wasEnabled;
+      if (isDisabling) {
+        clearAutoAuth(instanceId);
+      }
+      const shouldArmAutoAuth = isEnabling && !readOnly && AUTO_OAUTH_DRIVERS.has(next.driver);
+      if (shouldArmAutoAuth) {
+        armAutoAuth(instanceId, next.driver);
+      }
       const shouldClearTextGen =
         isDisabling &&
         resolveAppModelSelectionState(settings, serverProviders).instanceId === instanceId &&
         readEnvironmentScope(environmentId, AuthSettingsWriteScope);
-      void persistInstance(
-        instanceId,
-        next,
+      void persistInstanceMutation(
+        { operation: "upsert", instanceId, instance: next },
         shouldClearTextGen ? DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection : undefined,
-      );
+      ).then((saved) => {
+        if (!saved && shouldArmAutoAuth) {
+          clearAutoAuth(instanceId);
+        }
+      });
     },
   );
 
   const enableInstance = useStableCallback(
-    (instanceId: ProviderInstanceId, next: ProviderInstanceConfig) =>
-      persistInstance(instanceId, next),
+    async (instanceId: ProviderInstanceId, next: ProviderInstanceConfig) => {
+      const shouldArmAutoAuth = !readOnly && AUTO_OAUTH_DRIVERS.has(next.driver);
+      if (shouldArmAutoAuth) {
+        armAutoAuth(instanceId, next.driver);
+      }
+      const saved = await persistInstanceMutation({
+        operation: "upsert",
+        instanceId,
+        instance: next,
+      });
+      if (!saved && shouldArmAutoAuth) {
+        clearAutoAuth(instanceId);
+      }
+    },
   );
 
   const deleteInstance = useStableCallback(
-    async (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
+    async (
+      instanceId: ProviderInstanceId,
+      instance: ProviderInstanceConfig,
+      isDefault: boolean,
+    ) => {
       const confirmed = await confirmProviderInstanceRemoval(
         `Remove the ${providerInstanceName(instance)} provider instance?`,
       );
       if (!confirmed) return;
-      const updateResult = await persistProviderInstance({
-        operation: "remove",
-        instanceId,
-      });
-      if (updateResult._tag === "Failure") {
-        const error = squashAtomCommandFailure(updateResult);
-        toastManager.add({
-          type: "error",
-          title: "Could not delete provider instance",
-          description: error instanceof Error ? error.message : "The settings update failed.",
-        });
+      const shouldClearTextGen =
+        resolveAppModelSelectionState(settings, serverProviders).instanceId === instanceId &&
+        readEnvironmentScope(environmentId, AuthSettingsWriteScope);
+      const hideDefaultEnabledSlot =
+        isDefault && resolveProviderInstanceEnabled({ driver: instance.driver });
+      const mutation: ProviderInstanceMutation = hideDefaultEnabledSlot
+        ? {
+            operation: "upsert",
+            instanceId,
+            instance: {
+              driver: instance.driver,
+              enabled: false,
+              hidden: true,
+              config: { enabled: false, hidden: true },
+            },
+          }
+        : { operation: "remove", instanceId };
+      const saved = await persistInstanceMutation(
+        mutation,
+        shouldClearTextGen ? DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection : undefined,
+        "Could not delete provider instance",
+      );
+      if (!saved) {
         return;
       }
 
+      clearAutoAuth(instanceId);
+      if (selectedInstanceId === instanceId) {
+        setSelectedInstanceId(null);
+      }
+
+      if (hideDefaultEnabledSlot) return;
       if (instance.driver !== ProviderDriverKind.make("acpRegistry")) return;
       if (providerConfigString(instance.config, "source") === "local") return;
       const agentId = providerConfigString(instance.config, "agentId");
@@ -926,6 +1031,7 @@ export function EnvironmentProviderSettings({
     updateModelPreferences: stableUpdateModelPreferences,
     toggleModelFavorite: stableToggleModelFavorite,
     selectInstance: setSelectedInstanceId,
+    clearAutoAuth,
   };
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
@@ -969,6 +1075,9 @@ export function EnvironmentProviderSettings({
         }
         modelPreferences={settings.providerModelPreferences?.[row.instanceId]}
         favorites={favorites}
+        autoAuthToken={
+          autoAuthRequest?.instanceId === row.instanceId ? autoAuthRequest.token : null
+        }
         actions={actions}
       />
     );
@@ -1087,6 +1196,13 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <OrchestratorSettings
+        key={`orchestrator:${environmentId}`}
+        environmentId={environmentId}
+        providers={serverProviders}
+        readOnly={readOnly}
+      />
 
       <UsageProviderSettings
         key={environmentId}
@@ -1208,6 +1324,7 @@ interface ProviderInstanceRowActions {
   readonly deleteInstance: (
     instanceId: ProviderInstanceId,
     instance: ProviderInstanceConfig,
+    isDefault: boolean,
   ) => Promise<void>;
   readonly resetDefaultInstance: (driverKind: ProviderDriverKind) => Promise<void>;
   readonly writeProjectOverride: (
@@ -1217,7 +1334,14 @@ interface ProviderInstanceRowActions {
   readonly updateModelPreferences: ReturnType<typeof useUpdateEnvironmentModelPreferences>;
   readonly toggleModelFavorite: ReturnType<typeof useToggleEnvironmentModelFavorite>;
   readonly selectInstance: (instanceId: ProviderInstanceId) => void;
+  readonly clearAutoAuth: (instanceId: ProviderInstanceId) => void;
 }
+
+const AUTO_OAUTH_DRIVERS = new Set<ProviderDriverKind>([
+  ProviderDriverKind.make("codex"),
+  ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("antigravity"),
+]);
 
 const NO_MODELS: ReadonlyArray<string> = [];
 
@@ -1241,6 +1365,7 @@ function ProviderInstanceRow({
   projectOverrideEffectiveEnabled,
   modelPreferences,
   favorites,
+  autoAuthToken,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -1263,6 +1388,7 @@ function ProviderInstanceRow({
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
   readonly favorites: UnifiedSettings["favorites"];
+  readonly autoAuthToken: number | null;
   readonly actions: ProviderInstanceRowActions;
 }) {
   const allProjects = useProjects();
@@ -1340,7 +1466,9 @@ function ProviderInstanceRow({
             authMethod={readAntigravityAuthMethod(instance.config)}
             enabled={resolveProviderInstanceEnabled(instance)}
             readOnly={readOnly}
-            onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
+            onEnable={() => void actions.enableInstance(instanceId, { ...instance, enabled: true })}
+            autoStart={autoAuthToken}
+            onAutoStartConsumed={() => actions.clearAutoAuth(instanceId)}
           />
         ) : mode === "editor" && codexSetupMode === "managed" ? (
           <CodexSetupSection
@@ -1350,8 +1478,10 @@ function ProviderInstanceRow({
             mode={codexSetupMode}
             enabled={resolveProviderInstanceEnabled(instance)}
             readOnly={readOnly}
+            autoStart={autoAuthToken !== null}
+            onAutoStartConsumed={() => actions.clearAutoAuth(instanceId)}
             onModeChange={(setupMode) =>
-              actions.enableInstance(instanceId, {
+              void actions.enableInstance(instanceId, {
                 ...instance,
                 enabled: true,
                 config: {
@@ -1376,6 +1506,8 @@ function ProviderInstanceRow({
             instanceId={instanceId}
             provider={liveProvider}
             readOnly={readOnly}
+            autoStart={autoAuthToken}
+            onAutoStartConsumed={() => actions.clearAutoAuth(instanceId)}
           />
         ) : mode === "editor" &&
           !readOnly &&
@@ -1389,9 +1521,7 @@ function ProviderInstanceRow({
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
-        mode === "editor" && !isDefault
-          ? () => actions.deleteInstance(instanceId, instance)
-          : undefined
+        !readOnly ? () => actions.deleteInstance(instanceId, instance, isDefault) : undefined
       }
       headerAction={
         mode === "editor" && isDefault && isDirty ? (

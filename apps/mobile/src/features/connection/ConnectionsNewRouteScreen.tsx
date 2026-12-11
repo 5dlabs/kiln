@@ -13,6 +13,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL,
   formatVirtualMachinePhaseLabel,
   parseVirtualMachineProvisioningInput,
   provisionVirtualMachine,
@@ -414,7 +415,11 @@ function VirtualMachineProvisionSection({
 }) {
   const { onChangeConnectionPairingUrl, onConnectPress } = useRemoteConnections();
   const [expanded, setExpanded] = useState(false);
-  const [controllerUrl, setControllerUrl] = useState("");
+  const [controllerUrl, setControllerUrl] = useState(
+    () =>
+      process.env.EXPO_PUBLIC_OMARCHY_CONTROLLER_URL?.trim() ||
+      DEFAULT_VIRTUAL_MACHINE_CONTROLLER_URL,
+  );
   const [controllerToken, setControllerToken] = useState("");
   const [vmName, setVmName] = useState("");
   const [preset, setPreset] = useState<VirtualMachinePresetId>("standard");

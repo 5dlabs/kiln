@@ -32,6 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -44,6 +45,7 @@ import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import { isConfiguredSuperbotThreadId } from "@t3tools/shared/superbotTaskPicker";
 import * as ServerSettings from "../serverSettings.ts";
 import { withVoiceRouterBrief } from "../voice/routerBrief.ts";
+import { withOrchestratorBrief } from "./orchestratorBrief.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1867,10 +1869,15 @@ export const layer: Layer.Layer<
           key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
           text: entry.text,
         }));
-        const isSuperbotThread = yield* serverSettings.getSettings.pipe(
-          Effect.map((current) => isConfiguredSuperbotThreadId(current, input.run.threadId)),
-          Effect.orElseSucceed(() => false),
-        );
+        const currentSettings = yield* serverSettings.getSettings.pipe(Effect.option);
+        const isSuperbotThread = Option.match(currentSettings, {
+          onNone: () => false,
+          onSome: (current) => isConfiguredSuperbotThreadId(current, input.run.threadId),
+        });
+        const executorModelSelection = Option.match(currentSettings, {
+          onNone: () => null,
+          onSome: (current) => current.executorModelSelection,
+        });
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -1888,9 +1895,15 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: withVoiceRouterBrief(input.message, {
-            isSuperbotThread,
-          }),
+          message: withVoiceRouterBrief(
+            withOrchestratorBrief(input.message, {
+              modelSelection: input.modelSelection,
+              executorModelSelection,
+            }),
+            {
+              isSuperbotThread,
+            },
+          ),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),

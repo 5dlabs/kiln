@@ -19,6 +19,7 @@ export function ComposerModelControl(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
+  readonly orchestrator?: boolean;
   readonly onPress: () => void;
 }) {
   const descriptors = resolveProviderOptionDescriptors({
@@ -46,11 +47,15 @@ export function ComposerModelControl(props: {
       })
     : null;
   const shortLabel = props.modelOption?.shortName ?? label;
+  const prefixedLabel = props.orchestrator ? `Orchestrator ${label}` : label;
+  const displayLabel = props.orchestrator
+    ? `Orchestrator ${providerNameLabel ?? shortLabel}`
+    : (providerNameLabel ?? shortLabel);
   return (
     <ComposerInlineControl
       accessibilityLabel={[
         "Model and reasoning settings",
-        label,
+        prefixedLabel,
         badge?.showBadge ? badge.displayName : null,
         summary,
       ]
@@ -78,7 +83,7 @@ export function ComposerModelControl(props: {
           />
         )
       }
-      label={providerNameLabel ?? shortLabel}
+      label={displayLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
