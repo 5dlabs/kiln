@@ -52,3 +52,7 @@ node_modules/
 
 # Private beUI Pro Mobile source, theme, and local adapter
 /apps/mobile/components/beui-pro/
+
+# Ankra CI container runtime caches, tools, temp dirs, and step artifacts
+/.ankra-run/
+

@@ -1,10 +1,10 @@
 # Ankra Pipeline for Kilne (5dlabs/kilne.ai)
-# Runs the repository's Dagger CI checks on the entire-agents-ci Ankra cluster,
-# replacing the GitHub Actions CI workflow.
+# Runs native CI checks and the scheduled daily upstream sync on entire-agents-ci.
 apiVersion: ankra.io/v1
 kind: Pipeline
 metadata:
   name: "kilne-ci"
+
 on:
   push:
     branches:
@@ -13,82 +13,318 @@ on:
     branches:
       - "main"
     fork_policy: "read_only"
+  schedule:
+    - cron: "0 6 * * *"
+      stages:
+        - "checkout"
+        - "sync-upstream"
   manual: {}
+
+full_run:
+  events:
+    - "push"
+  branches:
+    - "main"
+
 concurrency:
-  group: "${{ ankra.repository.provider }}:${{ ankra.repository.owner }}/${{ ankra.repository.name }}-${{ ankra.ref }}"
-  cancel_in_progress: true
+  group: "${{ event.kind == 'schedule' ? 'schedule-sync-upstream' : ankra.repository.provider + ':' + ankra.repository.owner + '/' + ankra.repository.name + '-' + ankra.ref }}"
+  cancel_in_progress: "${{ event.kind == 'pull_request' }}"
+  cancel_queued: "${{ event.kind == 'pull_request' }}"
+  quiet_period: "30s"
+
 workspace:
   size: "20Gi"
   access: "rwo"
+
 defaults:
+  image: "mcr.microsoft.com/playwright:v1.64.1-noble"
   timeout: "30m"
   network: "egress-https"
+  env:
+    CI: "true"
+    PNPM_STORE_DIR: "/workspace/.ankra-run/cache/pnpm-store"
+    pnpm_config_cache_dir: "/workspace/.ankra-run/cache/pnpm-metadata"
+    npm_config_cache: "/workspace/.ankra-run/cache/npm"
+    ELECTRON_CACHE: "/workspace/.ankra-run/cache/electron"
+    VP_BIN_DIR: "/workspace/.ankra-run/tools/vp/node_modules/.bin"
+    VP_DATA_DIR: "/workspace/.ankra-run/tools/vp-data"
+    VP_CACHE_DIR: "/workspace/.ankra-run/cache/vp"
+    VP_NODE_MANAGER: "no"
+    T3CODE_TELEMETRY_ENABLED: "false"
+
 permissions:
   contents: "read"
+
+secrets:
+  - name: "upstream_sync_token"
+    from: "org_variable"
+    key: "UPSTREAM_SYNC_GITHUB_TOKEN"
+
+path_sets:
+  ci_config:
+    - ".ankra/**"
+    - "ci/**"
+    - "package.json"
+    - "pnpm-lock.yaml"
+    - "pnpm-workspace.yaml"
+    - "vite.config.ts"
+    - "tsconfig*.json"
+    - ".github/scripts/ci-changes.cjs"
+  rust:
+    - "native/resource-monitor/**"
+    - "native/kde-snap-shot/**"
+    - "native/hyprland-snap-shot/**"
+  code:
+    - "**"
+    - "!docs/**"
+    - "!*.md"
+    - "!.agents/**"
+    - "!.cursor/**"
+    - "!.vscode/**"
+    - "!LICENSE"
+    - "docs/user/t3-connect-troubleshooting.md"
+    - set: "ci_config"
+  release_smoke:
+    - "scripts/**"
+    - "**/package.json"
+    - "pnpm-lock.yaml"
+    - "pnpm-workspace.yaml"
+    - set: "ci_config"
+
 stages:
   - name: "checkout"
     kind: "checkout"
 
-  - name: "dagger-lint"
+  - name: "install"
     kind: "run"
     needs:
       - "checkout"
-    image: "debian:bookworm-slim"
-    run: |
-      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
-      dagger call lint
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+    resources:
+      cpu: "2"
+      memory: "4Gi"
+    timeout: "20m"
+    cache:
+      - name: "pnpm store"
+        key: "pnpm-v1-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json') }}"
+        paths:
+          - ".ankra-run/cache/pnpm-store"
+          - ".ankra-run/cache/pnpm-metadata"
+        restore_keys:
+          - "pnpm-v1-"
+        fallback: "none"
+      - name: "CI tools and Electron"
+        key: "tools-linux-v1-${{ hashFiles('pnpm-workspace.yaml', 'apps/desktop/package.json', 'ci/steps/install.sh') }}"
+        paths:
+          - ".ankra-run/tools"
+          - ".ankra-run/cache/electron"
+          - ".ankra-run/cache/npm"
+        restore_keys:
+          - "tools-linux-v1-"
+        fallback: "none"
+    run: "bash ci/steps/install.sh"
 
-  - name: "dagger-build"
+  - name: "lint"
     kind: "run"
     needs:
-      - "checkout"
-    image: "debian:bookworm-slim"
-    run: |
-      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
-      dagger call build
+      - "install"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+    resources:
+      cpu: "2"
+      memory: "4Gi"
+    timeout: "20m"
+    run: "bash ci/steps/lint.sh"
 
-  - name: "dagger-test"
+  - name: "typecheck"
     kind: "run"
     needs:
-      - "checkout"
-    image: "debian:bookworm-slim"
-    run: |
-      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
-      dagger call test
+      - "install"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+      pull_request:
+        paths:
+          - set: "code"
+      push: {}
+      manual: {}
+    resources:
+      cpu: "4"
+      memory: "6Gi"
+    timeout: "25m"
+    run: "bash ci/steps/typecheck.sh"
 
-  - name: "dagger-test-web"
+  - name: "build"
     kind: "run"
     needs:
-      - "checkout"
-    image: "debian:bookworm-slim"
-    run: |
-      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
-      dagger call test-web --shard 1/2
-      dagger call test-web --shard 2/2
+      - "install"
+      - "typecheck"
+    skippable_needs:
+      - "typecheck"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+    affected:
+      pnpm:
+        - "@t3tools/desktop"
+        - "t3"
+        - "@t3tools/web"
+    paths:
+      - "scripts/**"
+      - "apps/desktop/**"
+      - "native/browser-secret/**"
+      - set: "ci_config"
+    resources:
+      cpu: "4"
+      memory: "8Gi"
+    timeout: "30m"
+    run: "bash ci/steps/build.sh --skip-typecheck /workspace/.ankra-run/artifacts/build"
 
-  - name: "dagger-test-server"
+  - name: "test"
     kind: "run"
     needs:
-      - "checkout"
-    image: "debian:bookworm-slim"
-    run: |
-      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
-      dagger call test-server --shard 1/4
-      dagger call test-server --shard 2/4
-      dagger call test-server --shard 3/4
-      dagger call test-server --shard 4/4
+      - "install"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+    paths:
+      - set: "code"
+    resources:
+      cpu: "4"
+      memory: "6Gi"
+    timeout: "30m"
+    run: "bash ci/steps/test.sh"
 
-  - name: "dagger-rust"
+  - name: "test-web"
+    kind: "run"
+    needs:
+      - "install"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+    affected:
+      pnpm:
+        - "@t3tools/web"
+    paths:
+      - "scripts/lib/**"
+      - "native/libghostty-vt/**"
+      - set: "ci_config"
+    resources:
+      cpu: "2"
+      memory: "6Gi"
+    timeout: "40m"
+    run: |
+      for shard in 1/2 2/2; do
+        bash ci/steps/test-web.sh "$shard"
+      done
+
+  - name: "test-server"
+    kind: "run"
+    needs:
+      - "install"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+    affected:
+      pnpm:
+        - "t3"
+    paths:
+      - "scripts/lib/**"
+      - "docs/user/t3-connect-troubleshooting.md"
+      - "evals/**"
+      - set: "ci_config"
+    resources:
+      cpu: "2"
+      memory: "6Gi"
+    timeout: "45m"
+    run: |
+      for shard in 1/4 2/4 3/4 4/4; do
+        bash ci/steps/test-server.sh "$shard" "/workspace/.ankra-run/artifacts/test-server"
+      done
+
+  - name: "rust"
+    kind: "run"
+    image: "rust:1-bookworm"
+    needs:
+      - "checkout"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+      pull_request:
+        paths:
+          - set: "rust"
+          - set: "ci_config"
+      push: {}
+      manual: {}
+    env:
+      CARGO_HOME: "/workspace/.ankra-run/cargo/home"
+      CARGO_TARGET_DIR: "/workspace/.ankra-run/cargo/target"
+    cache:
+      - name: "Cargo registry and target"
+        key: "cargo-v1-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}"
+        paths:
+          - ".ankra-run/cargo/home/registry"
+          - ".ankra-run/cargo/home/git"
+          - ".ankra-run/cargo/target"
+        restore_keys:
+          - "cargo-v1-"
+        fallback: "none"
+    resources:
+      cpu: "2"
+      memory: "4Gi"
+    timeout: "20m"
+    run: "bash ci/steps/rust.sh"
+
+  - name: "release-smoke"
+    kind: "run"
+    needs:
+      - "install"
+    when:
+      events:
+        - "push"
+        - "pull_request"
+        - "manual"
+      pull_request:
+        paths:
+          - set: "release_smoke"
+      push: {}
+      manual: {}
+    resources:
+      cpu: "2"
+      memory: "4Gi"
+    timeout: "15m"
+    run: "bash ci/steps/release-smoke.sh"
+
+  - name: "sync-upstream"
     kind: "run"
     needs:
       - "checkout"
-    image: "debian:bookworm-slim"
-    run: |
-      apt-get update -qq && apt-get install -y -qq curl ca-certificates git
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR=/usr/local/bin sh
-      dagger call rust
+    when:
+      events:
+        - "schedule"
+    secrets:
+      - "upstream_sync_token"
+    resources:
+      cpu: "1"
+      memory: "2Gi"
+    timeout: "15m"
+    run: "bash ci/steps/sync-upstream.sh"

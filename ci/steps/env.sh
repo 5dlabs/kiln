@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Shared CI environment setup for Ankra Pipelines (non-root uid 65532, read-only rootfs)
+# and local execution of ci/steps/*.sh.
+#
+# In Ankra containers, only /workspace, /tmp (small RAM tmpfs), and /dev/shm are writable,
+# and /workspace is root-owned while steps run as uid 65532. Keep caches, HOME, TMPDIR,
+# Vite+, pnpm, Electron, and optional user-space tools inside gitignored /workspace/.ankra-run.
+
+_ci_steps_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$_ci_steps_dir/../.." && pwd)"
+export REPO_ROOT
+
+# Ensure workspace node_modules/.bin is on PATH locally and in CI.
+export PATH="$REPO_ROOT/node_modules/.bin:$PATH"
+
+if [ -n "${ANKRA_RUN_ID:-}" ] || [ "$REPO_ROOT" = "/workspace" ]; then
+  _ankra_run="$REPO_ROOT/.ankra-run"
+  _ankra_home="$_ankra_run/home"
+  _ankra_cache="$_ankra_run/cache"
+  _ankra_tools="$_ankra_run/tools"
+  _ankra_tmp_root="$_ankra_run/tmp"
+  _ankra_step_tmp="$_ankra_tmp_root/step-$$"
+
+  mkdir -p \
+    "$_ankra_home/.config" \
+    "$_ankra_cache/xdg" \
+    "$_ankra_tools/xdg" \
+    "$_ankra_tools/bin" \
+    "$_ankra_step_tmp"
+
+  export HOME="$_ankra_home"
+  export TMPDIR="$_ankra_step_tmp"
+  export XDG_CONFIG_HOME="$_ankra_home/.config"
+  export XDG_CACHE_HOME="$_ankra_cache/xdg"
+  export XDG_DATA_HOME="$_ankra_tools/xdg"
+
+  # Per-process gitconfig avoids .lock contention across concurrent steps on shared /workspace.
+  export GIT_CONFIG_GLOBAL="$_ankra_step_tmp/gitconfig"
+  printf '[safe]\n\tdirectory = %s\n' "$REPO_ROOT" >"$GIT_CONFIG_GLOBAL"
+
+  export CI="true"
+  export PNPM_STORE_DIR="$_ankra_cache/pnpm-store"
+  export pnpm_config_cache_dir="$_ankra_cache/pnpm-metadata"
+  export npm_config_cache="$_ankra_cache/npm"
+  export ELECTRON_CACHE="$_ankra_cache/electron"
+  export VP_BIN_DIR="$_ankra_tools/vp/node_modules/.bin"
+  export VP_DATA_DIR="$_ankra_tools/vp-data"
+  export VP_CACHE_DIR="$_ankra_cache/vp"
+  export VP_NODE_MANAGER="no"
+
+  export PATH="$_ankra_tools/bin:$VP_BIN_DIR:$_ankra_tools/sysroot/bin:$PATH"
+
+  if [ -d "$_ankra_tools/sysroot/lib/pkgconfig" ]; then
+    export PKG_CONFIG_PATH="$_ankra_tools/sysroot/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export LD_LIBRARY_PATH="$_ankra_tools/sysroot/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  fi
+  if [ -x "$_ankra_tools/bin/cc" ] && ! command -v /usr/bin/cc >/dev/null 2>&1; then
+    export CC="$_ankra_tools/bin/cc"
+  fi
+fi
+
+# Runs Playwright browser install only when no cached/prebaked browser binary is present.
+# In Ankra non-root read-only pods, --with-deps must never invoke apt-get.
+ensure_playwright_chromium() {
+  local cli_path="${1:?playwright cli.js path}"
+  local browser_root="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+
+  if compgen -G "$browser_root/chromium*" >/dev/null 2>&1 ||
+    compgen -G "$browser_root/chromium_headless_shell*" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if [ "$(id -u)" -eq 0 ]; then
+    node "$cli_path" install --with-deps --only-shell chromium
+  else
+    node "$cli_path" install --only-shell chromium
+  fi
+}

@@ -1,6 +1,6 @@
 name: CI
 
-# PR/push checks run on Dagger on the Ankra entire-agents-ci cluster (.ankra/pipeline.yaml),
+# PR/push checks run natively on Ankra Pipelines on the entire-agents-ci cluster (.ankra/pipeline.yaml),
 # not on GitHub-native Actions. The pull_request/push triggers are disabled here; run this
 # workflow manually via workflow_dispatch if needed. See docs/operations/ankra-ci.md.
 # Original trigger (restore to re-enable):

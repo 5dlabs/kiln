@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The GitHub `lint` job (.github/workflows/ci.yml), step for step.
+# Repository lint, unused exports/files, generated schema, and formatting checks.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
 files="$(git ls-files .github/pr-assets)"
 if test -n "$files"; then
