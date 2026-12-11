@@ -281,13 +281,15 @@ stages:
       RUSTUP_HOME: "/workspace/.ankra-run/cargo/rustup"
     cache:
       - name: "Cargo registry and target"
-        key: "cargo-v2-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}"
+        key: "cargo-v3-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/kde-snap-shot/Cargo.lock', 'native/hyprland-snap-shot/Cargo.lock') }}"
         paths:
           - ".ankra-run/cargo/home/registry"
           - ".ankra-run/cargo/home/git"
           - ".ankra-run/cargo/target"
           - ".ankra-run/cargo/rustup"
+          - ".ankra-run/cargo/tools"
         restore_keys:
+          - "cargo-v3-"
           - "cargo-v2-"
           - "cargo-v1-"
         fallback: "none"
