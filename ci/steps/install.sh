@@ -63,8 +63,11 @@ ensure_linux_build_toolchain() {
 
     mm_bin="$bin_dir/micromamba"
     if [ ! -x "$mm_bin" ]; then
-      curl -fsSL "https://micro.mamba.pm/api/micromamba/${mm_arch}/latest" |
-        tar -xj -C "$bin_dir" --strip-components=1 bin/micromamba
+      # Download raw micromamba binary directly; mcr.microsoft.com/playwright:*-noble omits bzip2.
+      curl -fsSL "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-${mm_arch}" \
+        -o "$mm_bin.tmp"
+      chmod +x "$mm_bin.tmp"
+      mv -f "$mm_bin.tmp" "$mm_bin"
     fi
 
     "$mm_bin" create -y -r "$tools_dir/mamba-root" -p "$sysroot" \
