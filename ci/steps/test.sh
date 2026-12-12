@@ -12,8 +12,7 @@ node --test .github/scripts/check-nightly-release.test.cjs \
   .github/scripts/test-delta.test.cjs
 
 # The trace writer can crash on surrogate pairs in test output.
-# Run one workspace test command at a time so shared `--config ../../vite.config.ts` compiles don't race.
-vp run --concurrency-limit 1 \
+vp run --parallel --concurrency-limit 4 \
   --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test 2>&1 | python3 -u -c '
 import sys
 for line in sys.stdin:

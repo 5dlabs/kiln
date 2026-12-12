@@ -50,7 +50,8 @@ if [ -n "${ANKRA_RUN_ID:-}" ] || [ "$REPO_ROOT" = "/workspace" ]; then
   export VP_CACHE_DIR="$_ankra_cache/vp"
   export VP_NODE_MANAGER="no"
 
-  export PATH="$_ankra_tools/bin:$VP_BIN_DIR:$_ankra_tools/sysroot/bin:$PATH"
+  # Workspace vp must win once installed so tests and @effect/vitest share one vitest instance; bootstrap vp is only for the first vp install.
+  export PATH="$REPO_ROOT/node_modules/.bin:$_ankra_tools/bin:$VP_BIN_DIR:$_ankra_tools/sysroot/bin:$PATH"
 
   if [ -d "$_ankra_tools/sysroot/lib/pkgconfig" ]; then
     export PKG_CONFIG_PATH="$_ankra_tools/sysroot/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
