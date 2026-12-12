@@ -33,7 +33,7 @@ concurrency:
   quiet_period: "30s"
 
 workspace:
-  size: "40Gi"
+  size: "25Gi"
   access: "rwo"
 
 defaults:
