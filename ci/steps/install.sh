@@ -52,6 +52,7 @@ ensure_linux_build_toolchain() {
 
   if [ ! -x "$sysroot/bin/python3" ] ||
     [ ! -x "$sysroot/bin/jq" ] ||
+    [ ! -f "$sysroot/lib/glib-2.0/include/glibconfig.h" ] ||
     ! PKG_CONFIG_PATH="$sysroot/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" pkg-config --cflags --libs libsecret-1 >/dev/null 2>&1; then
     arch="$(uname -m)"
     case "$arch" in
@@ -75,7 +76,7 @@ ensure_linux_build_toolchain() {
     rm -rf "$sysroot"
     "$mm_bin" create -y -r "$tools_dir/mamba-root" -p "$sysroot" \
       -c conda-forge --override-channels \
-      python=3.12 c-compiler pkg-config libsecret zlib jq
+      python=3.12 c-compiler pkg-config libsecret glib zlib jq
   fi
 
   compiler="$(find "$sysroot/bin" -maxdepth 1 \( -name '*-conda-linux-gnu-cc' -o -name 'cc' -o -name 'gcc' \) | head -n 1)"
