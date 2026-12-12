@@ -40,6 +40,8 @@ if [ -n "${ANKRA_RUN_ID:-}" ] || [ "$REPO_ROOT" = "/workspace" ]; then
 
   export CI="true"
   export PNPM_STORE_DIR="$_ankra_cache/pnpm-store"
+  export pnpm_config_store_dir="$_ankra_cache/pnpm-store"
+  export npm_config_store_dir="$_ankra_cache/pnpm-store"
   export pnpm_config_cache_dir="$_ankra_cache/pnpm-metadata"
   export npm_config_cache="$_ankra_cache/npm"
   export ELECTRON_CACHE="$_ankra_cache/electron"
@@ -75,4 +77,35 @@ ensure_playwright_chromium() {
   else
     node "$cli_path" install --only-shell chromium
   fi
+}
+
+# Ensures `jq` is available on PATH (downloads static Linux binary into cached tools dir if absent).
+ensure_jq() {
+  if command -v jq >/dev/null 2>&1; then
+    return 0
+  fi
+  [ "$(uname -s)" = "Linux" ] || return 0
+
+  local bin_dir jq_bin arch jq_arch
+  bin_dir="$REPO_ROOT/.ankra-run/tools/bin"
+  jq_bin="$bin_dir/jq"
+  mkdir -p "$bin_dir"
+  export PATH="$bin_dir:$PATH"
+
+  if [ ! -x "$jq_bin" ]; then
+    arch="$(uname -m)"
+    case "$arch" in
+      x86_64|amd64) jq_arch="amd64" ;;
+      aarch64|arm64) jq_arch="arm64" ;;
+      *)
+        echo "Unsupported Linux architecture for jq bootstrap: $arch" >&2
+        exit 1
+        ;;
+    esac
+    curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-${jq_arch}" \
+      -o "$jq_bin.tmp"
+    chmod +x "$jq_bin.tmp"
+    mv -f "$jq_bin.tmp" "$jq_bin"
+  fi
+  jq --version
 }

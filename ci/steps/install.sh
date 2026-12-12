@@ -39,6 +39,7 @@ ensure_linux_build_toolchain() {
   if command -v python3 >/dev/null 2>&1 &&
     command -v "${CC:-cc}" >/dev/null 2>&1 &&
     command -v pkg-config >/dev/null 2>&1 &&
+    command -v jq >/dev/null 2>&1 &&
     pkg-config --cflags --libs libsecret-1 >/dev/null 2>&1; then
     return 0
   fi
@@ -50,6 +51,7 @@ ensure_linux_build_toolchain() {
   mkdir -p "$bin_dir"
 
   if [ ! -x "$sysroot/bin/python3" ] ||
+    [ ! -x "$sysroot/bin/jq" ] ||
     ! PKG_CONFIG_PATH="$sysroot/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" pkg-config --cflags --libs libsecret-1 >/dev/null 2>&1; then
     arch="$(uname -m)"
     case "$arch" in
@@ -73,7 +75,7 @@ ensure_linux_build_toolchain() {
     rm -rf "$sysroot"
     "$mm_bin" create -y -r "$tools_dir/mamba-root" -p "$sysroot" \
       -c conda-forge --override-channels \
-      python=3.12 c-compiler pkg-config libsecret zlib
+      python=3.12 c-compiler pkg-config libsecret zlib jq
   fi
 
   compiler="$(find "$sysroot/bin" -maxdepth 1 \( -name '*-conda-linux-gnu-cc' -o -name 'cc' -o -name 'gcc' \) | head -n 1)"
@@ -93,6 +95,7 @@ EOF
   export LD_LIBRARY_PATH="$sysroot/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export CC="$bin_dir/cc"
 
+  ensure_jq
   python3 --version
   "$CC" --version
   pkg-config --cflags --libs libsecret-1

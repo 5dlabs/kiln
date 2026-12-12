@@ -33,7 +33,7 @@ concurrency:
   quiet_period: "30s"
 
 workspace:
-  size: "20Gi"
+  size: "40Gi"
   access: "rwo"
 
 defaults:
@@ -43,6 +43,8 @@ defaults:
   env:
     CI: "true"
     PNPM_STORE_DIR: "/workspace/.ankra-run/cache/pnpm-store"
+    pnpm_config_store_dir: "/workspace/.ankra-run/cache/pnpm-store"
+    npm_config_store_dir: "/workspace/.ankra-run/cache/pnpm-store"
     pnpm_config_cache_dir: "/workspace/.ankra-run/cache/pnpm-metadata"
     npm_config_cache: "/workspace/.ankra-run/cache/npm"
     ELECTRON_CACHE: "/workspace/.ankra-run/cache/electron"
@@ -225,13 +227,15 @@ stages:
       - "native/libghostty-vt/**"
       - set: "ci_config"
     resources:
-      cpu: "2"
-      memory: "6Gi"
+      cpu: "4"
+      memory: "8Gi"
     timeout: "40m"
     run: |
+      rc=0
       for shard in 1/2 2/2; do
-        bash ci/steps/test-web.sh "$shard"
+        bash ci/steps/test-web.sh "$shard" || rc=1
       done
+      exit $rc
 
   - name: "test-server"
     kind: "run"

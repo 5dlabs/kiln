@@ -3,6 +3,7 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 
+ensure_jq
 vp run --filter @t3tools/desktop ensure:electron
 python3 -B .github/scripts/stage-preview-bundle.test.py
 node --test .github/scripts/check-nightly-release.test.cjs \
